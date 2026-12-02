@@ -122,18 +122,13 @@ export const api = {
 }
 
 /** 用 XHR 上报 multipart，便于拿到真实上传进度（fetch 在多数浏览器尚无上传进度）。 */
-function uploadWithProgress(url, { pdf, source, providerId, mode, analysisPage, analysisFocus }, onProgress) {
+function uploadWithProgress(url, { pdf, source, providerId, mode }, onProgress) {
   return new Promise((resolve, reject) => {
     const form = new FormData()
     form.append('pdf', pdf)
     if (source) form.append('source', source)
     if (providerId) form.append('provider_id', providerId)
-    if (mode === 'ai_only') {
-      form.append('mode', 'manual')
-      form.append('analysis_mode', mode)
-      if (analysisPage) form.append('analysis_page', String(analysisPage))
-      if (analysisFocus?.trim()) form.append('analysis_focus', analysisFocus.trim())
-    } else if (mode) {
+    if (mode) {
       form.append('mode', mode)
     }
 

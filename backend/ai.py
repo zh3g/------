@@ -35,7 +35,8 @@ def _redact(text, api_key):
     return out[:500]
 
 
-def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=False):
+def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=False,
+         thinking=None, response_format=None):
     """Send one chat completion request. Returns {ok, content, error, model}."""
     model = provider.get("model")
     if not api_key:
@@ -55,6 +56,10 @@ def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=F
     }
     if compact and provider.get("id") == config.ECLOUD_PROVIDER_ID:
         payload["thinking"] = {"type": "disabled"}
+    if thinking is not None:
+        payload["thinking"] = thinking
+    if response_format is not None:
+        payload["response_format"] = response_format
     read_timeout = timeout or config.AI_READ_TIMEOUT
     try:
         with requests.Session() as session:
@@ -120,7 +125,7 @@ def extract_json(text):
             parsed, _ = decoder.raw_decode(text[match.start():])
         except json.JSONDecodeError:
             continue
-        if isinstance(parsed, dict) and any(k in parsed for k in ("choice", "reason", "evidence")):
+        if isinstance(parsed, dict) and any(k in parsed for k in ("choice", "reason", "evidence", "candidates")): 
             return parsed
     return None
 

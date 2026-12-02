@@ -14,7 +14,7 @@ from . import config, db, sources
 FORMAT = "chartaudit.report"
 TERMINAL_STATES = {"completed", "awaiting_review", "failed"}
 MAX_BUNDLE_BYTES = config.MAX_UPLOAD_BYTES * 2
-OPTION_FIELDS = ("demo", "demo_scope", "analysis_mode", "analysis_page", "analysis_focus")
+OPTION_FIELDS = ("demo", "demo_scope")
 VIEW_FIELDS = ("finding_id", "pdf_rect", "source_key", "sheet", "layout", "timeline_visible",
                "timeline_collapsed", "detail_open", "filter_status", "search")
 

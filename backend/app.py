@@ -30,6 +30,14 @@ from .util import to_jsonable, utc_now
 AUDIT_STATUSES = {"queued", "running", "awaiting_review", "completed", "failed"}
 RESOLVE_ACTIONS = {"ai", "human"}
 
+# Step 3 crop policy. Padding is a fraction of each candidate dimension, with a
+# small pixel floor so labels/axis text near the VLM box are not cut off.
+REGION_CROP_MARGIN_RATIO = 0.05
+REGION_CROP_MIN_MARGIN_PX = 8
+REGION_CROP_MIN_CANDIDATE_SIZE_PX = 16
+REGION_CROP_OVERLAP_MIN_AREA_RATIO = 0.15
+REGION_CROP_OCR_MIN_CANDIDATE_OVERLAP_RATIO = 0.25
+
 
 def main():
     """python -m backend.app"""
@@ -93,9 +101,6 @@ def _audit_payload(audit):
         "pdf_name": audit.get("pdf_name"),
         "source_name": audit.get("source_name"),
         "mode": audit.get("mode"),
-        "analysis_mode": (audit.get("options") or {}).get("analysis_mode"),
-        "analysis_page": (audit.get("options") or {}).get("analysis_page"),
-        "analysis_focus": (audit.get("options") or {}).get("analysis_focus"),
         "view_state": (audit.get("options") or {}).get("view_state"),
         "demo": (audit.get("options") or {}).get("demo"),
         "demo_scope": (audit.get("options") or {}).get("demo_scope"),
@@ -176,6 +181,711 @@ def _safe_name(filename, fallback):
     return base[:160] or fallback
 
 
+def _prepare_chart_image(raw_bytes, filename):
+    """Validate and persist a chart image through the image-assets API."""
+    from .chart_image_assets import prepare_image_asset
+
+    return prepare_image_asset(raw_bytes, filename,
+                               storage_root=config.DATA_DIR / "chart_image_assets")
+
+
+def _asset_metadata(asset):
+    metadata = asset.metadata
+    required = ("asset_id", "safe_filename", "width", "height", "byte_size", "sha256", "format")
+    if not isinstance(metadata, dict) or any(key not in metadata for key in required):
+        raise ValueError("图像资产元数据不完整")
+    return metadata
+
+
+def _normalized_pixel_box(box, image_size):
+    """Convert a normalized VLM [x0,y0,x1,y1] box to covering source pixels."""
+    import math
+
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        raise ValueError("候选坐标必须是 [x0, y0, x1, y1]")
+    try:
+        values = [float(value) for value in box]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("候选坐标必须是数值") from exc
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("候选坐标包含无效数值")
+    if any(value < 0 or value > 1 for value in values):
+        raise ValueError("候选坐标越界：归一化坐标必须在 0 到 1 之间")
+    x0n, y0n, x1n, y1n = values
+    if x1n <= x0n or y1n <= y0n:
+        raise ValueError("候选裁剪框为空或宽高无效")
+    width, height = image_size
+    pixel_box = (int(math.floor(x0n * width)), int(math.floor(y0n * height)),
+                 int(math.ceil(x1n * width)), int(math.ceil(y1n * height)))
+    if pixel_box[2] <= pixel_box[0] or pixel_box[3] <= pixel_box[1]:
+        raise ValueError("候选裁剪框对应的像素区域为空")
+    return values, pixel_box
+
+
+def _padded_crop_geometry(image_size, box):
+    """Return candidate pixels, padded/clamped crop pixels, and review flags."""
+    import math
+
+    width, height = image_size
+    normalized, (x0, y0, x1, y1) = _normalized_pixel_box(box, image_size)
+    candidate_width, candidate_height = x1 - x0, y1 - y0
+    margin_x = max(REGION_CROP_MIN_MARGIN_PX,
+                   int(math.ceil(candidate_width * REGION_CROP_MARGIN_RATIO)))
+    margin_y = max(REGION_CROP_MIN_MARGIN_PX,
+                   int(math.ceil(candidate_height * REGION_CROP_MARGIN_RATIO)))
+    requested = (x0 - margin_x, y0 - margin_y, x1 + margin_x, y1 + margin_y)
+    crop_box = (max(0, requested[0]), max(0, requested[1]),
+                min(width, requested[2]), min(height, requested[3]))
+    if crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]:
+        raise ValueError("留边后的候选裁剪框对应像素区域为空")
+
+    flags = []
+    if candidate_width < REGION_CROP_MIN_CANDIDATE_SIZE_PX or candidate_height < REGION_CROP_MIN_CANDIDATE_SIZE_PX:
+        flags.append("candidate_too_small_review")
+    margin_clamped = requested != crop_box
+    # Clamping only removes added padding; it is informational, not evidence
+    # that the AI candidate itself cuts off chart content. Keep the actual crop
+    # bounds and margin_clamped bit for UI evidence without requiring review.
+    return {
+        "normalized_box": normalized,
+        "original_pixel_box": [x0, y0, x1, y1],
+        "crop_pixel_box": list(crop_box),
+        "candidate_size": [candidate_width, candidate_height],
+        "crop_size": [crop_box[2] - crop_box[0], crop_box[3] - crop_box[1]],
+        "margin_px": [margin_x, margin_y],
+        "margin_clamped": margin_clamped,
+        "review_flags": flags,
+    }
+
+
+def _obvious_box_overlap(box, sibling_boxes, image_size, candidate_id=None):
+    normalized, _ = _normalized_pixel_box(box, image_size)
+    ax0, ay0, ax1, ay1 = normalized
+    area_a = max(1e-12, (ax1 - ax0) * (ay1 - ay0))
+    for sibling in sibling_boxes:
+        if not isinstance(sibling, dict) or sibling.get("id") == candidate_id:
+            continue
+        other, _ = _normalized_pixel_box(sibling.get("box"), image_size)
+        bx0, by0, bx1, by1 = other
+        intersection = max(0.0, min(ax1, bx1) - max(ax0, bx0)) * max(0.0, min(ay1, by1) - max(ay0, by0))
+        area_b = max(1e-12, (bx1 - bx0) * (by1 - by0))
+        if intersection / min(area_a, area_b) > REGION_CROP_OVERLAP_MIN_AREA_RATIO:
+            return True
+    return False
+
+
+def _crop_review_flag_requires_confirmation(flag):
+    if not isinstance(flag, str):
+        return False
+    normalized = flag.casefold()
+    return any(term in normalized for term in (
+        "边界", "截断", "重叠", "候选框", "不确定", "待复核",
+        "boundary", "truncated", "overlap", "candidate box", "uncertain", "review",
+    ))
+
+
+def _crop_region_image(image, box):
+    geometry = _padded_crop_geometry(image.size, box)
+    crop = image.crop(tuple(geometry["crop_pixel_box"])).convert("RGB")
+    return crop, geometry
+
+
+def _preview_data_url_for_crop(crop, max_side=720):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    preview = crop.copy()
+    preview.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buffer = BytesIO()
+    preview.save(buffer, format="JPEG", quality=82, optimize=True)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"), buffer.getvalue()
+
+
+def _region_preview_data_url(image, box, max_side=720):
+    """Encode the padded and edge-clamped candidate crop for human review."""
+    crop, _ = _crop_region_image(image, box)
+    return _preview_data_url_for_crop(crop, max_side)[0]
+
+
+def _save_optional_crop_artifact(crop_artifact, filename, content):
+    """Save a distinct derived artifact without overwriting crop evidence."""
+    directory = config.DATA_DIR / Path(crop_artifact["crop_path"]).parent
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / filename
+    if path.exists():
+        if path.read_bytes() != content:
+            raise ValueError("增强文件标识冲突，拒绝覆盖已有结果")
+    else:
+        path.write_bytes(content)
+    return str(path.relative_to(config.DATA_DIR)).replace("\\", "/")
+
+
+def _enhance_crop_artifacts(crop_png, crop_artifact, *, source_pdf=None,
+                            pdf_page=None, crop_box=None, page_image_size=None):
+    """Apply CWH's automatic enhancement and keep the raw crop as evidence."""
+    import hashlib
+    from io import BytesIO
+    from tempfile import TemporaryDirectory
+    from PIL import Image
+
+    enabled = config.CHART_CROP_ENHANCEMENT_ENABLED
+    enhanced_png = crop_png
+    enhancement = {
+        "enabled": enabled, "status": "disabled", "reader_input": "original",
+        "steps": [], "fallback_reason": None, "source_format": "PNG",
+        "output_format": "PNG", "source_sha256": crop_artifact.get("crop_sha256"),
+        "output_sha256": crop_artifact.get("crop_sha256"),
+        "source_size": None, "output_size": None,
+        "method": "cwh-auto",
+    }
+    try:
+        with Image.open(BytesIO(crop_png)) as source_image:
+            enhancement["source_size"] = list(source_image.size)
+        enhancement["output_size"] = enhancement["source_size"]
+        if enabled:
+            from .cwh_reader.enhance import enhance_image
+            from .vlm_chart_reader import _MAX_INPUT_BYTES, _MAX_DIMENSION, _MAX_PIXELS
+
+            pdf_options = {}
+            if source_pdf is not None:
+                width, height = page_image_size
+                left, top, right, bottom = crop_box
+                pdf_options = {"source_pdf": source_pdf, "pdf_page": pdf_page,
+                               "pdf_box": (left / width, top / height,
+                                           right / width, bottom / height)}
+            with TemporaryDirectory(prefix="chartaudit-enhance-") as temporary:
+                directory = Path(temporary)
+                original = directory / "original.png"
+                original.write_bytes(crop_png)
+                meta = enhance_image(original, directory, preset="auto", **pdf_options)
+                processed = Path(meta["enhanced_path"]).read_bytes()
+            size = meta["enhanced_size"]
+            dimensions = [size["width"], size["height"]]
+            if (len(processed) > _MAX_INPUT_BYTES or max(dimensions) > _MAX_DIMENSION
+                    or dimensions[0] * dimensions[1] > _MAX_PIXELS):
+                raise ValueError("增强图超过读图输入限制")
+            enhanced_png = processed
+            enhancement.update({
+                "status": "enhanced", "reader_input": "enhanced",
+                "steps": [{"name": step.split("(", 1)[0], "detail": step}
+                          for step in meta["steps_applied"]],
+                "output_size": dimensions,
+                "output_sha256": hashlib.sha256(enhanced_png).hexdigest(),
+                "pdf_source": meta.get("pdf_source"),
+            })
+    except Exception as exc:
+        enhanced_png = crop_png
+        enhancement.update(status="fallback", fallback_reason=type(exc).__name__)
+    source_path = crop_artifact["crop_path"]
+    enhancement["source_crop_path"] = source_path
+    enhancement["source_crop_sha256"] = crop_artifact.get("crop_sha256")
+    enhanced_preview_data_url = None
+    if enhancement.get("status") == "enhanced":
+        try:
+            with Image.open(BytesIO(enhanced_png)) as decoded:
+                decoded.load()
+                enhanced_preview_data_url, enhanced_preview_jpeg = _preview_data_url_for_crop(decoded)
+            enhanced_id = enhancement["output_sha256"][:24]
+            enhancement["output_path"] = _save_optional_crop_artifact(
+                crop_artifact, f"enhanced-cwh-{enhanced_id}.png", enhanced_png)
+            enhancement["preview_path"] = _save_optional_crop_artifact(
+                crop_artifact, f"enhanced-cwh-{enhanced_id}-preview.jpg", enhanced_preview_jpeg)
+        except Exception as exc:
+            # Storage/preview errors are enhancement failures too. The raw crop
+            # remains the exact reader input and is never replaced.
+            enhanced_png = crop_png
+            enhanced_preview_data_url = None
+            enhancement.update({
+                "status": "fallback", "reader_input": "original", "steps": [],
+                "fallback_reason": type(exc).__name__,
+                "output_format": "PNG", "output_size": enhancement.get("source_size"),
+                "output_sha256": crop_artifact.get("crop_sha256"),
+                "output_path": None, "preview_path": None, "pdf_source": None,
+            })
+    else:
+        enhancement["output_path"] = None
+        enhancement["preview_path"] = None
+    enhancement["reader_input_path"] = (
+        enhancement["output_path"] if enhancement.get("status") == "enhanced" else source_path
+    )
+    enhancement["reader_input_size"] = (
+        enhancement.get("output_size") if enhancement.get("status") == "enhanced"
+        else enhancement.get("source_size")
+    )
+    return enhanced_png, enhancement, enhanced_preview_data_url
+
+
+def _source_image_ocr_boxes(image):
+    """Return OCR word boxes in source-image pixels, or None if OCR is unavailable."""
+    try:
+        import numpy as np
+        from .chart_upload import _ocr_boxes
+        return _ocr_boxes(np.asarray(image.convert("RGB")))
+    except Exception:
+        # Cropping must remain available, but uncertainty must be explicit.
+        return None
+
+
+def _box_near_crop_sides(box, crop_box, tolerance):
+    """Return crop sides crossed/touched by an OCR word box."""
+    x0, y0, x1, y1 = crop_box
+    bx0, by0, bx1, by1 = (float(box[k]) for k in ("x0", "y0", "x1", "y1"))
+    sides = []
+    if by1 > y0 and by0 < y1:
+        if bx0 <= x0 + tolerance and bx1 >= x0:
+            sides.append("left")
+        if bx0 < x1 and bx1 >= x1 - tolerance:
+            sides.append("right")
+    if bx1 > x0 and bx0 < x1:
+        if by0 <= y0 + tolerance and by1 >= y0:
+            sides.append("top")
+        if by0 < y1 and by1 >= y1 - tolerance:
+            sides.append("bottom")
+    return sides
+
+
+def _ocr_candidate_overlap_ratio(word, candidate_box):
+    """Fraction of an OCR word box supported by the model's raw candidate."""
+    bx0, by0, bx1, by1 = (float(word[key]) for key in ("x0", "y0", "x1", "y1"))
+    x0, y0, x1, y1 = candidate_box
+    word_area = max(0.0, bx1 - bx0) * max(0.0, by1 - by0)
+    if word_area <= 0:
+        return 0.0
+    intersection = max(0.0, min(bx1, x1) - max(bx0, x0)) * max(
+        0.0, min(by1, y1) - max(by0, y0))
+    return intersection / word_area
+
+
+def _graphics_continuing_at_crop_edges(image, crop_box):
+    """Find aligned foreground pixels continuing across a crop edge.
+
+    The mask is relative to the median crop-corner color, so it works for both
+    light and dark chart backgrounds without relying on a chart-specific color.
+    A few isolated pixels are ignored; a short continuous stroke is retained.
+    """
+    try:
+        import numpy as np
+        x0, y0, x1, y1 = crop_box
+        source = np.asarray(image.convert("RGB"), dtype=np.int16)
+        crop = source[y0:y1, x0:x1]
+        if crop.size == 0:
+            return []
+        h, w = crop.shape[:2]
+        patch = max(2, min(8, h // 10, w // 10))
+        corners = np.concatenate((crop[:patch, :patch].reshape(-1, 3),
+                                  crop[:patch, -patch:].reshape(-1, 3),
+                                  crop[-patch:, :patch].reshape(-1, 3),
+                                  crop[-patch:, -patch:].reshape(-1, 3)), axis=0)
+        background = np.median(corners, axis=0)
+        mask = np.sqrt(np.sum((source - background) ** 2, axis=2)) >= 48
+        inner = max(2, min(6, min(h, w) // 20))
+        outer = max(2, min(12, min(h, w) // 12))
+        sides = []
+        checks = {
+            "left": (mask[y0:y1, x0:min(x1, x0 + inner)].any(axis=1),
+                     mask[y0:y1, max(0, x0 - outer):x0].any(axis=1)),
+            "right": (mask[y0:y1, max(x0, x1 - inner):x1].any(axis=1),
+                      mask[y0:y1, x1:min(source.shape[1], x1 + outer)].any(axis=1)),
+            "top": (mask[y0:min(y1, y0 + inner), x0:x1].any(axis=0),
+                    mask[max(0, y0 - outer):y0, x0:x1].any(axis=0)),
+            "bottom": (mask[max(y0, y1 - inner):y1, x0:x1].any(axis=0),
+                       mask[y1:min(source.shape[0], y1 + outer), x0:x1].any(axis=0)),
+        }
+        for side, (inside, outside) in checks.items():
+            n = min(len(inside), len(outside))
+            if n == 0:
+                continue
+            aligned = inside[:n] & outside[:n]
+            threshold = max(3, int(np.ceil(0.005 * n)))
+            if int(aligned.sum()) >= threshold:
+                sides.append(side)
+        return sides
+    except Exception:
+        return []
+
+
+def _pixel_box_overlaps_sibling(crop_box, sibling_boxes, image_size, candidate_id=None):
+    """Whether an expanded crop would materially consume a neighboring panel."""
+    x0, y0, x1, y1 = crop_box
+    crop_area = max(1, (x1 - x0) * (y1 - y0))
+    for sibling in sibling_boxes or []:
+        if not isinstance(sibling, dict) or sibling.get("id") == candidate_id:
+            continue
+        try:
+            _, (sx0, sy0, sx1, sy1) = _normalized_pixel_box(sibling.get("box"), image_size)
+        except (TypeError, ValueError):
+            continue
+        intersection = max(0, min(x1, sx1) - max(x0, sx0)) * max(0, min(y1, sy1) - max(y0, sy0))
+        sibling_area = max(1, (sx1 - sx0) * (sy1 - sy0))
+        if intersection / min(crop_area, sibling_area) > REGION_CROP_OVERLAP_MIN_AREA_RATIO:
+            return True
+    return False
+
+
+def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None):
+    """Pad a candidate, recover edge-crossing text/strokes when safe, and report evidence."""
+    import math
+
+    geometry = _padded_crop_geometry(image.size, box)
+    initial = tuple(geometry["crop_pixel_box"])
+    candidate_px = tuple(geometry["original_pixel_box"])
+    source_w, source_h = image.size
+    full_image = candidate_px == (0, 0, source_w, source_h)
+    if full_image:
+        geometry["boundary_check"] = {
+            "status": "not_needed", "before_pixel_box": list(initial),
+            "after_pixel_box": list(initial), "text_contacts": [],
+            "graphic_contacts": [], "reasons": ["候选框覆盖整张原图，无额外裁剪边界需扩展"],
+        }
+        return image.crop(initial).convert("RGB"), geometry
+
+    tolerance = max(2, int(math.ceil(min(geometry["candidate_size"]) * 0.005)))
+    guard = max(3, min(8, int(math.ceil(min(geometry["candidate_size"]) * 0.005))))
+    ocr_boxes = _source_image_ocr_boxes(image)
+    target = list(initial)
+    text_contacts = []
+    accepted_text_sides = set()
+    rejected_text_sides = set()
+    graphic_contacts = []
+    graphic_expansion_sides = []
+    graphic_filter_reasons = []
+    reasons = []
+    flags = list(geometry["review_flags"])
+    unresolved = False
+    side_names = {"left": "左", "right": "右", "top": "上", "bottom": "下"}
+    describe_sides = lambda sides: "、".join(side_names.get(side, side) for side in sides)
+
+    if ocr_boxes is None:
+        unresolved = True
+        flags.append("crop_boundary_ocr_unavailable_review")
+        reasons.append("原图文字边界检测不可用；未据此扩大裁剪框，需人工确认")
+    else:
+        for word in ocr_boxes:
+            try:
+                sides = _box_near_crop_sides(word, initial, tolerance)
+                if not sides:
+                    continue
+                confidence = float(word.get("conf", 0))
+                overlap_ratio = _ocr_candidate_overlap_ratio(word, candidate_px)
+                pixel_box = [
+                    int(math.floor(word["x0"])), int(math.floor(word["y0"])),
+                    int(math.ceil(word["x1"])), int(math.ceil(word["y1"])),
+                ]
+                accepted = (confidence >= 0.45 and
+                            overlap_ratio >= REGION_CROP_OCR_MIN_CANDIDATE_OVERLAP_RATIO)
+                if accepted:
+                    filter_reason = "OCR 框与原始候选框交叠比例达到阈值，可作为本子图扩框证据"
+                    accepted_text_sides.update(sides)
+                elif confidence < 0.45:
+                    filter_reason = "OCR 置信度低于阈值，不用于扩框"
+                    rejected_text_sides.update(sides)
+                else:
+                    filter_reason = "与原始候选框交叠不足，可能仅位于留白区/相邻子图，不扩入"
+                    rejected_text_sides.update(sides)
+                text_contacts.append({
+                    "text": str(word.get("text", "")),
+                    "pixel_box": pixel_box,
+                    "sides": sides,
+                    "confidence": round(confidence, 4),
+                    "candidate_overlap_ratio": round(overlap_ratio, 4),
+                    "accepted": accepted,
+                    "filter_reason": filter_reason,
+                })
+                if not accepted:
+                    continue
+                for side in sides:
+                    if side == "left":
+                        target[0] = min(target[0], pixel_box[0] - guard)
+                    elif side == "top":
+                        target[1] = min(target[1], pixel_box[1] - guard)
+                    elif side == "right":
+                        target[2] = max(target[2], pixel_box[2] + guard)
+                    elif side == "bottom":
+                        target[3] = max(target[3], pixel_box[3] + guard)
+            except (TypeError, ValueError, KeyError):
+                continue
+        if accepted_text_sides:
+            reasons.append("原图 OCR 文字框与原始候选框交叠充分，按证据扩框（%s）" %
+                           describe_sides(sorted(accepted_text_sides)))
+        if rejected_text_sides:
+            unresolved = True
+            flags.append("crop_boundary_margin_text_source_uncertain_review")
+            reasons.append("留白边界存在 OCR 命中，但与原始候选框交叠不足；不作为扩框证据并待确认（%s）" %
+                           describe_sides(sorted(rejected_text_sides)))
+
+    # A graphic hit in padding alone may belong to a neighboring panel. Require
+    # corroboration at the model's raw candidate edge before extending that side.
+    initial_graphic_sides = _graphics_continuing_at_crop_edges(image, initial)
+    candidate_graphic_sides = set(_graphics_continuing_at_crop_edges(image, candidate_px))
+    graphic_contacts.extend(initial_graphic_sides)
+    graphic_expansion_sides = [side for side in initial_graphic_sides
+                               if side in candidate_graphic_sides]
+    rejected_graphic_sides = [side for side in initial_graphic_sides
+                              if side not in candidate_graphic_sides]
+    if rejected_graphic_sides:
+        unresolved = True
+        flags.append("crop_boundary_margin_graphic_source_uncertain_review")
+        graphic_filter_reasons.append(
+            "候选框留白处虽有连续笔画，但原始候选边界无对应连续证据，不向该方向扩框：%s" %
+            describe_sides(rejected_graphic_sides))
+        reasons.extend(graphic_filter_reasons)
+
+    # If an untrusted margin-only word is the sole reason to use a side, trim
+    # that padding back enough to exclude the word, but never trim inside the
+    # model candidate. Trusted text/graphics on the same side retain priority.
+    tightened_sides = set()
+    for contact in text_contacts:
+        if contact["accepted"]:
+            continue
+        for side in contact["sides"]:
+            if side in accepted_text_sides or side in graphic_expansion_sides:
+                continue
+            bx0, by0, bx1, by1 = contact["pixel_box"]
+            if side == "left" and target[0] < bx1 + guard:
+                target[0] = min(candidate_px[0], max(target[0], bx1 + guard))
+            elif side == "top" and target[1] < by1 + guard:
+                target[1] = min(candidate_px[1], max(target[1], by1 + guard))
+            elif side == "right" and target[2] > bx0 - guard:
+                target[2] = max(candidate_px[2], min(target[2], bx0 - guard))
+            elif side == "bottom" and target[3] > by0 - guard:
+                target[3] = max(candidate_px[3], min(target[3], by0 - guard))
+            tightened_sides.add(side)
+    if tightened_sides:
+        reasons.append("为排除来源不确定的留白 OCR 内容，将裁剪边界收至候选框内侧安全边缘（%s）" %
+                       describe_sides(sorted(tightened_sides)))
+
+    if graphic_expansion_sides:
+        step_x = max(8, min(32, int(math.ceil(geometry["candidate_size"][0] * 0.02))))
+        step_y = max(8, min(32, int(math.ceil(geometry["candidate_size"][1] * 0.02))))
+        max_growth = max(32, min(96, int(math.ceil(max(geometry["candidate_size"]) * 0.08))))
+        growth = {"left": 0, "right": 0, "top": 0, "bottom": 0}
+        # Existing OCR-driven extension is included in target. Iterate only on
+        # sides corroborated at the raw candidate edge; never expand padding-only hits.
+        for _ in range(12):
+            current = (max(0, target[0]), max(0, target[1]),
+                       min(source_w, target[2]), min(source_h, target[3]))
+            still = [side for side in _graphics_continuing_at_crop_edges(image, current)
+                     if side in graphic_expansion_sides]
+            changed = False
+            for side in still:
+                step = step_x if side in ("left", "right") else step_y
+                if growth[side] >= max_growth:
+                    unresolved = True
+                    continue
+                amount = min(step, max_growth - growth[side])
+                if side == "left" and current[0] > 0:
+                    target[0] = max(0, target[0] - amount)
+                elif side == "right" and current[2] < source_w:
+                    target[2] = min(source_w, target[2] + amount)
+                elif side == "top" and current[1] > 0:
+                    target[1] = max(0, target[1] - amount)
+                elif side == "bottom" and current[3] < source_h:
+                    target[3] = min(source_h, target[3] + amount)
+                else:
+                    unresolved = True
+                    continue
+                growth[side] += amount
+                changed = True
+            if not changed:
+                break
+        reasons.append("图形笔画在原始候选框边界和裁剪边界均连续越界（%s），作为扩框证据" %
+                       describe_sides(graphic_expansion_sides))
+
+    bounded = (max(0, target[0]), max(0, target[1]),
+               min(source_w, target[2]), min(source_h, target[3]))
+    changed = bounded != initial
+    collision = changed and _pixel_box_overlaps_sibling(
+        bounded, sibling_boxes, image.size, candidate_id)
+    if collision:
+        bounded = initial
+        unresolved = True
+        flags.append("crop_boundary_expansion_neighbor_overlap_review")
+        reasons.append("拟扩框会与相邻子图候选明显重叠；保留原框并待人工确认")
+    elif changed:
+        reasons.append("裁剪框已按原图像素坐标安全扩展并复裁")
+
+    remaining_text = []
+    if ocr_boxes is not None:
+        for word in ocr_boxes:
+            try:
+                if float(word.get("conf", 0)) >= 0.45:
+                    remaining_text.extend(_box_near_crop_sides(word, bounded, 0))
+            except (TypeError, ValueError, KeyError):
+                continue
+    remaining_graphics = _graphics_continuing_at_crop_edges(image, bounded)
+    if remaining_text:
+        unresolved = True
+        flags.append("crop_boundary_text_still_touches_review")
+        reasons.append("扩框后仍有文字框接触裁剪边界（%s）；无法确认字形完整" % describe_sides(sorted(set(remaining_text))))
+    if remaining_graphics:
+        unresolved = True
+        flags.append("crop_boundary_graphics_still_continue_review")
+        reasons.append("扩框后图形笔画仍穿越裁剪边界（%s）；无法确认图形完整" % describe_sides(remaining_graphics))
+
+    geometry["initial_crop_pixel_box"] = list(initial)
+    geometry["crop_pixel_box"] = list(bounded)
+    geometry["crop_size"] = [bounded[2] - bounded[0], bounded[3] - bounded[1]]
+    geometry["review_flags"] = list(dict.fromkeys(flags))
+    geometry["boundary_check"] = {
+        "status": "review_required" if unresolved else ("auto_expanded" if changed else "clear"),
+        "before_pixel_box": list(initial), "after_pixel_box": list(bounded),
+        "text_contacts": text_contacts,
+        "graphic_contacts": graphic_contacts,
+        "graphic_expansion_sides": graphic_expansion_sides,
+        "graphic_filter_reasons": graphic_filter_reasons,
+        "reasons": reasons or ["未检测到文字框或图形笔画接触裁剪边界"],
+    }
+    return image.crop(bounded).convert("RGB"), geometry
+
+
+def _render_candidate_crop_artifacts(image, box, source_bytes, candidate_id,
+                                     sibling_boxes=None, *, pdf_page=None):
+    """Render one boundary-checked crop and its conservative enhanced evidence."""
+    from io import BytesIO
+
+    crop, geometry = _boundary_aware_crop(
+        image, box, sibling_boxes=sibling_boxes, candidate_id=candidate_id)
+    output = BytesIO()
+    crop.save(output, format="PNG")
+    crop_png = output.getvalue()
+    preview_data_url, preview_jpeg = _preview_data_url_for_crop(crop)
+    artifacts = _save_region_artifacts(source_bytes, candidate_id, crop_png, preview_jpeg)
+    _, enhancement, enhanced_preview = _enhance_crop_artifacts(
+        crop_png, artifacts, source_pdf=source_bytes if pdf_page is not None else None,
+        pdf_page=pdf_page, crop_box=geometry["crop_pixel_box"], page_image_size=image.size)
+    return crop, geometry, preview_data_url, artifacts, enhancement, enhanced_preview
+
+
+def _save_region_artifacts(source_bytes, candidate_id, crop_png, preview_jpeg):
+    """Persist immutable crop/preview artifacts under source+content-derived IDs."""
+    import hashlib
+
+    source_sha = hashlib.sha256(bytes(source_bytes)).hexdigest()
+    crop_sha = hashlib.sha256(crop_png).hexdigest()
+    preview_sha = hashlib.sha256(preview_jpeg).hexdigest()
+    candidate_key = hashlib.sha256(str(candidate_id).encode("utf-8")).hexdigest()[:16]
+    artifact_key = hashlib.sha256((source_sha + candidate_key + crop_sha).encode()).hexdigest()[:24]
+    relative_dir = Path("chart_region_crops") / source_sha[:24] / candidate_key / artifact_key
+    directory = config.DATA_DIR / relative_dir
+    directory.mkdir(parents=True, exist_ok=True)
+    crop_path = directory / "crop.png"
+    preview_path = directory / "preview.jpg"
+    # Artifacts are deterministic for these immutable inputs; never mutate the
+    # uploaded source, and never replace a non-identical existing artifact.
+    for path, content in ((crop_path, crop_png), (preview_path, preview_jpeg)):
+        if path.exists():
+            if path.read_bytes() != content:
+                raise ValueError("裁剪文件标识冲突，拒绝覆盖已有结果")
+        else:
+            path.write_bytes(content)
+    return {
+        "artifact_id": artifact_key,
+        "crop_path": str(relative_dir / "crop.png").replace("\\", "/"),
+        "crop_absolute_path": str(crop_path.resolve()),
+        "preview_path": str(relative_dir / "preview.jpg").replace("\\", "/"),
+        "crop_sha256": crop_sha,
+        "preview_sha256": preview_sha,
+    }
+
+
+def _crop_chart_candidate(blob, filename, candidate):
+    """Validate VLM geometry, pad/clamp a working copy, and return crop evidence."""
+    import hashlib
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
+
+    if not isinstance(candidate, dict):
+        raise ValueError("candidate 必须是对象")
+    candidate_id = candidate.get("id")
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
+        raise ValueError("candidate 缺少有效候选 ID")
+    box = candidate.get("box")
+    suffix = Path(filename).suffix.lower()
+    pdf_page = None
+    if suffix == ".pdf":
+        page_value = candidate.get("page")
+        if isinstance(page_value, bool) or not isinstance(page_value, int) or page_value < 1:
+            raise ValueError("PDF 候选缺少有效页码（页码从 1 开始）")
+        try:
+            import pymupdf
+        except ImportError as exc:
+            raise ValueError("PDF 裁剪不可用：缺少 PyMuPDF") from exc
+        try:
+            document = pymupdf.open(stream=bytes(blob), filetype="pdf")
+            with document:
+                if page_value > len(document):
+                    raise ValueError("PDF 页码超出范围：文档共 %d 页，请重新生成候选" % len(document))
+                page = document[page_value - 1]
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(150 / 72, 150 / 72),
+                                      colorspace=pymupdf.csRGB, alpha=False)
+                image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("无效 PDF 或无法渲染指定页面") from exc
+        pdf_page = page_value
+    elif suffix in {".png", ".jpg", ".jpeg"}:
+        try:
+            with Image.open(BytesIO(blob)) as decoded:
+                if decoded.format not in {"PNG", "JPEG"}:
+                    raise ValueError("上传内容与文件扩展名不符：仅支持 PNG/JPEG")
+                decoded.load()
+                image = decoded.convert("RGB").copy()
+        except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+            raise ValueError("图片文件损坏或格式无效，请上传有效 PNG/JPEG") from exc
+        page_value = candidate.get("page")
+        if page_value not in (None, 1):
+            raise ValueError("图片候选页码无效：图片仅有第 1 页")
+    else:
+        raise ValueError("子图读取仅支持 PDF、PNG、JPEG")
+
+    normalized, pixel_box = _normalized_pixel_box(box, image.size)
+    crop, geometry = _boundary_aware_crop(
+        image, normalized, sibling_boxes=candidate.get("sibling_boxes", []),
+        candidate_id=candidate_id)
+    flags = list(geometry["review_flags"])
+    # Geometric sibling checks only add a review flag; they never change the
+    # model's panel count or split a candidate.
+    sibling_boxes = candidate.get("sibling_boxes", [])
+    if not isinstance(sibling_boxes, list):
+        raise ValueError("sibling_boxes 必须是数组")
+    if _obvious_box_overlap(normalized, sibling_boxes, image.size, candidate_id):
+        flags.append("overlapping_candidate_boxes_review")
+    for flag in candidate.get("review_flags", []):
+        if isinstance(flag, str) and flag not in flags:
+            flags.append(flag)
+    output = BytesIO()
+    crop.save(output, format="PNG")
+    crop_png = output.getvalue()
+    preview_data_url, preview_jpeg = _preview_data_url_for_crop(crop)
+    artifacts = _save_region_artifacts(blob, candidate_id, crop_png, preview_jpeg)
+    review_required = bool(candidate.get("review_required")) or any(
+        _crop_review_flag_requires_confirmation(flag) for flag in flags
+    )
+    return crop_png, {
+        "source_filename": Path(filename).name,
+        "pdf_page": pdf_page,
+        "candidate_id": candidate_id,
+        "original_box": [round(v, 8) for v in normalized],
+        "original_pixel_box": pixel_box,
+        "initial_crop_pixel_box": geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"]),
+        "crop_pixel_box": geometry["crop_pixel_box"],
+        "crop_boundary_check": geometry.get("boundary_check"),
+        "original_size": list(image.size),
+        "candidate_size": geometry["candidate_size"],
+        "crop_size": geometry["crop_size"],
+        "margin_px": geometry["margin_px"],
+        "margin_clamped": geometry["margin_clamped"],
+        "coordinates": "normalized_xyxy_0_1",
+        "review_flags": flags,
+        "review_required": review_required,
+        "crop_preview_data_url": preview_data_url,
+        "crop_artifact": artifacts,
+        "source_sha256": hashlib.sha256(bytes(blob)).hexdigest(),
+    }
+
+
 # --------------------------------------------------------------------------- #
 # routes
 # --------------------------------------------------------------------------- #
@@ -203,25 +913,351 @@ def _register_routes(app):
         except DemoUnavailable as exc:
             return _error(str(exc), 503)
 
+    def _detect_pdf_candidate_pages(blob, filename, provider_id):
+        """Ask the configured VLM to interpret each complete rendered PDF page."""
+        from io import BytesIO
+        import pymupdf
+        from PIL import Image
+        from . import vlm_subplot_detector
+
+        with pymupdf.open(stream=blob, filetype="pdf") as document:
+            page_count = len(document)
+            if page_count < 1:
+                raise ValueError("PDF 中没有可读取页面")
+            pages = []
+            all_candidates = []
+            any_composite = False
+            for page_index in range(min(page_count, 12)):
+                page = document[page_index]
+                page_max_points = max(float(page.rect.width), float(page.rect.height))
+                render_scale = min(150 / 72, 2048 / max(1.0, page_max_points))
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(render_scale, render_scale),
+                                      colorspace=pymupdf.csRGB, alpha=False)
+                preview = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                image_buffer = BytesIO()
+                preview.save(image_buffer, format="PNG", optimize=True)
+                detection = vlm_subplot_detector.detect_subplots(
+                    image_buffer.getvalue(), provider_id=provider_id)
+                any_composite = any_composite or detection["is_composite"]
+                candidates = []
+                for panel in detection["panels"]:
+                    full_page = (not detection["is_composite"] and
+                                 panel["normalized_box"] == [0.0, 0.0, 1.0, 1.0])
+                    flags = list(panel["review_flags"])
+                    candidate = {
+                        "id": panel["id"], "label": panel["label"],
+                        "box": panel["normalized_box"],
+                        "shared_axes_group": panel["shared_axes_group"],
+                        "chart_types": panel["chart_types"],
+                        "confidence": panel["confidence"], "review_flags": flags,
+                        "review_required": False if full_page else any(
+                            any(term in flag.casefold() for term in
+                                ("边界", "候选框", "重叠", "截断", "boundary", "box", "overlap"))
+                            for flag in flags),
+                        "source": "PDF页面视觉大模型候选", "page": page_index + 1,
+                    }
+                    candidates.append(candidate)
+                pages.append({"page": page_index + 1,
+                              "image_size": [pix.width, pix.height],
+                              "status": "ok", "reason": "视觉大模型整页判断与候选框",
+                              "candidates": candidates})
+                all_candidates.extend(candidates)
+        processed = len(pages)
+        return {
+            "status": "ok", "kind": "pdf", "detection_method": "vlm",
+            "is_composite": any_composite,
+            "reason": "视觉大模型逐页查看完整 PDF 页面并提出候选框；请选择目标子图后继续读图。",
+            "coordinates": "normalized_xyxy_0_1", "page_count": page_count,
+            "processed_page_count": processed, "truncated": page_count > processed,
+            "pages": pages, "candidates": all_candidates, "source_filename": filename,
+        }
+
+    @app.post("/api/chart-upload/regions")
+    def chart_upload_regions():
+        """Propose reviewable crop regions from one raster or a bounded PDF prefix."""
+        from io import BytesIO
+        from PIL import Image
+        from . import vlm_subplot_detector
+
+        uploaded = request.files.get("file")
+        if uploaded is None or not uploaded.filename:
+            return _error("请上传 PNG/JPEG 图片或 PDF")
+        filename = _safe_name(uploaded.filename, "figure")
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".pdf", ".png", ".jpg", ".jpeg"}:
+            return _error("候选区域仅支持 PDF、PNG、JPEG")
+        blob = uploaded.read()
+        if not blob:
+            return _error("上传文件为空")
+        image_asset = None
+        try:
+            if suffix == ".pdf":
+                if not blob.startswith(b"%PDF-"):
+                    return _error("上传内容不是有效 PDF")
+                import pymupdf
+                payload = _detect_pdf_candidate_pages(
+                    blob, filename, request.form.get("provider_id") or "ecloud")
+                with pymupdf.open(stream=blob, filetype="pdf") as document:
+                    for page_data in payload["pages"]:
+                        page = document[page_data["page"] - 1]
+                        pix = page.get_pixmap(matrix=pymupdf.Matrix(100 / 72, 100 / 72),
+                                              colorspace=pymupdf.csRGB, alpha=False)
+                        preview = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                        siblings = [{"id": item["id"], "box": item["box"]}
+                                    for item in page_data["candidates"]]
+                        for candidate in page_data["candidates"]:
+                            (_, geometry, candidate["preview_data_url"], candidate["crop_artifact"],
+                             candidate["enhancement"], candidate["enhanced_preview_data_url"]) = _render_candidate_crop_artifacts(
+                                preview, candidate["box"], blob, candidate["id"], siblings,
+                                pdf_page=page_data["page"])
+                            if _obvious_box_overlap(candidate["box"], siblings, preview.size, candidate["id"]):
+                                geometry["review_flags"].append("overlapping_candidate_boxes_review")
+                            candidate["initial_crop_pixel_box"] = geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"])
+                            candidate["crop_pixel_box"] = geometry["crop_pixel_box"]
+                            candidate["crop_boundary_check"] = geometry.get("boundary_check")
+                            candidate["crop_margin_clamped"] = geometry["margin_clamped"]
+                            candidate["crop_review_flags"] = geometry["review_flags"]
+                            candidate["review_required"] = bool(candidate.get("review_required")) or bool(geometry["review_flags"])
+            else:
+                image_asset = _prepare_chart_image(blob, filename)
+                image_meta = _asset_metadata(image_asset)
+                # The VLM sees the complete immutable original. Python uses only
+                # a separate working copy for the requested candidate previews.
+                detection = vlm_subplot_detector.detect_subplots(
+                    image_asset.original_bytes,
+                    provider_id=request.form.get("provider_id") or "ecloud",
+                )
+                image = image_asset.open_working_copy().convert("RGB")
+                candidates = []
+                detection_siblings = [{"id": panel["id"], "box": panel["normalized_box"]}
+                                      for panel in detection["panels"]]
+                for panel in detection["panels"]:
+                    is_single_full_image = (
+                        not detection["is_composite"]
+                        and panel["normalized_box"] == [0.0, 0.0, 1.0, 1.0]
+                    )
+                    candidate = {
+                        "id": panel["id"],
+                        "label": panel["label"],
+                        "box": panel["normalized_box"],
+                        "shared_axes_group": panel["shared_axes_group"],
+                        "chart_types": panel["chart_types"],
+                        "confidence": panel["confidence"],
+                        "review_flags": panel["review_flags"],
+                        "review_required": False if is_single_full_image else any(
+                            any(term in flag.casefold() for term in
+                                ("边界", "候选框", "重叠", "截断", "boundary", "box", "overlap"))
+                            for flag in panel["review_flags"]
+                        ),
+                        "source": "视觉大模型候选",
+                        "page": 1,
+                    }
+                    (_, geometry, candidate["preview_data_url"], candidate["crop_artifact"],
+                     candidate["enhancement"], candidate["enhanced_preview_data_url"]) = _render_candidate_crop_artifacts(
+                        image, candidate["box"], image_asset.original_bytes, candidate["id"], detection_siblings)
+                    if _obvious_box_overlap(candidate["box"], detection_siblings, image.size, candidate["id"]):
+                        geometry["review_flags"].append("overlapping_candidate_boxes_review")
+                    candidate["initial_crop_pixel_box"] = geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"])
+                    candidate["crop_pixel_box"] = geometry["crop_pixel_box"]
+                    candidate["crop_boundary_check"] = geometry.get("boundary_check")
+                    candidate["crop_margin_clamped"] = geometry["margin_clamped"]
+                    candidate["crop_review_flags"] = geometry["review_flags"]
+                    candidate["review_required"] = candidate["review_required"] or bool(geometry["review_flags"])
+                    candidates.append(candidate)
+                image_size = [image.width, image.height]
+                payload = {
+                    "status": "ok", "kind": "image", "detection_method": "vlm",
+                    "is_composite": detection["is_composite"],
+                    "reason": (
+                        "视觉大模型判定为单图，完整图像框将直接进入裁剪与轻量增强流程，结果供后续读图。"
+                        if not detection["is_composite"]
+                        else "视觉大模型根据整图提出复合图子图候选框；预览供用户选取。"
+                    ),
+                    "coordinates": "normalized_xyxy_0_1",
+                    "image_size": image_size, "page_count": 1,
+                    "processed_page_count": 1, "truncated": False,
+                    "pages": [{"page": 1, "image_size": image_size,
+                               "status": "ok", "reason": "视觉大模型候选",
+                               "candidates": candidates}],
+                    "candidates": candidates,
+                    "image_asset": image_meta,
+                }
+                return jsonify(payload)
+            payload["kind"] = "pdf"
+            return jsonify(payload)
+        except vlm_subplot_detector.VLMSubplotDetectorError as exc:
+            status = 503 if exc.code in {
+                "missing_api_key", "quota_exceeded", "model_unavailable", "provider_unavailable"
+            } else 422
+            return jsonify({"error": str(exc), "code": exc.code}), status
+        except Exception as exc:
+            app.logger.exception("chart region candidate generation failed")
+            if suffix != ".pdf":
+                return _error("图像校验/保存或候选区域生成失败：%s" % type(exc).__name__, 422)
+            return _error("候选区域生成失败：%s" % type(exc).__name__, 422)
+
+    @app.post("/api/chart-upload/regions/analyze")
+    def chart_upload_region_analyze():
+        """Read exactly one explicitly selected crop from an uploaded raster/PDF."""
+        from .chart_upload import ChartUploadError, analyze_structured
+        from .vlm_chart_reader import VLMChartReaderError
+        from .workbook_candidates import WorkbookCandidateError
+        from .csv_candidates import CsvCandidateError
+
+        uploaded = request.files.get("file")
+        source = request.files.get("source")
+        if uploaded is None or not uploaded.filename:
+            return _error("读取子图时必须重新提交原始 PDF/PNG/JPEG 文件")
+        filename = _safe_name(uploaded.filename, "figure")
+        if Path(filename).suffix.lower() not in {".pdf", ".png", ".jpg", ".jpeg"}:
+            return _error("子图读取仅支持 PDF、PNG、JPEG")
+        if source and source.filename and not source.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+            return _error("source 仅支持 XLSX、XLSM 或 CSV")
+        try:
+            candidate = json.loads(request.form.get("candidate") or "null")
+            source_candidate = json.loads(request.form.get("source_candidate") or "null")
+        except json.JSONDecodeError:
+            return _error("candidate/source_candidate 不是合法 JSON")
+        if source_candidate is not None and (not source or not source.filename):
+            return _error("确认标准表候选时必须提交标准源文件（XLSX/CSV）")
+        try:
+            source_bytes = uploaded.read()
+            crop_bytes, provenance = _crop_chart_candidate(source_bytes, filename, candidate)
+            crop_preview_data_url = provenance.pop("crop_preview_data_url")
+            pdf_page = provenance["pdf_page"]
+            reader_input_bytes, enhancement, enhanced_preview_data_url = _enhance_crop_artifacts(
+                crop_bytes, provenance["crop_artifact"],
+                source_pdf=source_bytes if pdf_page is not None else None,
+                pdf_page=pdf_page, crop_box=provenance["crop_pixel_box"],
+                page_image_size=provenance["original_size"])
+            provenance["enhancement"] = enhancement
+            xlsx_bytes = source.read() if source and source.filename else None
+            source_name = _safe_name(source.filename, "source.csv") if xlsx_bytes is not None else None
+            chart_id = "p%s-%s" % (provenance.get("pdf_page") or 1,
+                                    provenance.get("candidate_id") or "selected")
+            result = analyze_structured(reader_input_bytes, xlsx_bytes, "ecloud",
+                                       candidate=source_candidate, chart_id=chart_id,
+                                       use_cwh=True,
+                                        **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
+            if isinstance(result.get("chart", {}).get("image_input"), dict):
+                result["chart"]["image_input"].update({
+                    "reader_input_path": enhancement.get("reader_input_path"),
+                    "source_crop_sha256": provenance.get("crop_artifact", {}).get("crop_sha256"),
+                    "enhancement_status": enhancement.get("status"),
+                })
+            result["provenance"] = provenance
+            result["crop_preview_data_url"] = crop_preview_data_url
+            result["enhanced_preview_data_url"] = enhanced_preview_data_url
+            result["enhancement"] = enhancement
+            result["chart_crop"] = {"format": "PNG",
+                                    "width": provenance["crop_size"][0],
+                                    "height": provenance["crop_size"][1],
+                                    "initial_crop_pixel_box": provenance["initial_crop_pixel_box"],
+                                     "crop_pixel_box": provenance["crop_pixel_box"],
+                                     "crop_boundary_check": provenance["crop_boundary_check"],
+                                    "margin_clamped": provenance["margin_clamped"],
+                                    "crop_artifact": provenance["crop_artifact"],
+                                    "reader_input": enhancement["reader_input"],
+                                    "reader_input_size": enhancement["reader_input_size"],
+                                    "reader_input_path": enhancement["reader_input_path"],
+                                    "enhancement_status": enhancement["status"],
+                                    "enhancement_steps": enhancement["steps"],
+                                    "review_required": provenance["review_required"],
+                                    "review_flags": provenance["review_flags"],
+                                    "note": "读图使用另存的增强裁剪图；增强关闭或失败时使用原始裁剪图。"}
+            # Include stable origin metadata on each reading without altering the
+            # existing standard CSV, comparison evidence, or their source cells.
+            for row in result.get("chart_rows", []):
+                row["provenance"] = provenance
+            for row in result.get("comparison", []):
+                if row.get("chart_value") is not None:
+                    row["provenance"] = provenance
+            return jsonify(result)
+        except VLMChartReaderError as exc:
+            status = 503 if exc.code in {"missing_api_key", "provider_unavailable", "model_unavailable", "quota_exceeded"} else 422
+            return jsonify({"code": exc.code, "error": str(exc)}), status
+        except (ValueError, ChartUploadError, WorkbookCandidateError, CsvCandidateError) as exc:
+            return _error(str(exc), 422)
+        except Exception as exc:
+            app.logger.exception("chart upload selected-crop analyze failed")
+            return _error("子图裁剪或读图/读表失败：%s" % type(exc).__name__, 422)
+
     @app.post("/api/chart-upload/analyze")
     def chart_upload_analyze():
-        """Generic single-chart MVP: image + xlsx -> per-bar records (no path args)."""
-        from .chart_upload import ChartUploadError, analyze
+        """AI proposes XLSX coordinates; Python reads all standard values."""
+        from .chart_upload import ChartUploadError, analyze_structured
+        from .vlm_chart_reader import VLMChartReaderError
+        from .workbook_candidates import WorkbookCandidateError
+        from .csv_candidates import CsvCandidateError
         image = request.files.get("image")
         source = request.files.get("source")
         if image is None or not image.filename:
-            return _error("请上传柱状图（PNG/JPEG）")
+            return _error("请上传图表图片（PNG/JPEG）")
         if not image.filename.lower().endswith((".png", ".jpg", ".jpeg")):
             return _error("image 仅支持 PNG/JPEG")
-        if source and not source.filename.lower().endswith((".xlsx", ".xlsm")):
-            return _error("source 仅支持 XLSX")
+        if source and source.filename and not source.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+            return _error("source 仅支持 XLSX、XLSM 或 CSV")
         try:
-            return jsonify(analyze(image.read(), source.read() if source else None))
-        except ChartUploadError as exc:
+            asset = _prepare_chart_image(image.read(), _safe_name(image.filename, "figure.png"))
+            metadata = _asset_metadata(asset)
+            # Serialize a fresh working copy in memory for analysis. Transformations
+            # stay isolated from original_bytes and the immutable saved original.
+            from io import BytesIO
+            working = asset.create_working_copy().convert("RGB")
+            scratch = BytesIO()
+            working.save(scratch, format="PNG")
+            chart_id = "image-" + str(metadata["sha256"])[:24]
+            source_blob = source.read() if source and source.filename else None
+            source_name = _safe_name(source.filename, "source.csv") if source_blob is not None else None
+            result = analyze_structured(scratch.getvalue(), source_blob,
+                                        request.form.get("provider_id") or "ecloud",
+                                        chart_id=chart_id, **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
+            if isinstance(result.get("chart", {}).get("image_input"), dict):
+                result["chart"]["image_input"]["source_asset_id"] = metadata["asset_id"]
+            result["image_asset"] = metadata
+            return jsonify(result)
+        except VLMChartReaderError as exc:
+            status = 503 if exc.code in {"missing_api_key", "provider_unavailable", "model_unavailable", "quota_exceeded"} else 422
+            return jsonify({"code": exc.code, "error": str(exc)}), status
+        except (ChartUploadError, WorkbookCandidateError, CsvCandidateError) as exc:
             return _error(str(exc), 422)
         except Exception as exc:
             app.logger.exception("chart upload analyze failed")
-            return _error("读图/读表失败：%s" % type(exc).__name__, 422)
+            return _error("图像校验/保存或读图/读表失败：%s" % type(exc).__name__, 422)
+
+    @app.post("/api/chart-upload/confirm")
+    def chart_upload_confirm():
+        """Revalidate a user-selected AI proposal and extract source cells."""
+        from .chart_upload import ChartUploadError, analyze_structured
+        from .vlm_chart_reader import VLMChartReaderError
+        from .workbook_candidates import WorkbookCandidateError
+        from .csv_candidates import CsvCandidateError
+        image = request.files.get("image")
+        source = request.files.get("source")
+        raw_candidate = request.form.get("candidate")
+        if image is None or not image.filename or source is None or not source.filename:
+            return _error("确认候选时必须重新提交图像和标准源文件（XLSX/CSV）")
+        if image is not None and image.filename and not image.filename.lower().endswith((".png", ".jpg", ".jpeg")):
+            return _error("image 仅支持 PNG/JPEG")
+        if source is None or not source.filename:
+            return _error("确认候选时必须提交标准源文件（XLSX/CSV）")
+        if not source.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+            return _error("source 仅支持 XLSX、XLSM 或 CSV")
+        try:
+            candidate = json.loads(raw_candidate or "null")
+        except json.JSONDecodeError:
+            return _error("candidate 不是合法 JSON")
+        try:
+            return jsonify(analyze_structured(image.read(), source.read(), "ecloud", candidate,
+                                             source_name=_safe_name(source.filename, "source.csv")))
+        except VLMChartReaderError as exc:
+            status = 503 if exc.code in {"missing_api_key", "provider_unavailable", "model_unavailable", "quota_exceeded"} else 422
+            return jsonify({"code": exc.code, "error": str(exc)}), status
+        except (ChartUploadError, WorkbookCandidateError, CsvCandidateError) as exc:
+            return _error(str(exc), 422)
+        except Exception as exc:
+            app.logger.exception("chart upload confirm failed")
+            return _error("候选复核失败：%s" % type(exc).__name__, 422)
 
     @app.post("/api/chart-upload/batch")
     def chart_upload_batch():
@@ -319,19 +1355,6 @@ def _register_routes(app):
         mode = (request.form.get("mode") or "manual").strip().lower()
         if mode not in ("manual", "auto"):
             return _error("mode 只能是 manual 或 auto")
-        analysis_mode = request.form.get("analysis_mode") or None
-        analysis_page = request.form.get("analysis_page") or None
-        analysis_focus = (request.form.get("analysis_focus") or "").strip()
-        if analysis_mode not in (None, "ai_only"):
-            return _error("不支持该核验模式")
-        if analysis_focus and (analysis_mode != "ai_only" or len(analysis_focus) > 100):
-            return _error("核验目标最多可填 100 个字符")
-        if analysis_page:
-            if analysis_mode != "ai_only" or not analysis_page.isascii() or not analysis_page.isdecimal() or len(analysis_page) > 3:
-                return _error("请填写有效的 PDF 页码")
-            analysis_page = int(analysis_page)
-            if not 1 <= analysis_page <= config.MAX_PDF_PAGES:
-                return _error("请填写有效的 PDF 页码")
         provider_id = (request.form.get("provider_id") or "").strip() or None
         if provider_id and providers.get_config(provider_id) is None:
             return _error("provider_id 不存在", 400)
@@ -366,9 +1389,7 @@ def _register_routes(app):
             source.save(str(workdir / "source.bin"))
 
         db.create_audit(audit_id, pdf_name, source_name, mode, provider_id,
-                        {"uploaded_at": utc_now(), "mapping": mapping or None,
-                         "analysis_mode": analysis_mode, "analysis_page": analysis_page,
-                         "analysis_focus": analysis_focus or None})
+                        {"uploaded_at": utc_now(), "mapping": mapping or None})
         db.add_event(audit_id, "human", "done", "上传材料",
                      "PDF：%s%s" % (pdf_name, "；源表：%s" % source_name if source_name else "；未提供源表"))
         pipeline.enqueue(audit_id)

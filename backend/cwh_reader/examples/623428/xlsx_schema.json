@@ -1,0 +1,70 @@
+{
+  "ambiguous": false,
+  "selected_index": 0,
+  "candidates": [
+    {
+      "name": "Fig2 panel 2C - Methionine m+5",
+      "sheet": "Fig2",
+      "layout": "column_groups",
+      "header_row": 18,
+      "data_row_start": 20,
+      "data_row_end": 25,
+      "category_col": null,
+      "series_col": null,
+      "value_col": null,
+      "series_columns": [
+        {
+          "category": "Control",
+          "series": "Uninf",
+          "col": "B"
+        },
+        {
+          "category": "Control",
+          "series": "INF",
+          "col": "C"
+        },
+        {
+          "category": "Ahcy-RNAi",
+          "series": "Uninf",
+          "col": "D"
+        },
+        {
+          "category": "Ahcy-RNAi",
+          "series": "INF",
+          "col": "E"
+        }
+      ],
+      "transpose_category_series": false,
+      "include_values": [],
+      "category_map": {},
+      "series_map": {},
+      "aggregate": "mean",
+      "unit": "%",
+      "reason": "Panel 2C 标题为 Methionine m+5，与图表标题一致；表头行18-19包含 Control/Ahcy-RNAi 和 Uninf/INF 分组，数据行20-25为重复测量值，需按均值聚合。"
+    }
+  ],
+  "structure_check": {
+    "candidate_index": 0,
+    "expected_points": [
+      [
+        "Ahcy-RNAi",
+        "INF"
+      ],
+      [
+        "Ahcy-RNAi",
+        "Uninf"
+      ],
+      [
+        "Control",
+        "INF"
+      ],
+      [
+        "Control",
+        "Uninf"
+      ]
+    ],
+    "expected_count": 4,
+    "matched_count": 4,
+    "missing_points": []
+  }
+}

@@ -44,6 +44,7 @@ MAX_UPLOAD_BYTES = int(os.environ.get("CHARTAUDIT_MAX_UPLOAD_BYTES", str(64 * 10
 MAX_SOURCE_BYTES = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_BYTES", str(32 * 1024 * 1024)))
 MAX_SOURCE_ROWS = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_ROWS", "20000"))
 MAX_PDF_PAGES = int(os.environ.get("CHARTAUDIT_MAX_PDF_PAGES", "200"))
+CHART_CROP_ENHANCEMENT_ENABLED = os.environ.get("CHARTAUDIT_CROP_ENHANCEMENT_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 # Preconfigured China Mobile Cloud provider.  The API key is never stored here.
 ECLOUD_PROVIDER_ID = "ecloud"

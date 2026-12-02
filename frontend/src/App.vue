@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from './components/AppIcon.vue'
 import AuditLauncher from './components/AuditLauncher.vue'
 import AuditWorkspace from './views/AuditWorkspace.vue'
-import ReadingDemo from './views/ReadingDemo.vue'
 import ChartUpload from './views/ChartUpload.vue'
 import ProviderDialog from './components/ProviderDialog.vue'
 import {
@@ -11,13 +10,19 @@ import {
   providers, providersState, toasts, dismissToast
 } from './store'
 import { auditStatusText, dateTimeText } from './utils/format'
+import { deleteHistoryRecord, getHistoryRecord, listHistoryRecords, saveHistoryRecord } from './historyStore.js'
 
-const route = reactive({ name: 'home', id: '', initialStatus: 'queued' })
+const route = reactive({ name: 'home', id: '', historyId: '', initialStatus: 'queued' })
+const historyOpen = ref(false)
+const historyRecords = ref([])
+const historyRecord = ref(null)
+const historyError = ref('')
 const settingsOpen = ref(false)
 const recent = ref([])
+const imageUpload = ref(null)
+const imageRunId = ref  (0)
 
 const isHome = computed(() => route.name === 'home')
-const isReadingDemo = computed(() => route.name === 'reading-demo')
 const isChartUpload = computed(() => route.name === 'chart-upload')
 const providerLabel = computed(() => {
   if (providersState.loading) return '读取供应商…'
@@ -29,21 +34,20 @@ const providerLabel = computed(() => {
 function parseHash() {
   const raw = (window.location.hash || '').replace(/^#/, '')
   const m = /^\/audit\/([^/?#]+)(?:\?status=([a-z_]+))?/.exec(raw)
-  const demo = /^\/reading-demo/.exec(raw)
-  const upload = /^\/chart-upload/.exec(raw)
+  const upload = /^\/chart-upload(?:\?history=([^&]+))?/.exec(raw)
   if (m) {
     route.name = 'audit'
     route.id = decodeURIComponent(m[1])
+    route.historyId = ''
     route.initialStatus = m[2] || 'queued'
-  } else if (demo) {
-    route.name = 'reading-demo'
-    route.id = ''
   } else if (upload) {
     route.name = 'chart-upload'
     route.id = ''
+    route.historyId = upload[1] ? decodeURIComponent(upload[1]) : ''
   } else {
     route.name = 'home'
     route.id = ''
+    route.historyId = ''
   }
 }
 
@@ -57,7 +61,14 @@ function navigate(hash) {
 
 function openAudit({ id, status }) {
   remember({ id, status, at: Date.now(), name: '' })
+  saveHistoryRecord({ id: `pdf-${id}`, auditId: id, type: 'pdf', title: `PDF 核验 #${id}`, status, stage: status || 'queued', updatedAt: Date.now() })
+    .then(refreshHistory).catch((e) => { historyError.value = `PDF 历史索引保存失败：${e.message || '存储不可用'}` })
   navigate('#/audit/' + encodeURIComponent(id) + (status ? '?status=' + status : ''))
+}
+
+function openImageUpload(files) {
+  imageUpload.value = files
+  imageRunId.value++
 }
 
 function goHome() {
@@ -100,9 +111,42 @@ function clearToken() {
   adminToken.value = ''
 }
 
+async function refreshHistory() {
+  try {
+    historyRecords.value = await listHistoryRecords()
+    historyError.value = ''
+  } catch (e) {
+    historyError.value = `无法读取历史记录：${e.message || '浏览器存储不可用'}`
+  }
+}
+
+async function openHistoryRecord(record) {
+  historyOpen.value = false
+  if (record.type === 'pdf') {
+    navigate('#/audit/' + encodeURIComponent(record.auditId || record.id.replace(/^pdf-/, '')))
+    return
+  }
+  try {
+    historyRecord.value = await getHistoryRecord(record.id)
+    if (!historyRecord.value?.imageBlob) throw new Error('原图文件缺失或浏览器已清理此记录')
+    navigate('#/chart-upload?history=' + encodeURIComponent(record.id))
+  } catch (e) {
+    historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}`
+  }
+}
+
+async function removeHistory(id) {
+  try {
+    await deleteHistoryRecord(id)
+    await refreshHistory()
+  } catch (e) { historyError.value = `删除历史记录失败：${e.message || '存储不可用'}` }
+}
+
+
 onMounted(() => {
   parseHash()
   restoreRecent()
+  refreshHistory()
   window.addEventListener('hashchange', parseHash)
   checkHealth()
   loadProviders({ silent: true })
@@ -114,6 +158,16 @@ watch(
   () => route.id,
   (id) => { if (id) remember({ id, status: route.initialStatus }) }
 )
+
+watch(() => route.historyId, async (id) => {
+  historyRecord.value = null
+  if (!id) return
+  try {
+    historyRecord.value = await getHistoryRecord(id)
+    if (!historyRecord.value?.imageBlob) historyError.value = '此图片历史记录已被浏览器清理或无法读取。'
+    else historyError.value = ''
+  } catch (e) { historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}` }
+}, { immediate: true })
 </script>
 
 <template>
@@ -136,14 +190,6 @@ watch(
           <AppIcon name="upload" :size="14" />
           新建核验
         </button>
-        <button class="nav-item" :class="{ active: isReadingDemo }" @click="navigate('#/reading-demo')">
-          <AppIcon name="scan" :size="14" />
-          单图读数演示
-        </button>
-        <button class="nav-item" :class="{ active: isChartUpload }" @click="navigate('#/chart-upload')">
-          <AppIcon name="upload" :size="14" />
-          上传图表核验
-        </button>
         <button class="nav-item" @click="openSettings">
           <AppIcon name="settings" :size="14" />
           供应商设置
@@ -151,6 +197,16 @@ watch(
       </nav>
 
       <div class="top-right">
+        <div class="history-wrap">
+          <button class="provider-pill" @click="historyOpen = !historyOpen; if (historyOpen) refreshHistory()">历史记录</button>
+          <div v-if="historyOpen" class="history-panel">
+            <strong>历史记录</strong>
+            <p v-if="!historyRecords.length">暂无记录</p>
+            <button v-for="record in historyRecords" :key="record.id" class="history-item" @click="openHistoryRecord(record)">
+              {{ record.title }} · {{ record.stage }} · {{ new Date(record.updatedAt).toLocaleString() }}
+            </button>
+          </div>
+        </div>
         <span class="health" :class="health.ok ? 'ok' : health.checked ? 'bad' : ''" :title="health.detail || '正在检查接口'">
           <span class="h-dot" />
           <template v-if="health.checking">检查接口…</template>
@@ -202,53 +258,16 @@ watch(
             <div class="card-head">
               <div>
                 <h2>新建核验</h2>
-                <p>上传论文 PDF，可附 CSV / XLSX 源表</p>
+                <p>上传 PDF 或图表图片，可附源表</p>
               </div>
               <span class="step-chip">第 1 步</span>
             </div>
-            <AuditLauncher :open-settings="openSettings" @started="openAudit" />
-            <p class="card-foot">
-              <AppIcon name="link" :size="11" />
-              接口：<code class="mono">POST /api/audits</code> · 后台任务，前端轮询进度
-            </p>
+            <AuditLauncher :open-settings="openSettings" @started="openAudit" @image-selected="openImageUpload" />
           </div>
         </section>
 
-        <section class="demo-entry" @click="navigate('#/reading-demo')">
-          <span class="demo-badge">真实数据集样例</span>
-          <div class="demo-copy">
-            <strong>单图读数准确率演示 · s0338</strong>
-            <span>看一张真实论文图、一个中文问题，程序从像素测柱顶与刻度，再从原表复算标准值并显示 ±5% 达标率。</span>
-          </div>
-          <span class="demo-arrow">查看详情 →</span>
-        </section>
+        <ChartUpload v-if="imageUpload" :key="imageRunId" :initial-files="imageUpload" embedded @history-updated="refreshHistory" />
 
-        <section class="demo-entry" @click="navigate('#/chart-upload')">
-          <span class="demo-badge">通用上传</span>
-          <div class="demo-copy">
-            <strong>上传单张柱图 + XLSX · 自动文本匹配</strong>
-            <span>读取普通线性竖柱，按表头/类别/系列文字证据匹配源表，逐柱记录并下载 CSV；口径不明一律待复核。</span>
-          </div>
-          <span class="demo-arrow">开始 →</span>
-        </section>
-
-        <section class="how">
-          <article class="how-card">
-            <span class="how-num">01</span>
-            <h3>定位材料</h3>
-            <p>程序读取 PDF 文字、图号、图注与图像区域，必要时用 OCR 读图内标签；源表按工作表解析到单元格。</p>
-          </article>
-          <article class="how-card">
-            <span class="how-num">02</span>
-            <h3>逐项核对</h3>
-            <p>按统一口径复算：图 ↔ 源表、正文 ↔ 图、正文 ↔ 源表。读数有歧义时，交给你或 AI 判断。</p>
-          </article>
-          <article class="how-card">
-            <span class="how-num">03</span>
-            <h3>点回证据</h3>
-            <p>每条结果都带页码、归一化区域、正文行号和单元格范围。差异摘要与原始证据同屏可见。</p>
-          </article>
-        </section>
 
         <section v-if="recent.length" class="recent">
           <div class="recent-head">
@@ -270,19 +289,11 @@ watch(
           </ul>
         </section>
 
-        <footer class="home-foot">
-          <span>ChartAudit · 本地演示</span>
-          <span class="dot-sep">·</span>
-          <span>核验结论仅说明提交材料在已检查项目上的吻合情况，不判断科学结论是否成立。</span>
-          <button v-if="adminToken" class="token-note" @click="clearToken">管理员令牌已保存在内存（点击清除）</button>
-        </footer>
       </div>
 
-      <!-- 单图读数演示页 -->
-      <ReadingDemo v-else-if="isReadingDemo" @exit="goHome" />
-
       <!-- 通用上传核验页 -->
-      <ChartUpload v-else-if="isChartUpload" @exit="goHome" />
+      <ChartUpload v-else-if="isChartUpload && (!route.historyId || historyRecord)" :key="route.historyId || 'direct'" :history-record="historyRecord" :initial-files="route.historyId ? null : imageUpload" @history-updated="refreshHistory" @consumed="imageUpload = null" @exit="goHome" />
+      <div v-else-if="isChartUpload" class="home">{{ historyError || '正在恢复历史记录…' }}</div>
 
       <!-- 任务页 -->
       <AuditWorkspace
@@ -293,6 +304,12 @@ watch(
         @exit="goHome"
         @settings="openSettings"
       />
+      <footer v-if="isHome" class="home-foot">
+        <span>ChartAudit · 本地演示</span>
+        <span class="dot-sep">·</span>
+        <span>核验结论仅说明提交材料在已检查项目上的吻合情况，不判断科学结论是否成立。</span>
+        <button v-if="adminToken" class="token-note" @click="clearToken">管理员令牌已保存在内存（点击清除）</button>
+      </footer>
     </main>
 
     <ProviderDialog v-if="settingsOpen" @close="closeSettings" @saved="onProviderSaved" />
@@ -342,6 +359,9 @@ watch(
 .nav-item:hover { background: var(--surface-3); color: var(--text); }
 .nav-item.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-line); font-weight: 600; }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.history-wrap { position: relative; }
+.history-panel { position: absolute; right: 0; top: 36px; z-index: 100; width: min(360px, 85vw); max-height: 60vh; overflow-y: auto; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm); }
+.history-item { display: block; width: 100%; border: 0; border-top: 1px solid var(--border); background: transparent; padding: 10px 0; text-align: left; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
 .health {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 11px; color: var(--muted);
@@ -365,11 +385,12 @@ watch(
 .app-main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .home {
-  max-width: 1180px; width: 100%; margin: 0 auto;
+  width: 100%; margin: 0 auto; box-sizing: border-box;
   padding: 34px 24px 40px;
   display: flex; flex-direction: column; gap: 30px;
   flex: 1; min-height: 0; overflow-y: auto;
 }
+.home > * { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; box-sizing: border-box; flex-shrink: 0; }
 .hero { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(360px, .92fr); gap: 36px; align-items: start; }
 .eyebrow {
   display: inline-flex; align-items: center; gap: 5px;
@@ -465,9 +486,10 @@ watch(
 .recent-status { font-size: 11px; color: var(--muted); margin-left: auto; }
 .recent-arrow { color: var(--faint); }
 .home-foot {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: center; text-align: center; gap: 6px; flex-wrap: wrap;
+  flex: none; width: 100%; box-sizing: border-box;
   font-size: 11px; color: var(--faint);
-  border-top: 1px solid var(--border); padding-top: 14px;
+  border-top: 1px solid var(--border); padding: 14px 24px;
 }
 .dot-sep { opacity: .5; }
 .token-note {

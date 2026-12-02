@@ -1,0 +1,496 @@
+"""Selected raster/PDF subplot crop integration tests (cloud calls mocked)."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import sys
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import pytest
+from flask import Flask
+from PIL import Image, ImageDraw
+from openpyxl import Workbook
+
+BASE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BASE))
+
+from backend import chart_upload, config, vlm_chart_reader, workbook_candidates  # noqa: E402
+from backend.cwh_reader import enhance as cwh_enhancement  # noqa: E402
+
+from backend.app import (  # noqa: E402
+    _boundary_aware_crop,
+    _crop_chart_candidate,
+    _padded_crop_geometry,
+    _register_routes,
+)
+
+
+@pytest.fixture(autouse=True)
+def isolate_region_crop_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+
+
+def client():
+    app = Flask(__name__)
+    app.testing = True
+    _register_routes(app)
+    return app.test_client()
+
+
+def png_bytes():
+    image = Image.new("RGB", (120, 80), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((30, 20, 59, 39), fill=(220, 20, 30))
+    return _bytes(image, "PNG")
+
+
+def _bytes(image, fmt):
+    output = io.BytesIO()
+    image.save(output, format=fmt)
+    return output.getvalue()
+
+
+def fake_result():
+    return {"status": "ready", "chart_rows": [{"category": "A", "chart_value": 10}],
+            "standard_rows": [{"category": "A", "value": 10, "source_sheet": "Data", "source_cell": "B2"}],
+            "standard_csv": "category,value\nA,10\n", "chart_csv": "chart_value\n10\n",
+            "comparison": [{"category": "A", "chart_value": 10, "value": 10,
+                            "source_sheet": "Data", "source_cell": "B2"}],
+            "metric": {"state": "complete"}}
+
+
+def test_confirmed_workbook_candidate_reuses_selected_crop_and_chart_id():
+    blob = png_bytes()
+    captured = {}
+
+    def analyze(crop, xlsx, provider, candidate=None, chart_id=None, use_cwh=False):
+        captured.update(image=crop, xlsx=xlsx, provider=provider,
+                        candidate=candidate, chart_id=chart_id, use_cwh=use_cwh)
+        return fake_result()
+
+    source_candidate = {
+        "sheet": "Data", "header_row": 1, "data_start_row": 2,
+        "data_end_row": 3, "category_col": "A", "series_col": None,
+        "value_col": "B", "unit": "units", "reason": "user-confirmed",
+    }
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(blob), "plot.png"),
+            "source": (io.BytesIO(b"workbook"), "source.xlsx"),
+            "candidate": json.dumps({"id": "P7", "box": [0.25, 0.25, 0.5, 0.5], "page": None}),
+            "source_candidate": json.dumps(source_candidate),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    assert captured["image"] != blob
+    assert captured["xlsx"] == b"workbook"
+    assert captured["candidate"] == source_candidate
+    assert captured["chart_id"] == "p1-P7"
+    assert captured["use_cwh"] is True
+    assert response.get_json()["provenance"]["candidate_id"] == "P7"
+
+
+def test_region_analyze_accepts_csv_source_and_preserves_filename():
+    captured = {}
+
+    def analyze(crop, source_blob, provider, **kwargs):
+        captured.update(source=source_blob, provider=provider, **kwargs)
+        return fake_result()
+
+    source_blob = b"Category,Value\r\nA,12.5\r\n"
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(png_bytes()), "plot.png"),
+            "source": (io.BytesIO(source_blob), "study.csv"),
+            "candidate": json.dumps({"id": "P7", "box": [0.25, 0.25, 0.5, 0.5], "page": None}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    assert captured["source"] == source_blob
+    assert captured["source_name"] == "study.csv"
+    assert captured["chart_id"] == "p1-P7"
+
+
+def test_png_crop_uses_scaled_original_pixels_and_analyzer_gets_crop_bytes():
+    blob = png_bytes()
+    captured = {}
+
+    def analyze(crop, xlsx, provider, **kwargs):
+        captured.update(image=crop, xlsx=xlsx, provider=provider, chart_id=kwargs.get("chart_id"))
+        return fake_result()
+
+    # Explicitly check the actual forwarded bytes, not the original page bytes.
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(blob), "plot.png"),
+            "candidate": json.dumps({"id": "P7", "box": [0.25, 0.25, 0.5, 0.5], "page": None}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    assert captured["image"] != blob
+    with Image.open(io.BytesIO(captured["image"])) as crop:
+        assert crop.format == "PNG"
+        assert crop.size == (92, 72)  # 2x enhancement of the 46x36 raw crop
+        red = crop.getpixel((16, 16))
+        assert red[0] > red[1] and red[0] > red[2]
+    result = response.get_json()
+    assert result["provenance"]["source_filename"] == "plot.png"
+    assert result["provenance"]["candidate_id"] == "P7"
+    assert captured["chart_id"] == "p1-P7"
+    assert result["provenance"]["original_pixel_box"] == [30, 20, 60, 40]
+    assert result["provenance"]["crop_pixel_box"] == [22, 12, 68, 48]
+    assert result["chart_crop"]["width"] == 46
+    assert result["chart_crop"]["height"] == 36
+    assert result["crop_preview_data_url"].startswith("data:image/jpeg;base64,")
+    artifact = result["chart_crop"]["crop_artifact"]
+    raw_crop_path = config.DATA_DIR / artifact["crop_path"]
+    raw_crop_bytes = raw_crop_path.read_bytes()
+    with Image.open(io.BytesIO(blob)) as original_image:
+        expected_raw_crop = original_image.crop((22, 12, 68, 48))
+        expected_raw_buffer = io.BytesIO()
+        expected_raw_crop.save(expected_raw_buffer, format="PNG")
+    assert raw_crop_bytes == expected_raw_buffer.getvalue()
+    assert hashlib.sha256(raw_crop_bytes).hexdigest() == artifact["crop_sha256"]
+    assert raw_crop_path.is_file()
+    assert (config.DATA_DIR / artifact["preview_path"]).is_file()
+    assert Path(artifact["crop_absolute_path"]).is_absolute()
+    assert Path(artifact["crop_absolute_path"]).is_file()
+    assert Path(artifact["crop_absolute_path"]) == (config.DATA_DIR / artifact["crop_path"]).resolve()
+    assert result["chart_crop"]["review_required"] is False
+    assert result["enhancement"]["status"] == "enhanced"
+    assert result["enhancement"]["method"] == "cwh-auto"
+    assert {step["name"] for step in result["enhancement"]["steps"]} == {
+        "bicubic_upscale", "bilateral_denoise", "lab_l_clahe", "unsharp_mask",
+    }
+    assert result["enhancement"]["reader_input"] == "enhanced"
+    assert result["chart_crop"]["reader_input_size"] == [92, 72]
+    assert result["crop_preview_data_url"].startswith("data:image/jpeg;base64,")
+    assert result["enhanced_preview_data_url"].startswith("data:image/jpeg;base64,")
+    assert result["enhancement"]["source_crop_path"] == artifact["crop_path"]
+    assert result["enhancement"]["source_crop_sha256"] == hashlib.sha256(raw_crop_bytes).hexdigest()
+    assert result["enhancement"]["source_size"] == [46, 36]
+    assert result["enhancement"]["reader_input_path"] == result["enhancement"]["output_path"]
+    enhanced_path = config.DATA_DIR / result["enhancement"]["output_path"]
+    assert enhanced_path.is_file() and enhanced_path != raw_crop_path
+    assert enhanced_path.read_bytes() == captured["image"]
+    assert hashlib.sha256(captured["image"]).hexdigest() == result["enhancement"]["output_sha256"]
+    assert hashlib.sha256(blob).hexdigest() == result["provenance"]["source_sha256"]
+
+
+@pytest.mark.parametrize("mode", ["disabled", "raises", "save_raises"])
+def test_analyze_uses_original_crop_when_enhancement_disabled_or_fails(mode, monkeypatch):
+    blob = png_bytes()
+    source_hash = hashlib.sha256(blob).hexdigest()
+    captured = {}
+
+    def analyze(crop, xlsx, provider, **kwargs):
+        captured["image"] = crop
+        return fake_result()
+
+    if mode == "disabled":
+        monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", False)
+    elif mode == "raises":
+        def raise_enhancement(*args, **kwargs):
+            raise RuntimeError("simulated enhancement failure")
+        monkeypatch.setattr(cwh_enhancement, "enhance_image", raise_enhancement)
+    else:
+        monkeypatch.setattr("backend.app._save_optional_crop_artifact",
+                            lambda *args, **kwargs: (_ for _ in ()).throw(OSError("simulated save failure")))
+
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(blob), "plot.png"),
+            "candidate": json.dumps({"id": "fallback", "box": [0.25, 0.25, 0.5, 0.5]}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    artifact = result["chart_crop"]["crop_artifact"]
+    raw_crop = (config.DATA_DIR / artifact["crop_path"]).read_bytes()
+    assert captured["image"] == raw_crop
+    assert result["enhancement"]["status"] == ("disabled" if mode == "disabled" else "fallback")
+    assert result["enhancement"]["reader_input"] == "original"
+    assert result["enhancement"]["reader_input_path"] == artifact["crop_path"]
+    assert result["enhancement"]["output_path"] is None
+    assert result["enhanced_preview_data_url"] is None
+    assert result["chart_crop"]["reader_input_size"] == result["provenance"]["crop_size"]
+    assert hashlib.sha256(blob).hexdigest() == source_hash
+    assert not list((config.DATA_DIR / Path(artifact["crop_path"]).parent).glob("enhanced-cwh-*.png"))
+
+
+def test_text_touching_crop_edge_is_expanded_with_pixel_evidence():
+    image = Image.new("RGB", (300, 200), "white")
+    ImageDraw.Draw(image).text((40, 58), "sgCNTRL-1", fill="black")
+    ocr = [{"text": "sgCNTRL-1", "x0": 38, "y0": 56, "x1": 108, "y1": 72, "conf": 0.99}]
+    with mock.patch("backend.app._source_image_ocr_boxes", return_value=ocr):
+        crop, geometry = _boundary_aware_crop(image, [0.2, 0.25, 0.67, 0.75])
+    assert geometry["boundary_check"]["before_pixel_box"] == [52, 42, 209, 158]
+    assert geometry["boundary_check"]["after_pixel_box"][0] <= 35
+    assert geometry["boundary_check"]["status"] == "auto_expanded"
+    assert "左" in "".join(geometry["boundary_check"]["reasons"])
+    assert crop.size == (geometry["crop_pixel_box"][2] - geometry["crop_pixel_box"][0],
+                         geometry["crop_pixel_box"][3] - geometry["crop_pixel_box"][1])
+    assert not geometry["review_flags"]
+
+
+def test_margin_only_neighbor_text_is_excluded_and_retained_for_review():
+    image = Image.new("RGB", (300, 200), "white")
+    # OCR hit crosses the padded crop edge but ends before the raw candidate.
+    ocr = [{"text": "neighbor title", "x0": 80, "y0": 34,
+            "x1": 170, "y1": 46, "conf": 0.99}]
+    with mock.patch("backend.app._source_image_ocr_boxes", return_value=ocr):
+        crop, geometry = _boundary_aware_crop(image, [0.20, 0.25, 0.67, 0.75])
+    contact = geometry["boundary_check"]["text_contacts"][0]
+    assert contact["pixel_box"] == [80, 34, 170, 46]
+    assert contact["candidate_overlap_ratio"] == 0.0
+    assert contact["accepted"] is False
+    assert "交叠不足" in contact["filter_reason"]
+    assert geometry["boundary_check"]["status"] == "review_required"
+    assert geometry["crop_pixel_box"] == [52, 49, 209, 158]
+    assert crop.getpixel((30, 0)) == (255, 255, 255)
+    assert any("待确认" in reason for reason in geometry["boundary_check"]["reasons"])
+
+
+def test_expansion_that_would_consume_sibling_panel_is_retained_for_review():
+    image = Image.new("RGB", (300, 200), "white")
+    ocr = [{"text": "left label", "x0": 40, "y0": 55, "x1": 110, "y1": 72, "conf": 0.99}]
+    siblings = [{"id": "neighbor", "box": [0.10, 0.20, 0.30, 0.55]}]
+    with mock.patch("backend.app._source_image_ocr_boxes", return_value=ocr):
+        crop, geometry = _boundary_aware_crop(
+            image, [0.20, 0.25, 0.67, 0.75], sibling_boxes=siblings, candidate_id="panel")
+    assert geometry["crop_pixel_box"] == geometry["boundary_check"]["before_pixel_box"]
+    assert geometry["boundary_check"]["status"] == "review_required"
+    assert "crop_boundary_expansion_neighbor_overlap_review" in geometry["review_flags"]
+    assert crop.size[0] == 157
+    assert any("相邻子图" in reason for reason in geometry["boundary_check"]["reasons"])
+
+
+def test_graphic_stroke_crossing_crop_edge_is_safely_expanded():
+    image = Image.new("RGB", (300, 200), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line((80, 25, 80, 80), fill="black", width=3)
+    with mock.patch("backend.app._source_image_ocr_boxes", return_value=[]):
+        _, geometry = _boundary_aware_crop(image, [0.20, 0.25, 0.67, 0.75])
+    assert "top" in geometry["boundary_check"]["graphic_contacts"]
+    assert geometry["crop_pixel_box"][1] < geometry["boundary_check"]["before_pixel_box"][1]
+    assert geometry["boundary_check"]["status"] == "auto_expanded"
+
+
+def test_538578v4_panel_e_crop_restores_axis_and_category_labels():
+    figure = BASE / "数据集" / "figures" / "538578v4_fig1.png"
+    assert figure.is_file(), "dataset regression image is missing"
+    with Image.open(figure) as decoded:
+        image = decoded.convert("RGB")
+    original_width, original_height = image.size
+    candidate = {
+        "id": "panel-e-regression",
+        "box": [1088 / original_width, 601 / original_height,
+                1504 / original_width, 1065 / original_height],
+        "sibling_boxes": [
+            {"id": "panel-d", "box": [0.00, 0.55, 0.32, 1.00]},
+            {"id": "panel-f", "box": [0.33, 0.55, 0.65, 1.00]},
+        ],
+    }
+    crop_png, provenance = _crop_chart_candidate(figure.read_bytes(), figure.name, candidate)
+    assert provenance["initial_crop_pixel_box"] == [1067, 577, 1525, 1089]
+    assert provenance["crop_pixel_box"] == [1045, 587, 1525, 1157]
+    boundary = provenance["crop_boundary_check"]
+    assert boundary["text_contacts"]
+    assert boundary["status"] == "review_required"
+    assert provenance["review_required"] is True
+    neighbor = next(item for item in boundary["text_contacts"]
+                    if item["text"] == "EWSR1-FLI1")
+    assert neighbor["pixel_box"] == [1240, 556, 1403, 584]
+    assert neighbor["candidate_overlap_ratio"] == 0.0
+    assert neighbor["accepted"] is False
+    assert "交叠不足" in neighbor["filter_reason"]
+    assert "top" in boundary["graphic_contacts"]
+    assert "top" not in boundary["graphic_expansion_sides"]
+    assert any("留白" in reason for reason in boundary["reasons"])
+    with Image.open(io.BytesIO(crop_png)) as repaired:
+        assert repaired.size == tuple(provenance["crop_size"])
+        repaired_words = chart_upload._ocr_boxes(np.asarray(repaired.convert("RGB")))
+    repaired_text = [word["text"] for word in repaired_words]
+    assert any(text.casefold() == "sgcntrl-1" for text in repaired_text), repaired_words
+    assert any(text == "Relative cell number" for text in repaired_text), repaired_words
+    assert not any("EWSR1-FLI1" in text for text in repaired_text), repaired_words
+
+
+def test_pixel_conversion_scales_with_source_dimensions_and_keeps_boxes_inside_image():
+    small = _padded_crop_geometry((120, 80), [0.25, 0.25, 0.5, 0.5])
+    large = _padded_crop_geometry((300, 200), [0.25, 0.25, 0.5, 0.5])
+    assert small["original_pixel_box"] == [30, 20, 60, 40]
+    assert small["crop_pixel_box"] == [22, 12, 68, 48]
+    assert large["original_pixel_box"] == [75, 50, 150, 100]
+    assert large["crop_pixel_box"] == [67, 42, 158, 108]
+    edge = _padded_crop_geometry((120, 80), [0.9, 0.8, 1.0, 1.0])
+    assert edge["crop_pixel_box"] == [100, 56, 120, 80]
+    assert edge["margin_clamped"] is True
+    assert "crop_margin_clamped_at_image_edge_review" not in edge["review_flags"]
+    assert "candidate_too_small_review" in edge["review_flags"]
+
+
+@pytest.mark.parametrize("box", [
+    [-0.01, 0, 0.5, 0.5],
+    [0, 0, 1.01, 1],
+])
+def test_out_of_bounds_normalized_box_is_rejected_not_silently_clamped(box):
+    with pytest.raises(ValueError, match="越界"):
+        _padded_crop_geometry((120, 80), box)
+
+
+def test_tiny_or_overlapping_candidates_are_cropped_with_revalidation_flags():
+    blob = png_bytes()
+    tiny_png, tiny = _crop_chart_candidate(blob, "plot.png", {
+        "id": "tiny", "box": [0.0, 0.0, 0.04, 0.05],
+    })
+    assert tiny_png
+    assert tiny["review_required"] is True
+    assert "candidate_too_small_review" in tiny["review_flags"]
+    assert tiny["margin_clamped"] is True
+    assert "crop_margin_clamped_at_image_edge_review" not in tiny["review_flags"]
+
+    overlap_png, overlap = _crop_chart_candidate(blob, "plot.png", {
+        "id": "P1", "box": [0.1, 0.1, 0.7, 0.8],
+        "sibling_boxes": [{"id": "P2", "box": [0.4, 0.2, 0.9, 0.9]}],
+    })
+    assert overlap_png
+    assert overlap["review_required"] is True
+    assert "overlapping_candidate_boxes_review" in overlap["review_flags"]
+
+
+def test_full_image_crop_uses_working_copy_and_does_not_mark_expected_outer_edges_for_review():
+    blob = png_bytes()
+    before = hashlib.sha256(blob).hexdigest()
+    crop, provenance = _crop_chart_candidate(blob, "plot.png", {
+        "id": "whole", "box": [0, 0, 1, 1],
+    })
+    assert hashlib.sha256(blob).hexdigest() == before
+    assert list(provenance["original_pixel_box"]) == [0, 0, 120, 80]
+    assert provenance["crop_pixel_box"] == [0, 0, 120, 80]
+    assert provenance["review_required"] is False
+    assert not provenance["review_flags"]
+    with Image.open(io.BytesIO(crop)) as decoded:
+        assert decoded.size == (120, 80)
+
+
+def test_real_vlm_boundary_uncertainty_overrides_informational_edge_clamp():
+    _, provenance = _crop_chart_candidate(png_bytes(), "plot.png", {
+        "id": "left-edge", "box": [0.0, 0.1, 0.25, 0.9],
+        "review_flags": ["边界疑似截断"],
+    })
+    assert provenance["margin_clamped"] is True
+    assert provenance["review_required"] is True
+    assert "边界疑似截断" in provenance["review_flags"]
+
+
+def make_pdf():
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=240, height=160)
+        page.draw_rect(pymupdf.Rect(60, 40, 120, 80), color=None, fill=(0.9, 0.1, 0.1))
+        page.draw_rect(pymupdf.Rect(130, 40, 180, 80), color=None, fill=(0.1, 0.1, 0.9))
+        return doc.tobytes()
+
+
+def test_pdf_candidate_clips_selected_page_and_keeps_page_provenance():
+    blob = make_pdf()
+    captured = {}
+    def analyze(crop, xlsx, provider, **kwargs):
+        captured["crop"] = crop
+        return fake_result()
+
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(blob), "figure.pdf"),
+            "candidate": json.dumps({"id": "P2", "page": 1, "box": [0.2, 0.2, 0.75, 0.65]}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["provenance"]["pdf_page"] == 1
+    assert result["provenance"]["candidate_id"] == "P2"
+    assert captured["crop"] != blob
+    with Image.open(io.BytesIO(captured["crop"])) as crop:
+        assert list(crop.size) == result["enhancement"]["reader_input_size"]
+        assert crop.width >= 606 and crop.height >= 336
+        red = crop.getpixel((round(crop.width * 0.2), round(crop.height * 0.3)))
+        blue = crop.getpixel((round(crop.width * 0.8), round(crop.height * 0.3)))
+        assert red[0] > red[2] and blue[2] > blue[0]
+    assert result["chart_crop"]["width"] == 303
+    assert result["chart_crop"]["height"] == 168
+    assert result["enhancement"]["source_size"] == [303, 168]
+    assert result["enhancement"]["pdf_source"]["dpi"] == 300
+    assert result["enhancement"]["steps"][0]["name"] == "pdf_render"
+
+
+@pytest.mark.parametrize(("candidate", "filename", "payload", "message"), [
+    ({"id": "x", "box": [-0.1, 0, 1, 1]}, "x.png", png_bytes(), "越界"),
+    ({"id": "x", "box": [0.5, 0.5, 0.5, 0.8]}, "x.png", png_bytes(), "空"),
+    ({"id": "x", "box": [0, 0, 1, 1], "page": 2}, "x.pdf", make_pdf(), "页码超出范围"),
+    ({"id": "x", "box": [0, 0, 1, 1], "page": 1}, "x.pdf", b"not a pdf", "无效 PDF"),
+])
+def test_invalid_candidate_geometry_and_pdf_inputs_are_explicit_errors(candidate, filename, payload, message):
+    with mock.patch.object(chart_upload, "analyze_structured") as analyze:
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(payload), filename), "candidate": json.dumps(candidate),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 422
+    assert message in response.get_json()["error"]
+    analyze.assert_not_called()
+
+
+def test_selected_crop_vlm_failure_is_reported_without_legacy_pixel_fallback():
+    from backend.vlm_chart_reader import VLMChartReaderError
+
+    from backend import cwh_integration
+    with mock.patch.object(cwh_integration, "read_crop",
+                           side_effect=VLMChartReaderError("provider_unavailable", "safe failure")), \
+         mock.patch.object(chart_upload, "read_chart") as legacy_reader:
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(png_bytes()), "valid-panel.png"),
+            "candidate": json.dumps({"id": "P1", "box": [0.25, 0.25, 0.5, 0.5]}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "provider_unavailable"
+    assert "safe failure" in response.get_json()["error"]
+    legacy_reader.assert_not_called()
+
+
+def test_crop_result_keeps_normal_excel_comparison_and_adds_provenance_without_cloud():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws.append(["Category", "Value"])
+    ws.append(["A", 10])
+    stream = io.BytesIO()
+    wb.save(stream)
+    xlsx = stream.getvalue()
+    candidate = {"sheet": "Data", "header_row": 1, "data_start_row": 2,
+                 "data_end_row": 2, "category_col": "A", "series_col": None,
+                 "value_col": "B", "unit": "cells", "reason": "测试候选"}
+    reading = {
+        "chart_id": "p1-P1", "chart_title": "Example chart",
+        "chart_type": "bar", "category": "A",
+        "series": "单系列", "value": 10, "value_source": "printed",
+        "unit": "cells", "position": {"x": 0.5, "y": 0.5},
+        "axis": {"value_axis": "y", "scale": "linear", "ticks": [
+            {"value": 0, "coordinate": 0.9}, {"value": 10, "coordinate": 0.5}
+        ]}, "status": "recognized", "confidence": 0.95, "review_reason": None,
+    }
+    from backend import cwh_integration
+    cwh_row = chart_upload._chart_rows_from_vlm([reading])[0]
+    with mock.patch.object(cwh_integration, "read_crop", return_value=([cwh_row], [reading], {})), \
+         mock.patch.object(workbook_candidates, "propose_candidates",
+                           return_value=(workbook_candidates.inspect_workbook(xlsx), [candidate], None)):
+        response = client().post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(png_bytes()), "plot.png"),
+            "source": (io.BytesIO(xlsx), "source.xlsx"),
+            "candidate": json.dumps({"id": "P1", "box": [0.25, 0.25, 0.5, 0.5]}),
+        }, content_type="multipart/form-data")
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["status"] == "ready"
+    assert result["standard_csv"] and "Data" in result["standard_csv"]
+    assert result["comparison"][0]["comparison_status"] == "matched"
+    assert result["comparison"][0]["source_cell"] == "B2"
+    assert result["chart_rows"][0]["provenance"]["candidate_id"] == "P1"
+    assert result["comparison"][0]["provenance"]["original_box"] == [0.25, 0.25, 0.5, 0.5]

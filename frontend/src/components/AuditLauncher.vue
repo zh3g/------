@@ -9,14 +9,12 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
   openSettings: { type: Function, default: null }
 })
-const emit = defineEmits(['started'])
+const emit = defineEmits(['started', 'image-selected'])
 
 const pdfFile = ref(null)
 const sourceFile = ref(null)
 const providerId = ref(defaultProviderId.value || '')
 const mode = ref('auto')
-const analysisPage = ref('')
-const analysisFocus = ref('')
 const bundleInput = ref(null)
 const importing = ref(false)
 const dragging = ref(false)
@@ -42,15 +40,18 @@ const canStart = computed(() => !!pdfFile.value && !starting.value && !demoStart
 function isPdf(file) {
   return /.pdf$/i.test(file.name) || file.type === 'application/pdf'
 }
+function isImage(file) {
+  return /\.(png|jpe?g)$/i.test(file.name) || ['image/png', 'image/jpeg'].includes(file.type)
+}
 function isSource(file) {
-  return /\.(csv|xlsx|xls)$/i.test(file.name)
+  return /\.(csv|xlsx|xlsm|xls)$/i.test(file.name)
 }
 
 function setPdf(file) {
   error.value = ''
   if (!file) return
-  if (!isPdf(file)) {
-    error.value = '论文需要是 PDF 文件。'
+  if (!isPdf(file) && !isImage(file)) {
+    error.value = '请选择 PDF、PNG 或 JPEG 文件。'
     return
   }
   if (file.size > MAX_PDF) {
@@ -78,11 +79,11 @@ function onDrop(e) {
   dragging.value = false
   const files = Array.from(e.dataTransfer?.files || [])
   if (!files.length) return
-  const pdf = files.find(isPdf)
+  const pdf = files.find((file) => isPdf(file) || isImage(file))
   const src = files.find(isSource)
   if (pdf) setPdf(pdf)
   if (src) setSource(src)
-  if (!pdf && !src) error.value = '请拖入 PDF，或 CSV / XLSX 源表。'
+  if (!pdf && !src) error.value = '请拖入 PDF、PNG、JPEG，或 CSV / XLSX 源表。'
 }
 
 function onPdfPick(e) {
@@ -103,12 +104,15 @@ function clearAll() {
 async function start() {
   error.value = ''
   if (!pdfFile.value) {
-    error.value = '请先选择论文 PDF。'
+    error.value = '请先选择 PDF 或图表图片。'
     return
   }
-  if (mode.value === 'ai_only' && analysisPage.value &&
-      (!Number.isInteger(Number(analysisPage.value)) || Number(analysisPage.value) < 1)) {
-    error.value = '请输入整数 PDF 页码。'
+  if (isImage(pdfFile.value)) {
+    if (sourceFile.value && !/\.(xlsx|xlsm|csv)$/i.test(sourceFile.value.name)) {
+      error.value = '图片核验的源表支持 XLSX、XLSM 或 CSV。'
+      return
+    }
+    emit('image-selected', { image: pdfFile.value, source: sourceFile.value })
     return
   }
   starting.value = true
@@ -119,8 +123,6 @@ async function start() {
       source: sourceFile.value,
       providerId: providerId.value || '',
       mode: mode.value,
-      analysisPage: analysisPage.value,
-      analysisFocus: analysisFocus.value,
       onProgress: (p) => { progress.value = p }
     })
     if (!result?.id) throw new Error('后端未返回任务 id。')
@@ -197,12 +199,12 @@ function openSettings() {
       @dragleave.prevent="dragging = false"
       @drop.prevent="onDrop"
     >
-      <input ref="pdfInput" type="file" accept="application/pdf,.pdf" hidden @change="onPdfPick" />
+      <input ref="pdfInput" type="file" accept="application/pdf,.pdf,image/png,image/jpeg" hidden @change="onPdfPick" />
       <template v-if="!pdfFile">
         <span class="drop-icon"><AppIcon name="pdf" :size="22" /></span>
         <div class="drop-text">
-          <strong>上传论文 PDF</strong>
-          <span>点击选择，或把 PDF / CSV / XLSX 拖到这里</span>
+          <strong>上传 PDF 或图表图片</strong>
+          <span>点击选择，或拖入 PDF、PNG、JPEG 和源表</span>
         </div>
       </template>
       <template v-else>
@@ -218,7 +220,7 @@ function openSettings() {
     </div>
 
     <div class="source-row">
-      <input ref="sourceInput" type="file" accept=".csv,.xlsx,.xls" hidden @change="onSourcePick" />
+      <input ref="sourceInput" type="file" accept=".csv,.xlsx,.xlsm,.xls" hidden @change="onSourcePick" />
       <button class="source-btn" :class="{ filled: !!sourceFile }" @click="sourceInput?.click()">
         <AppIcon :name="sourceFile ? 'table' : 'plus'" :size="16" />
         <span class="truncate">{{ sourceFile ? sourceFile.name : '附加源表（CSV / XLSX，可选）' }}</span>
@@ -249,17 +251,7 @@ function openSettings() {
           <select id="audit-mode" v-model="mode" class="select">
             <option value="auto">自动让 AI 先判断</option>
             <option value="manual">先停下来问我</option>
-            <option value="ai_only">纯 AI 判断 · 测试</option>
           </select>
-        </div>
-        <div v-if="mode === 'ai_only'" class="field">
-          <label class="label" for="ai-page">PDF 页码（可选）</label>
-          <input id="ai-page" v-model="analysisPage" type="number" min="1" step="1"
-            class="select" placeholder="留空时核验识别到的图表页" />
-        </div>
-        <div v-if="mode === 'ai_only'" class="field">
-          <label class="label" for="ai-focus">核验目标（可选）</label>
-          <input id="ai-focus" v-model="analysisFocus" maxlength="100" class="select" placeholder="例如 Figure 2B" />
         </div>
       </div>
     </details>
@@ -294,7 +286,7 @@ function openSettings() {
       <button class="btn btn-primary start" :disabled="!canStart" @click="start">
         <span v-if="starting" class="spin" />
         <AppIcon v-else name="play" :size="14" />
-        {{ starting ? '提交中…' : '开始三方核验' }}
+        {{ starting ? '提交中…' : (pdfFile && isImage(pdfFile) ? '开始图片核验' : '开始三方核验') }}
       </button>
       <button class="btn" :disabled="importing || starting || demoStarting" @click="bundleInput?.click()">
         {{ importing ? '正在导入…' : '导入 JSON' }}
@@ -313,31 +305,6 @@ function openSettings() {
       </button>
     </div>
 
-    <section class="comparison-demos" aria-labelledby="paired-demo-title">
-      <h3 id="paired-demo-title">图 2B 对照演示</h3>
-      <p>两组都以同一真实子图为基础。核验范围为图 2B 的 T60 目标柱。</p>
-      <div class="comparison-grid">
-        <article>
-          <button class="btn" :disabled="demoStarting || starting" @click="startDemo('complete')">
-            <AppIcon name="check" :size="14" />
-            运行完整通过样例
-          </button>
-          <span>图表和源表数据齐全。</span>
-          <a href="/api/demo/complete/xlsx" download>下载完整 XLSX</a>
-        </article>
-        <article>
-          <button class="btn" :disabled="demoStarting || starting" @click="startDemo('incomplete')">
-            <AppIcon name="question" :size="14" />
-            运行残缺 AI 复核样例
-          </button>
-          <span>图表局部和源表数据缺失，可请 AI 判断。</span>
-          <div class="demo-downloads">
-            <a href="/api/demo/incomplete/xlsx" download>下载残缺 XLSX</a>
-            <a href="/api/demo/incomplete/pdf" download>下载配套 PDF</a>
-          </div>
-        </article>
-      </div>
-    </section>
   </div>
 </template>
 

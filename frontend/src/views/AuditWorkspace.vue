@@ -136,7 +136,6 @@ const statusTip = computed(() => {
 })
 
 const modeLabel = computed(() => {
-  if (audit.audit.value?.analysis_mode === 'ai_only') return '纯 AI 判断 · 测试'
   return audit.audit.value?.mode === 'manual' ? '人工优先' : 'AI 自动兜底'
 })
 const demoScope = computed(() => {

@@ -1,23 +1,21 @@
-"""Generic single-chart upload MVP: read bars, map to source by TEXT evidence only.
+"""Chart upload analysis with strict image/source separation.
 
-Scope (deliberately narrow):
-* input MUST be one ordinary linear vertical-bar chart (PNG/JPEG), preferably an
-  already-cropped single panel. Composite figures are NOT supported.
-* source MUST be an XLSX with a clear header row.
-* supported source layouts: (a) wide direct table: category in a column header
-  and series in a row header; (b) long table with an explicit mean/average
-  column when a category has several rows.
-* mapping NEVER uses numeric similarity. Only sheet name, header text, category,
-  series labels read from the IMAGE, and axis unit text are used. Ties / unclear
-  aggregation / missing label -> review. Series are NEVER inferred from Excel.
+Visual chart readings are obtained from the configured VLM using only chart-image
+bytes. Python inspects workbook structure, extracts source values with provenance,
+aligns explicit category/series labels, and applies the configured numeric tolerance.
+Ambiguous mappings and unreadable values remain review items; Excel answers never
+flow back into the visual chart-reading prompt.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import math
 import re
-from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from collections import Counter, defaultdict
 
 import numpy as np
 from PIL import Image
@@ -39,9 +37,43 @@ class ChartUploadError(ValueError):
     pass
 
 
+class ChartImageDecodeError(ChartUploadError):
+    """The uploaded bytes cannot be decoded as a supported chart image."""
+
+
 def _norm(text):
     """Strict normalization: lowercase alphanumeric/CJK only; numeric allowed."""
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", str(text or "").lower())
+
+
+def _has_ratio_evidence(text):
+    """Auditable ratio marker: ratio as a token (underscore is a delimiter)."""
+    return bool(re.search(r"(?<![a-z])ratio(?![a-z])", str(text or "").casefold()))
+
+
+def _has_percent_evidence(text):
+    return bool(re.search(r"%|percent(?:age)?|百分(?:比|数)?|百分之", str(text or "").casefold()))
+
+
+def _normalized_chart_unit(unit, axis_title):
+    """Normalize only explicit axis semantics; never infer general units."""
+    raw = str(unit or "").strip()
+    if _has_ratio_evidence(axis_title) and (not raw or _has_ratio_evidence(raw)):
+        return "ratio"
+    if _has_percent_evidence(axis_title) and (not raw or _has_percent_evidence(raw)):
+        return "%"
+    return raw
+
+
+def _numeric_category_key(value):
+    """Canonicalize a numeric x-axis label without float precision loss."""
+    try:
+        number = Decimal(str(value).strip().replace(",", ""))
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite():
+        return None
+    return number.normalize()
 
 
 def _label_match(text, label):
@@ -144,11 +176,21 @@ def _axis_unit(boxes, ceiling):
 
 
 def read_chart(image_bytes):
-    with Image.open(io.BytesIO(image_bytes)) as im:
-        arr = np.asarray(im.convert("RGB"))
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as im:
+            im.load()
+            arr = np.asarray(im.convert("RGB"))
+    except (OSError, ValueError) as exc:
+        raise ChartImageDecodeError(
+            "图像文件损坏或格式不受支持，请上传有效 PNG/JPEG") from exc
     result = rasterread.read_bars(arr, use_ocr=True, max_bars=40)
     if not result.get("ok"):
-        raise ChartUploadError("读图失败：%s" % result.get("reason"))
+        reason = str(result.get("reason") or "未知原因")
+        if reason == "axis_not_calibrated":
+            raise ChartUploadError(
+                "读图失败（待复核）：无法标定纵轴刻度（axis_not_calibrated）；"
+                "请确认所选子图包含清晰的纵轴刻度。")
+        raise ChartUploadError("读图失败（待复核）：%s" % reason)
     bar_fill.refine_tops(arr, result)
     boxes = _ocr_boxes(arr)
     labels, unit = _bar_labels(arr, result, boxes)
@@ -211,18 +253,11 @@ def _unit_from_source(header, rows, hi):
 
 
 def _unit_conflict(img_unit, src_unit):
-    """Actual validation: if both units are present and clearly incompatible -> conflict."""
+    """Require exact normalized unit agreement; conversions are not inferred."""
     if not img_unit or not src_unit:
         return None  # evidence lacking is reported separately
-    a, b = _norm(img_unit), _norm(src_unit)
-    if a == b or a in b or b in a:
-        return None
-    # both contain a percent sign -> compatible; otherwise if both carry a
-    # distinctive word but differ, call it a conflict.
-    aw = {w for w in UNIT_WORDS if w in img_unit.lower()}
-    bw = {w for w in UNIT_WORDS if w in src_unit.lower()}
-    if aw and bw and aw.isdisjoint(bw):
-        return "单位冲突：图=%s；源表=%s" % (img_unit, src_unit)
+    if _norm(img_unit) != _norm(src_unit):
+        return "单位不一致（未执行单位换算）：图=%s；源表=%s" % (img_unit, src_unit)
     return None
 
 
@@ -495,3 +530,578 @@ def to_csv(payload):
             "" if r["within_5_percent"] is None else ("1" if r["within_5_percent"] else "0"),
         ]))
     return "\n".join(lines) + "\n"
+
+
+def _chart_rows(result, labels, series_labels):
+    bars = result["bars"]
+    colors = []
+    for bar in bars:
+        color = tuple(bar.get("fill_rgb") or ())
+        if not any(_color_distance(color, old) < 0.12 for old in colors):
+            colors.append(color)
+    rows = []
+    for i, bar in enumerate(bars):
+        color = tuple(bar.get("fill_rgb") or ())
+        color_index = next((j for j, old in enumerate(colors)
+                           if _color_distance(color, old) < 0.12), 0)
+        rows.append({
+            "index": i,
+            "category": labels[i] if i < len(labels) and labels[i] else "",
+            "series": (series_labels[color_index]
+                       if series_labels and color_index < len(series_labels) else ""),
+            "chart_value": round(float(bar["value"]), 4),
+            "rect": bar.get("rect"),
+            "status": "read" if i < len(labels) and labels[i] else "review",
+            "reason": "" if i < len(labels) and labels[i] else "横轴类别未能可靠识别",
+        })
+    return rows
+
+
+def _candidate_preview(blob, candidate, sheets):
+    from .workbook_candidates import extract_standard_rows
+    _, rows, complete = extract_standard_rows(blob, candidate, sheets)
+    return {"candidate": candidate, "preview_rows": rows[:8],
+            "range_complete": complete,
+            "range_note": "已由 Python 从原工作簿读取；公式缓存缺失/空值会保留为待复核"}
+
+
+def _single_series_alignment_evidence(chart_rows, standard_rows, candidate):
+    """Return auditable evidence for a structural one-series fallback, else None."""
+    if not chart_rows or not standard_rows:
+        return None
+    if any(row.get("series") != "单系列" for row in chart_rows):
+        return None
+    chart_categories = [_norm(row.get("category")) for row in chart_rows]
+    source_categories = [_norm(row.get("category")) for row in standard_rows]
+    if (not all(chart_categories) or len(set(chart_categories)) != len(chart_categories)
+            or not all(source_categories) or len(set(source_categories)) != len(source_categories)):
+        return None
+
+    source_series = {_norm(row.get("series")) for row in standard_rows if _norm(row.get("series"))}
+    if candidate.get("series_col"):
+        if len(source_series) != 1 or any(not _norm(row.get("series")) for row in standard_rows):
+            return None
+        structure = "series_col=%s，范围内唯一系列=%s" % (
+            candidate["series_col"], next(iter(source_series)))
+    elif candidate.get("value_cols"):
+        if len(candidate["value_cols"]) != 1 or len(source_series) > 1:
+            return None
+        structure = "value_cols 仅含一列（%s）" % candidate["value_cols"][0]
+    else:
+        if len(source_series) > 1 or any(_norm(row.get("series")) for row in standard_rows):
+            return None
+        structure = "标准候选无 series_col/value_cols（单值列结构）"
+    return {
+        "basis": "single_series_structure",
+        "evidence": "图像模型明确标记单系列；%s；图/标准类别各自唯一" % structure,
+    }
+
+
+def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
+                  review_reason=None, selection_source="AI唯一候选"):
+    ready = [r for r in standard_rows if r["status"] == "ready"]
+    keys = [(_norm(r["category"]), _norm(r["series"])) for r in ready]
+    key_counts = Counter(keys)
+    unique_keys = all(count == 1 for count in key_counts.values())
+    source_series = list(dict.fromkeys(r["series"] for r in ready))
+    chart_series = list(dict.fromkeys(
+        r["series"] for r in chart_rows
+        if r.get("series") and r.get("series") not in ("未知", "单系列")))
+    # Unknown series cannot be assigned to multiple explicit source series.
+    series_ambiguous = bool((candidate.get("series_col") or candidate.get("value_cols"))
+                            and len(source_series) > 1 and not chart_series)
+    single_series_evidence = _single_series_alignment_evidence(chart_rows, standard_rows, candidate)
+    chart_index = {}
+    scatter_numeric_index = {}
+    single_series_index = {}
+    scatter_single_series_index = {}
+    numeric_source_keys = [
+        (_numeric_category_key(r["category"]), _norm(r["series"]))
+        for r in ready if _numeric_category_key(r["category"]) is not None
+    ]
+    numeric_source_key_counts = Counter(numeric_source_keys)
+    for chart_row in chart_rows:
+        if (chart_row.get("category") and chart_row["category"] != "未知"
+                and chart_row.get("series") and chart_row["series"] != "未知"):
+            cat_key, series_key = _norm(chart_row["category"]), _norm(chart_row["series"])
+            if chart_row["series"] != "单系列":
+                chart_index.setdefault((cat_key, series_key), []).append(chart_row)
+            if single_series_evidence:
+                single_series_index.setdefault(cat_key, []).append(chart_row)
+            if chart_row.get("chart_type") == "scatter":
+                numeric_category = _numeric_category_key(chart_row["category"])
+                if numeric_category is not None:
+                    if chart_row["series"] != "单系列":
+                        scatter_numeric_index.setdefault((numeric_category, series_key), []).append(chart_row)
+                    if single_series_evidence:
+                        scatter_single_series_index.setdefault(numeric_category, []).append(chart_row)
+    comparison = []
+    mapped_chart_ids = set()
+    hits = 0
+    matched = 0
+    metric_complete = bool(range_complete and ready and len(ready) == len(standard_rows) and unique_keys)
+    unit = candidate.get("unit")
+    for src in standard_rows:
+        row = {**src, "chart_value": None, "absolute_error": None,
+               "relative_error": None, "comparison_status": "review",
+               "comparison_reason": src.get("reason") or "",
+               "chart_series_original": None, "series_match_basis": None,
+               "series_match_evidence": None}
+        if src["status"] == "ready":
+            source_key = (_norm(src["category"]), _norm(src["series"]))
+            if key_counts.get(source_key, 0) > 1:
+                row["comparison_status"] = "review"
+                row["comparison_reason"] = "标准表类别/系列键重复，无法唯一对齐"
+                comparison.append(row)
+                continue
+            is_scatter = any(r.get("chart_type") == "scatter" for r in chart_rows)
+            numeric_category = _numeric_category_key(src["category"]) if is_scatter else None
+            numeric_key = ((numeric_category, _norm(src["series"]))
+                           if numeric_category is not None else None)
+            if numeric_key is not None and numeric_source_key_counts.get(numeric_key, 0) > 1:
+                row["comparison_reason"] = "散点图数值 x 类别重复，无法唯一对齐"
+                comparison.append(row)
+                continue
+            matches = chart_index.get(source_key, [])
+            series_match_basis = "exact_category_series"
+            series_match_evidence = "类别与模型原始系列标签分别按规范化全等匹配"
+            if not matches and numeric_key is not None:
+                matches = scatter_numeric_index.get(numeric_key, [])
+            if not matches and single_series_evidence:
+                matches = single_series_index.get(_norm(src["category"]), [])
+                if not matches and numeric_category is not None:
+                    matches = scatter_single_series_index.get(numeric_category, [])
+                if matches:
+                    series_match_basis = single_series_evidence["basis"]
+                    series_match_evidence = single_series_evidence["evidence"]
+            if len(matches) == 1:
+                chart = matches[0]
+                mapped_chart_ids.add(id(chart))
+                row["chart_id"] = chart.get("chart_id")
+                row["chart_series"] = chart.get("series")
+                row["chart_series_original"] = chart.get("series")
+                row["series_match_basis"] = series_match_basis
+                row["series_match_evidence"] = series_match_evidence
+                row["chart_value"] = chart.get("chart_value")
+                row["chart_value_source"] = chart.get("value_source")
+                row["chart_unit"] = chart.get("unit")
+                row["chart_confidence"] = chart.get("confidence")
+                row["chart_position"] = chart.get("position")
+                row["chart_axis"] = chart.get("axis")
+                row["chart_read_status"] = chart.get("status")
+                row["chart_read_reason"] = chart.get("reason")
+                if chart.get("status") != "recognized" or chart.get("chart_value") is None:
+                    metric_complete = False
+                    row["comparison_status"] = "review"
+                    row["comparison_reason"] = chart.get("reason") or "图读值或标签待复核，暂不计入一致率"
+                else:
+                    chart_unit = chart.get("unit")
+                    source_unit = src.get("unit") or unit
+                    axis_title = chart.get("value_axis_title") or "未知"
+                    headers = candidate.get("headers") or {}
+                    value_headers = headers.get("value_columns") or {}
+                    source_header = headers.get("value") or ""
+                    source_cell = str(src.get("source_cell") or "")
+                    cell_match = re.match(r"^([A-Z]{1,3})\d+$", source_cell.upper())
+                    if value_headers:
+                        source_header = value_headers.get(cell_match.group(1), "") if cell_match else ""
+                    axis_ratio = _has_ratio_evidence(axis_title)
+                    source_ratio = _has_ratio_evidence(source_header) or _has_ratio_evidence(source_unit)
+                    ratio_evidence = {
+                        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+                        "axis_title": axis_title, "axis_ratio_explicit": axis_ratio,
+                        "source_value_header": source_header,
+                        "source_cell": source_cell,
+                        "source_unit": source_unit, "source_ratio_explicit": source_ratio,
+                        "normalized_unit": "ratio" if axis_ratio and source_ratio else None,
+                    }
+                    row["unit_normalization_evidence"] = ratio_evidence
+                    if axis_ratio and source_ratio and not source_unit:
+                        # A source header such as ratio_mean is itself auditable unit evidence.
+                        source_unit = "ratio"
+                    if axis_ratio != source_ratio or ((axis_ratio or source_ratio) and not (axis_ratio and source_ratio)):
+                        metric_complete = False
+                        row["comparison_status"] = "review"
+                        row["comparison_reason"] = "dimensionless ratio 标准化证据不完整：图轴与源表数值表头/单位必须双方明确含 ratio"
+                    elif axis_ratio and source_ratio:
+                        if not chart_unit or not source_unit or _norm(chart_unit) != "ratio" or _norm(source_unit) != "ratio":
+                            metric_complete = False
+                            row["comparison_status"] = "review"
+                            row["comparison_reason"] = "ratio 双边证据成立但单位字段未规范化为 ratio，保留复核"
+                        else:
+                            error = abs(chart["chart_value"] - src["value"])
+                            rel = error / abs(src["value"]) if abs(src["value"]) > 1e-12 else None
+                            row["absolute_error"] = round(error, 4)
+                            row["relative_error"] = round(rel, 6) if rel is not None else None
+                            matched += 1
+                            within = error <= ABS5 if abs(src["value"]) < NEAR_ZERO else (rel is not None and rel <= REL5)
+                            hits += int(within)
+                            row["comparison_status"] = "matched" if within else "different"
+                            row["comparison_reason"] = "ratio-v1 双边明确证据匹配；" + ("单位一致" if within else "读图值与源表值差异超过 ±5%")
+                    elif not chart_unit or not source_unit:
+                        metric_complete = False
+                        row["comparison_status"] = "review"
+                        row["comparison_reason"] = "该数据点缺少明确图表/标准表单位证据"
+                    elif _norm(chart_unit) != _norm(source_unit):
+                        metric_complete = False
+                        row["comparison_status"] = "review"
+                        row["comparison_reason"] = "该数据点图表单位与标准表单位不一致，禁止直接比较"
+                    else:
+                        error = abs(chart["chart_value"] - src["value"])
+                        rel = error / abs(src["value"]) if abs(src["value"]) > 1e-12 else None
+                        row["absolute_error"] = round(error, 4)
+                        row["relative_error"] = round(rel, 6) if rel is not None else None
+                        matched += 1
+                        within = error <= ABS5 if abs(src["value"]) < NEAR_ZERO else (rel is not None and rel <= REL5)
+                        hits += int(within)
+                        row["comparison_status"] = "matched" if within else "different"
+                        if series_match_basis == "single_series_structure":
+                            alignment_note = "类别唯一；按明确单系列结构一对一对齐（非系列字符串等价）"
+                        else:
+                            alignment_note = "类别/系列规范化标签全等且唯一对齐"
+                        row["comparison_reason"] = (
+                            alignment_note + "；单位一致" if within
+                            else alignment_note + "；读图值与源表值差异超过 ±5%")
+            elif not matches:
+                metric_complete = False
+                row["comparison_status"] = "not_read"
+                row["comparison_reason"] = "图上未读到此标准类别/系列；该点仍计入期望点分母"
+            else:
+                metric_complete = False
+                row["comparison_reason"] = "图中类别/系列重复，不能唯一对齐"
+        comparison.append(row)
+
+    # Unit disagreement makes every numeric comparison unsafe; preserve the
+    # extracted values but downgrade the status and aggregate metric.
+    image_unit = None
+    if chart_rows:
+        image_unit = chart_rows[0].get("image_unit")
+    # No unit conversion is defined in the basic flow. The sole dimensionless
+    # exception is ratio-v1, proven by both the axis title and selected value header/unit.
+    ratio_comparisons = [r for r in comparison
+                         if r.get("comparison_status") in ("matched", "different")]
+    ratio_bilateral = bool(ratio_comparisons and all(
+        (r.get("unit_normalization_evidence") or {}).get("normalized_unit") == "ratio"
+        for r in ratio_comparisons
+    ) and (not unit or _has_ratio_evidence(unit)))
+    if ratio_bilateral:
+        image_unit, unit = "ratio", "ratio"
+    unit_conflict = bool(image_unit and unit and _norm(image_unit) != _norm(unit))
+    unit_missing = not image_unit or not unit
+    if unit_conflict or unit_missing or series_ambiguous:
+        metric_complete = False
+        for row in comparison:
+            if row["comparison_status"] in ("matched", "different"):
+                row["comparison_status"] = "review"
+                if unit_conflict:
+                    row["comparison_reason"] = "图表单位与标准表单位不一致，禁止直接比较"
+                elif unit_missing:
+                    row["comparison_reason"] = "图表/标准表缺少明确单位证据，待复核"
+                else:
+                    row["comparison_reason"] = "图中系列未识别且标准范围含多个系列，待复核"
+        hits = 0
+
+    unmatched_chart_rows = [row for row in chart_rows
+                            if not row.get("category") or id(row) not in mapped_chart_ids]
+    if unmatched_chart_rows:
+        metric_complete = False
+
+    structural_series_matches = sum(
+        1 for row in comparison if row.get("series_match_basis") == "single_series_structure")
+    if metric_complete:
+        denominator = len(standard_rows)
+        metric = {
+            "state": "complete", "name": "标准点读数一致率（±5%规则；非盲测准确率）",
+            "numerator": hits, "denominator": denominator,
+            "value": hits / denominator if denominator else None,
+            "display": ("%d/%d（%.1f%%）" % (hits, denominator, hits * 100 / denominator)
+                        if denominator else "待复核"),
+            "note": ("分母为 AI 定位范围内全部标准数据行，图上漏读也计入；|标准值|≥1 时相对误差≤5%，"
+                     "|标准值|<1 时绝对误差≤0.05。例：60.3421 对 60.0000 的相对误差约 0.57%，计为一致。"
+                     "范围由 AI 提出，非独立标注盲测，因此不是盲测准确率。" +
+                      ("其中 %d 点按明确单系列结构对齐（不是系列字符串等价），详见 comparison 的 series_match_basis。" % structural_series_matches
+                       if structural_series_matches else "系列均按规范化标签全等对齐。"))
+        }
+    else:
+        partial_hits = sum(1 for r in comparison if r["comparison_status"] == "matched")
+        denominator = len(standard_rows)
+        metric = {
+            "state": "review", "name": "暂定一致率（待复核；未读/待复核点计为不一致）",
+            "numerator": partial_hits, "denominator": denominator,
+            "value": partial_hits / denominator if denominator else None,
+            "display": ("%d/%d（含未读/待复核点）" % (partial_hits, denominator)
+                        if denominator else "待复核（标准数据范围为空）"),
+            "note": ("分母为当前标准数据范围内全部数据行；漏读、未匹配、读图待复核或源值待复核的点不计为正确。"
+                     "由于结构/单位/范围尚未确认，这只是保守的暂定一致率，不是最终准确率；须按逐项对照完成复核。"
+                     "|标准值|≥1 时相对误差≤5%，|标准值|<1 时绝对误差≤0.05。")
+        }
+    if structural_series_matches and metric["state"] != "complete":
+        metric["note"] += (
+            " 其中 %d 点按明确单系列结构对齐（不是系列字符串等价），详见 comparison 的 series_match_basis。"
+            % structural_series_matches)
+    extras = []
+    for chart in chart_rows:
+        if id(chart) in mapped_chart_ids:
+            continue
+        # The expected-point table is the main comparison. Unmapped image rows
+        # stay visible in the chart CSV and are not silently dropped.
+        extras.append({**chart, "comparison_status": "unmatched_chart",
+                       "comparison_reason": chart.get("reason") or "图读点未映射到标准数据"})
+    comparison.extend(extras)
+    if review_reason:
+        metric["note"] += " 结构判断提示：" + review_reason
+    return comparison, metric
+
+
+def _linear_axis_estimate(reading):
+    """Estimate from valid Cartesian point/tick geometry; never extrapolate."""
+    chart_type = reading.get("chart_type")
+    if chart_type == "pie":
+        return None, "饼图没有可用于线性坐标轴换算的数值轴"
+    position, axis = reading.get("position"), reading.get("axis")
+    if not isinstance(position, dict) or not isinstance(axis, dict):
+        return None, "缺少数据点位置或坐标轴刻度几何信息"
+    if axis.get("scale") != "linear":
+        return None, "坐标轴非线性或刻度类型不确定，无法安全换算"
+    value_axis = axis.get("value_axis")
+    if value_axis not in {"x", "y"}:
+        return None, "数值轴方向未知，无法安全换算"
+    if chart_type == "scatter" and value_axis != "y":
+        return None, "散点图读值对应 y 轴，拒绝使用 x 轴刻度换算"
+    coordinate = position.get(value_axis)
+    ticks = axis.get("ticks") or []
+    if coordinate is None or len(ticks) < 2:
+        return None, "数据点位置或有效刻度不足，无法安全换算"
+    points = sorted((float(t["coordinate"]), float(t["value"])) for t in ticks)
+    if len({p[0] for p in points}) != len(points):
+        return None, "坐标轴刻度位置重复，无法安全换算"
+    deltas = [points[i + 1][1] - points[i][1] for i in range(len(points) - 1)]
+    if not (all(d > 0 for d in deltas) or all(d < 0 for d in deltas)):
+        return None, "坐标轴刻度值不单调，无法安全换算"
+    coord = float(coordinate)
+    if coord < points[0][0] or coord > points[-1][0]:
+        return None, "数据点超出已标定刻度范围，拒绝外推"
+    for (c0, v0), (c1, v1) in zip(points, points[1:]):
+        if c0 <= coord <= c1:
+            value = v0 + (coord - c0) * (v1 - v0) / (c1 - c0)
+            return round(value, 6), None
+    return None, "数据点无法落入刻度区间"
+
+
+def _chart_rows_from_vlm(readings):
+    rows = []
+    for index, reading in enumerate(readings):
+        value = reading["value"]
+        if value is not None:
+            value = float(value)
+        value_source = reading["value_source"]
+        status = reading["status"]
+        reason = reading["review_reason"] or ""
+        if value_source == "unknown":
+            value, estimate_reason = _linear_axis_estimate(reading)
+            if value is not None:
+                value_source = "estimated"
+                reason = "；".join(part for part in (reason, "数值由线性坐标几何估算") if part)
+            else:
+                status = "review"
+                value_source = "unknown"
+                reason = "；".join(part for part in (reason, estimate_reason) if part)
+        rows.append({
+            "index": index, "chart_id": reading["chart_id"],
+            "chart_title": reading["chart_title"],
+            "chart_type": reading["chart_type"],
+            "value_axis_title": reading.get("value_axis_title", "未知"),
+            "category": reading["category"],
+            "series": reading["series"], "model_series": reading["series"],
+            "chart_value": value,
+            "value_source": value_source,
+            "unit": _normalized_chart_unit(reading["unit"], reading.get("value_axis_title", "未知")),
+            "image_unit": _normalized_chart_unit(reading["unit"], reading.get("value_axis_title", "未知")),
+            "position": reading["position"],
+            "axis": reading["axis"], "confidence": reading["confidence"],
+            "status": status, "reason": reason,
+        })
+    return rows
+
+
+def _image_input_metadata(image_bytes, chart_id):
+    from .vlm_chart_reader import _safe_image_png
+    png = _safe_image_png(image_bytes)
+    with Image.open(io.BytesIO(png)) as image:
+        width, height = image.size
+    return {
+        "chart_id": chart_id,
+        "reader_input_sha256": hashlib.sha256(image_bytes).hexdigest(),
+        "model_input_sha256": hashlib.sha256(png).hexdigest(),
+        "model_input_size": [width, height],
+        "model_input_format": "PNG",
+        "reader": "ecloud-vlm",
+    }
+
+
+def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None, chart_id=None,
+                       source_name=None, use_cwh=False):
+    """Read the image first, then extract XLSX/CSV source values in Python."""
+    from . import vlm_chart_reader, workbook_candidates, csv_candidates
+
+    if not isinstance(image_bytes, (bytes, bytearray, memoryview)) or not image_bytes:
+        raise ChartUploadError("图像数据为空或格式无效")
+    image_bytes = bytes(image_bytes)
+    if not chart_id:
+        chart_id = "chart-" + hashlib.sha256(image_bytes).hexdigest()[:12]
+    # The VLM boundary accepts only the selected image and the chart-reading task.
+    # This call deliberately precedes every workbook open/preview/extraction step.
+    model_input = vlm_chart_reader._safe_image_png(image_bytes)
+    if use_cwh:
+        from .cwh_integration import read_crop
+        chart_rows, readings, observation = read_crop(model_input, chart_id)
+    else:
+        readings = vlm_chart_reader.read_chart(model_input, chart_id=chart_id)
+        chart_rows = _chart_rows_from_vlm(readings)
+        observation = None
+    chart_meta = _image_input_metadata(image_bytes, chart_id)
+    chart_info = {
+        "method": "ecloud-vlm", "chart_id": chart_id,
+        "chart_title": next((r["chart_title"] for r in readings
+                              if r["chart_title"] != "未知"), "未知"),
+        "chart_types": list(dict.fromkeys(r["chart_type"] for r in readings)),
+        "value_axis_title": (lambda titles: titles[0] if len(titles) == 1 else titles or "未知")(
+            list(dict.fromkeys(r.get("value_axis_title", "未知") for r in readings))),
+        "chart_series": list(dict.fromkeys(r["series"] for r in readings
+                                           if r["series"] != "未知")),
+        "chart_legend_series": list(dict.fromkeys(
+            r["series"] for r in readings if r["series"] not in ("未知", "单系列"))),
+        "image_unit": next((_normalized_chart_unit(r["unit"], r.get("value_axis_title", "未知"))
+                             for r in readings if r["unit"] or _has_ratio_evidence(r.get("value_axis_title", "未知"))
+                             or _has_percent_evidence(r.get("value_axis_title", "未知"))), ""),
+        "image_input": chart_meta,
+    }
+    if observation is not None:
+        chart_info['method'] = 'cwh-vlm-cv'
+        chart_info['observation'] = observation
+
+    source_kind = "csv" if str(source_name or "").lower().endswith(".csv") else "xlsx"
+    if not xlsx_bytes:
+        return {"status": "image_only", "chart": chart_info,
+                "chart_rows": chart_rows, "chart_csv": chart_data_csv(chart_rows),
+                "standard_rows": [], "standard_csv": None, "candidates": [],
+                "candidate_count": 0, "comparison": [], "selection_source": None,
+                "metric": {"state": "unavailable", "name": "无标准数据时不计算准确率",
+                           "numerator": 0, "denominator": 0, "value": None,
+                           "display": "未上传标准源文件；仅图读结果",
+                           "note": "上传可对应的 XLSX/CSV 标准源文件后才能生成有来源标准 CSV 并比较。"},
+                "scope_note": "图读模型只接收图像；未上传标准源文件时不读取标准答案、不计算准确率。"}
+
+    review_reason = None
+    if source_kind == "csv":
+        source_name = source_name or "source.csv"
+        if candidate is not None:
+            info = csv_candidates.inspect_csv(xlsx_bytes, source_name)
+            candidate = csv_candidates.validate_candidate(candidate, info)
+            selected_by = "用户确认候选"
+        else:
+            info, candidates, review_reason = csv_candidates.propose_candidates(
+                xlsx_bytes, [r["category"] for r in chart_rows if r["category"] != "未知"],
+                chart_info["image_unit"], source_name, provider_id)
+            if len(candidates) != 1 or review_reason:
+                options = []
+                for item in candidates:
+                    _, preview_rows, complete = csv_candidates.extract_standard_rows(
+                        xlsx_bytes, item, source_name, info=info)
+                    options.append({"candidate": item, "preview_rows": preview_rows[:8],
+                                    "range_complete": complete,
+                                    "range_note": "Python 从原 CSV 提取；AI 仅接收数字遮蔽后的结构预览"})
+                return {"status": "awaiting_selection", "chart": chart_info,
+                        "chart_rows": chart_rows, "candidates": options,
+                        "candidate_count": len(options), "standard_rows": [],
+                        "standard_csv": None, "chart_csv": chart_data_csv(chart_rows),
+                        "comparison": [], "metric": {
+                            "state": "review", "name": "待复核", "numerator": 0,
+                            "denominator": 0, "value": None,
+                            "display": ("请选择一个候选区域" if len(options) > 1
+                                        else "请确认唯一候选区域"),
+                            "note": review_reason or "多个候选结构，未选定前不生成标准结果。"},
+                        "selection_source": None}
+            candidate = candidates[0]
+            selected_by = "AI唯一候选"
+        candidate, standard_rows, range_complete = csv_candidates.extract_standard_rows(
+            xlsx_bytes, candidate, source_name)
+        for row in standard_rows:
+            row["source_location_type"] = "csv_record"
+            row["source_record"] = row["source_row"]
+            row["source_cell"] = "CSV 记录 %s，第 %s 列（%s）" % (
+                row["source_row"], row["source_column"], row["source_column_name"])
+        comparison_rows = [dict(row, value=row.get("numeric_value")) for row in standard_rows]
+        comparison, metric = _compare_rows(chart_rows, comparison_rows, candidate,
+                                           range_complete, review_reason, selected_by)
+        return {"status": "ready" if range_complete else "review",
+                "chart": chart_info, "chart_rows": chart_rows,
+                "candidate": candidate, "candidates": [], "candidate_count": 1,
+                "selection_source": selected_by, "standard_rows": standard_rows,
+                "standard_csv": csv_candidates.standard_csv(standard_rows),
+                "chart_csv": chart_data_csv(chart_rows),
+                "comparison": comparison, "metric": metric,
+                "scope_note": "视觉模型仅读取图像；CSV AI 仅读取数字遮蔽结构；Python 从原 CSV 提取并比较，来源为 CSV 记录/列。"}
+
+    if candidate is not None:
+        sheets = workbook_candidates.inspect_workbook(xlsx_bytes)
+        candidate = workbook_candidates.validate_candidate(candidate, sheets)
+        selected_by = "用户确认候选"
+    else:
+        # Python opens the workbook after image reading; AI sees only masked
+        # structural previews and cannot return or receive standard values.
+        sheets, candidates, review_reason = workbook_candidates.propose_candidates(
+            xlsx_bytes, [r["category"] for r in chart_rows if r["category"] != "未知"],
+            chart_info["image_unit"], provider_id,
+            chart_title=chart_info["chart_title"],
+            value_axis_title=chart_info["value_axis_title"],
+            chart_series=chart_info["chart_legend_series"],
+            chart_types=chart_info["chart_types"])
+        if len(candidates) > 1 or review_reason:
+            options = [_candidate_preview(xlsx_bytes, c, sheets) for c in candidates]
+            return {"status": "awaiting_selection", "chart": chart_info,
+                    "chart_rows": chart_rows, "candidates": options,
+                    "candidate_count": len(options), "standard_rows": [],
+                    "standard_csv": None, "chart_csv": chart_data_csv(chart_rows),
+                    "comparison": [], "metric": {
+                        "state": "review", "name": "待复核", "numerator": 0,
+                        "denominator": 0, "value": None,
+                        "display": ("请选择一个候选区域" if len(options) > 1
+                                    else "请确认唯一候选区域"),
+                        "note": review_reason or "多个候选结构，未选定前不生成标准结果。"},
+                    "selection_source": None}
+        candidate = candidates[0]
+        selected_by = "AI唯一候选"
+
+    candidate, standard_rows, range_complete = workbook_candidates.extract_standard_rows(
+        xlsx_bytes, candidate, sheets)
+    comparison, metric = _compare_rows(chart_rows, standard_rows, candidate,
+                                       range_complete, review_reason, selected_by)
+    return {"status": "ready" if range_complete else "review",
+            "chart": chart_info, "chart_rows": chart_rows,
+            "candidate": candidate, "candidates": [], "candidate_count": 1,
+            "selection_source": selected_by,
+            "standard_rows": standard_rows,
+            "standard_csv": workbook_candidates.standard_csv(standard_rows),
+            "chart_csv": chart_data_csv(chart_rows),
+            "comparison": comparison, "metric": metric,
+            "scope_note": "视觉模型仅读取图像；Python 读取标准值、对齐并计算指标，原图与工作簿不会被修改。"}
+
+
+def chart_data_csv(rows):
+    """Export image-derived rows only; never include answer data or source cells."""
+    import csv
+    import io as _io
+    out = _io.StringIO(newline="")
+    writer = csv.writer(out)
+    columns = ("index", "chart_id", "chart_title", "chart_type", "category", "series", "chart_value",
+               "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "status", "reason")
+    writer.writerow(columns)
+    for row in rows:
+        values = []
+        for key in columns:
+            value = row.get(key, "")
+            values.append(json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+                          if isinstance(value, (dict, list)) else ("" if value is None else value))
+        writer.writerow(values)
+    return out.getvalue()

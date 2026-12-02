@@ -1,0 +1,92 @@
+{
+  "panel_id": "623428_fig2_C",
+  "chart_type": "bar",
+  "title": "Methionine m+5",
+  "x_label": "",
+  "y_label": "Fraction",
+  "y_unit": "%",
+  "x_axis": {
+    "scale": "categorical",
+    "ticks": []
+  },
+  "y_axis": {
+    "scale": "linear",
+    "ticks": [
+      {
+        "value": 0.0,
+        "y_ratio": 0.85
+      },
+      {
+        "value": 25.0,
+        "y_ratio": 0.7
+      },
+      {
+        "value": 50.0,
+        "y_ratio": 0.55
+      },
+      {
+        "value": 75.0,
+        "y_ratio": 0.4
+      },
+      {
+        "value": 100.0,
+        "y_ratio": 0.25
+      }
+    ]
+  },
+  "categories": [
+    "Control",
+    "Ahcy-RNAi"
+  ],
+  "series": [
+    "Uninf",
+    "INF"
+  ],
+  "legend": [],
+  "points": [
+    {
+      "category": "Control",
+      "series": "Uninf",
+      "value_source": "axis_position",
+      "printed_value": null,
+      "position_x_ratio": 0.32,
+      "position_y_ratio": 0.52,
+      "confidence": "high",
+      "review_status": "ok",
+      "note": "灰色柱"
+    },
+    {
+      "category": "Control",
+      "series": "INF",
+      "value_source": "axis_position",
+      "printed_value": null,
+      "position_x_ratio": 0.46,
+      "position_y_ratio": 0.44,
+      "confidence": "high",
+      "review_status": "ok",
+      "note": "深灰色柱"
+    },
+    {
+      "category": "Ahcy-RNAi",
+      "series": "Uninf",
+      "value_source": "axis_position",
+      "printed_value": null,
+      "position_x_ratio": 0.6,
+      "position_y_ratio": 0.61,
+      "confidence": "high",
+      "review_status": "ok",
+      "note": "浅蓝色柱"
+    },
+    {
+      "category": "Ahcy-RNAi",
+      "series": "INF",
+      "value_source": "axis_position",
+      "printed_value": null,
+      "position_x_ratio": 0.74,
+      "position_y_ratio": 0.46,
+      "confidence": "high",
+      "review_status": "ok",
+      "note": "深蓝色柱"
+    }
+  ]
+}
