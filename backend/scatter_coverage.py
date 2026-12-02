@@ -1,0 +1,335 @@
+"""位置候选统计，源数据与图像分块保持独立。"""
+
+import math
+import csv
+import io
+import json
+import re
+
+import numpy as np
+import cv2
+from openpyxl import load_workbook
+from openpyxl.utils import column_index_from_string, get_column_letter
+
+from . import ai, providers
+from .vlm_chart_reader import _safe_image_png
+from .workbook_candidates import _mask_numeric_text
+
+
+def _model_json(prompt, image=None):
+    provider = providers.get_config(providers.BUILTIN_ID)
+    if not provider:
+        raise ValueError('视觉模型尚未配置')
+    key = providers.get_api_key(provider['id'])
+    if not key:
+        raise ValueError('视觉模型尚未配置 API Key')
+    content = [{'type': 'text', 'text': prompt}]
+    if image is not None:
+        content.append(ai.image_part(_safe_image_png(image)))
+    response = ai.chat(provider, key, [{'role': 'user', 'content': content}], max_tokens=2500, compact=True)
+    if not response.get('ok') or response.get('finish_reason') in {'length', 'refusal', 'content_filter'}:
+        raise ValueError('模型未能生成完整规则，请检查模型配置后重试')
+    text = response.get('content', '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE)
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        raise ValueError('模型返回的规则不是有效 JSON') from None
+    if not isinstance(data, dict):
+        raise ValueError('模型返回的规则不是 JSON 对象')
+    return data
+
+
+def propose_image_rules(image_bytes):
+    """只向视觉模型提供裁剪图，源表不会用于识图。"""
+    prompt = ('仅根据图片识别单张散点图的绘图区和线性坐标轴。'
+              '返回严格JSON：{"plot_box":[左,上,右,下],"x_ticks":[{"pixel":像素,"value":数值}],'
+              '"y_ticks":[{"pixel":像素,"value":数值}],"x_title":"横轴标题",'
+              '"y_title":"纵轴标题","scale":"linear","reason":"依据"}。'
+              'plot_box和pixel均使用输入图片像素坐标，左上角为0,0，右下边界不包含。'
+              '每轴至少返回两个清晰可见的刻度及其位置。图像不是线性散点图或刻度不清时返回 {"error":"原因"}。'
+              '不要猜测文字或数字，不要使用外部数据。')
+    result = _model_json(prompt, image_bytes)
+    if result.get('error'):
+        raise ValueError('模型无法确定散点图规则：' + str(result['error'])[:200])
+    if result.get('scale') != 'linear':
+        raise ValueError('当前只支持坐标轴为线性的散点图')
+    return refine_image_rules(image_bytes, result)
+
+
+def refine_image_rules(image_bytes, rules):
+    """在模型提供刻度值后，用坐标轴线及 OCR 重新定位；无法校验时保留模型结果。"""
+    from .chart_upload import _ocr_boxes
+    image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError('图像无法读取')
+    height, width = image.shape[:2]
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    dark = (gray < 110).astype(np.uint8)
+    horizontal = cv2.morphologyEx(dark, cv2.MORPH_OPEN,
+                                  cv2.getStructuringElement(cv2.MORPH_RECT, (max(12, width // 4), 1)))
+    vertical = cv2.morphologyEx(dark, cv2.MORPH_OPEN,
+                                cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(12, height // 4))))
+    h_contours, _ = cv2.findContours(horizontal, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    v_contours, _ = cv2.findContours(vertical, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    h_lines = [cv2.boundingRect(c) for c in h_contours]
+    v_lines = [cv2.boundingRect(c) for c in v_contours]
+    intersections = []
+    for hx, hy, hw, hh in h_lines:
+        for vx, vy, vw, vh in v_lines:
+            x, y = vx + vw // 2, hy + hh // 2
+            if abs(x - hx) <= 5 and abs(y - (vy + vh - 1)) <= 5 and hw >= width // 4 and vh >= height // 4:
+                intersections.append((hw * vh, x, y, hx, hy, hw, vy))
+    if not intersections:
+        return {**rules, 'position_check': '坐标轴定位不确定，请核对图上红框和刻度'}
+    _, x_axis, y_axis, hx, _, hw, top = max(intersections)
+
+    def read_ticks(crop, scale, offset_x, offset_y, axis):
+        if crop.size == 0:
+            return []
+        enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        expected = [float(t['value']) for t in rules.get(axis + '_ticks', [])]
+        found = []
+        for text in _ocr_boxes(enlarged):
+            if axis == 'y' and not (text['cx'] / scale + offset_x < x_axis and text['cy'] / scale + offset_y <= y_axis):
+                continue
+            cleaned = text['text'].strip().replace('−', '-').replace('–', '-')
+            try:
+                value = float(cleaned)
+            except ValueError:
+                continue
+            if not any(abs(value - item) < 1e-6 for item in expected):
+                continue
+            coordinate = text['cx'] / scale + offset_x if axis == 'x' else text['cy'] / scale + offset_y
+            found.append({'pixel': round(coordinate, 2), 'value': value})
+        return found
+
+    try:
+        x_ticks = read_ticks(image[y_axis + 2:min(height, y_axis + 35), :], 5, 0, y_axis + 2, 'x')
+        y_ticks = read_ticks(image, 2, 0, 0, 'y')
+    except Exception:
+        return {**rules, 'position_check': '坐标刻度自动核验失败，请核对图上红框和刻度'}
+    if len({t['value'] for t in x_ticks}) < 2 or len({t['value'] for t in y_ticks}) < 2:
+        return {**rules, 'position_check': '清晰刻度不足，请核对图上红框和刻度'}
+    return {**rules, 'plot_box': [max(0, x_axis), max(0, top),
+                                  min(width, hx + hw), min(height, y_axis + 1)],
+            'x_ticks': x_ticks, 'y_ticks': y_ticks,
+            'position_check': '已用图像中的坐标轴和刻度文字辅助定位，请核对红框和刻度'}
+
+
+def workbook_preview(blob):
+    try:
+        workbook = load_workbook(io.BytesIO(blob), read_only=True, data_only=False)
+    except Exception:
+        raise ValueError('Excel 无法读取') from None
+    sheets = []
+    try:
+        for sheet in workbook.worksheets[:30]:
+            preview = []
+            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(sheet.max_row, 8),
+                                                              max_col=min(sheet.max_column, 60)), start=1):
+                cells = []
+                for cell in row:
+                    value = cell.value
+                    if value is None:
+                        continue
+                    if isinstance(value, str) and value.startswith('='):
+                        shown = '<formula>'
+                    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                        shown = '<numeric>'
+                    else:
+                        shown = _mask_numeric_text(str(value))
+                    cells.append({'cell': cell.coordinate, 'text': shown})
+                if cells:
+                    preview.append({'row': row_number, 'cells': cells})
+            sheets.append({'sheet': sheet.title, 'max_row': sheet.max_row,
+                           'max_column': sheet.max_column, 'preview': preview})
+    finally:
+        workbook.close()
+    return sheets
+
+
+def recommend_panel(image_bytes, blob, candidates):
+    context = {'sheets': workbook_preview(blob),
+               'panels': [{'id': item['id'], 'label': item.get('label'), 'box': item['box'],
+                           'chart_types': item.get('chart_types')} for item in candidates]}
+    prompt = ('参考图片中各子图的标题、坐标轴、标签和遮蔽数值的工作表预览，推荐与Excel最相关的子图。'
+              '只输出JSON {"panel_id":"候选id或null","reason":"简短证据"}。'
+              '不能确认时panel_id为null，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
+    result = _model_json(prompt, image_bytes)
+    valid_ids = {item['id'] for item in candidates}
+    if result.get('panel_id') not in valid_ids:
+        result['panel_id'] = None
+    return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300]}
+
+
+def propose_source_rules(blob, chart_rules):
+    context = {'x_title': chart_rules.get('x_title'), 'y_title': chart_rules.get('y_title'), 'sheets': workbook_preview(blob)}
+    prompt = ('根据图表的坐标轴标题和已遮蔽数值的工作簿预览，推荐最可能的源数据位置。'
+              '只返回严格JSON：{"sheet":"工作表名","header_row":1,"start_row":2,'
+              '"end_row":100,"name_col":"A","x_col":"C","y_col":"G",'
+              '"y_transform":"direct 或 neg_log10","reason":"依据"}。'
+              '如果纵轴明确为-log10(padj)且表中是padj，使用neg_log10；否则仅明确直接数值时使用direct。'
+              '列必须是Excel字母，行号是1起始；只能输出结构坐标，不可输出表内数据。'
+              '无法可靠判断时返回 {"error":"原因"}。\n' + json.dumps(context, ensure_ascii=False))
+    result = _model_json(prompt)
+    if result.get('error'):
+        raise ValueError('模型无法确定源表规则：' + str(result['error'])[:200])
+    return result
+
+
+def extract_source(blob, rule):
+    """根据模型提供的工作表与列位置读取原始单元格。"""
+    try:
+        workbook = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    except Exception:
+        raise ValueError('Excel 无法读取') from None
+    try:
+        sheet = workbook[rule['sheet']]
+        start, end = int(rule['start_row']), int(rule['end_row'])
+        if not (1 <= start <= end <= sheet.max_row and end - start < 100000):
+            raise ValueError('源表行范围无效')
+        columns = [column_index_from_string(str(rule[key]).upper()) for key in ('name_col', 'x_col', 'y_col')]
+        if max(columns) > sheet.max_column or min(columns) < 1:
+            raise ValueError('源表列范围无效')
+        transform = rule['y_transform']
+        if transform not in ('direct', 'neg_log10'):
+            raise ValueError('源表换算方式无效')
+        rows = []
+        for row_number, row in enumerate(sheet.iter_rows(min_row=start, max_row=end, max_col=max(columns)), start=start):
+            name, x, y = [row[index - 1].value for index in columns]
+            try:
+                if isinstance(x, bool) or isinstance(y, bool):
+                    raise ValueError
+                x, y = float(x), float(y)
+                if not (math.isfinite(x) and math.isfinite(y)) or (transform == 'neg_log10' and not 0 < y <= 1):
+                    raise ValueError
+                if transform == 'neg_log10':
+                    y = -math.log10(y)
+                status = '可用' if name is not None and str(name).strip() else '待复核'
+            except (ValueError, TypeError):
+                x, y, status = None, None, '待复核'
+            rows.append({'name': str(name or ''), 'x': x, 'y': y, 'status': status,
+                         'sheet': sheet.title, 'x_cell': f'{get_column_letter(columns[1])}{row_number}',
+                         'y_cell': f'{get_column_letter(columns[2])}{row_number}'})
+        return rows
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('源表规则无效或工作表不存在：' + str(exc)) from None
+    finally:
+        workbook.close()
+
+
+def as_csv(rows, fields):
+    output = io.StringIO(newline='')
+    writer = csv.DictWriter(output, fieldnames=fields, extrasaction='ignore')
+    writer.writeheader()
+    writer.writerows(rows)
+    return output.getvalue()
+
+
+def extract_regions(image, plot_box, axes, box_size, minimum_area=5):
+    """依据图像和刻度规则切分有颜色的散点区域。像素坐标以输入图左上角为原点。"""
+    height, width = image.shape[:2]
+    x0, y0, x1, y1 = map(int, plot_box)
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height and box_size >= 1):
+        raise ValueError('绘图区或方框大小无效')
+    transforms = []
+    for axis_index, ticks in enumerate(axes):
+        if len(ticks) < 2:
+            raise ValueError('每个轴至少需要两个刻度')
+        pixels = [float(t['pixel']) for t in ticks]
+        values = [float(t['value']) for t in ticks]
+        axis_limit = width if axis_index == 0 else height
+        if (not all(math.isfinite(v) for v in pixels + values) or len(set(pixels)) < 2
+                or len(set(values)) < 2 or any(p < 0 or p > axis_limit for p in pixels)):
+            raise ValueError('刻度无效')
+        transform = np.polyfit(pixels, values, 1)
+        if len(ticks) > 2:
+            errors = np.abs(np.polyval(transform, pixels) - values)
+            if max(errors) > 0.1 * (max(values) - min(values)):
+                raise ValueError('刻度位置与数值不一致，请检查图像规则')
+        transforms.append(transform)
+    hsv = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    masks = [('蓝色', cv2.inRange(hsv, (90, 70, 45), (135, 255, 255))),
+             ('红色', cv2.inRange(hsv, (0, 80, 60), (10, 255, 255)) |
+              cv2.inRange(hsv, (170, 80, 60), (179, 255, 255)))]
+    regions = []
+    for color, mask in masks:
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+        for component in range(1, count):
+            sx, sy, w, h, area = map(int, stats[component])
+            if area < minimum_area:
+                continue
+            for top in range(sy, sy + h, box_size):
+                for left in range(sx, sx + w, box_size):
+                    part = (labels[top:min(top + box_size, sy + h),
+                                   left:min(left + box_size, sx + w)] == component).astype(np.uint8)
+                    if not part.any():
+                        continue
+                    pieces, component_labels, _, _ = cv2.connectedComponentsWithStats(part, 8)
+                    for piece in range(1, pieces):
+                        py, px = np.where(component_labels == piece)
+                        px, py = px + left + x0, py + top + y0
+                        xl, xr = int(px.min()), int(px.max())
+                        yt, yb = int(py.min()), int(py.max())
+                        x_bounds = sorted(float(np.polyval(transforms[0], p)) for p in (xl, xr))
+                        y_bounds = sorted(float(np.polyval(transforms[1], p)) for p in (yt, yb))
+                        regions.append({'id': len(regions) + 1, 'color': color,
+                                        'pixel_box': [xl, yt, xr, yb],
+                                        'xmin': x_bounds[0], 'xmax': x_bounds[1],
+                                        'ymin': y_bounds[0], 'ymax': y_bounds[1],
+                                        'component': f'{color}_{component}'})
+    return regions, [abs(float(axis[0])) for axis in transforms]
+
+
+def compare_regions(regions, source_rows, tolerance_x, tolerance_y):
+    """按坐标比较所有源数据与区域，返回双向覆盖统计。"""
+    if not all(math.isfinite(t) and t >= 0 for t in (tolerance_x, tolerance_y)):
+        raise ValueError('坐标容差必须是非负有限数值')
+    valid_rows = []
+    invalid_rows = []
+    for row in source_rows:
+        try:
+            x, y = float(row['x']), float(row['y'])
+            if row.get('status', '可用') != '可用' or not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError
+            valid_rows.append((row, x, y))
+        except (KeyError, TypeError, ValueError):
+            invalid_rows.append(row)
+    x_values = np.array([item[1] for item in valid_rows])
+    y_values = np.array([item[2] for item in valid_rows])
+    source_hits = np.zeros(len(valid_rows), dtype=int)
+    region_results = []
+    for region in regions:
+        xmin, xmax, ymin, ymax = (float(region[key]) for key in ('xmin', 'xmax', 'ymin', 'ymax'))
+        if not all(math.isfinite(n) for n in (xmin, xmax, ymin, ymax)) or xmin > xmax or ymin > ymax:
+            raise ValueError('图表区域坐标无效')
+        matched = np.flatnonzero((x_values >= xmin - tolerance_x) & (x_values <= xmax + tolerance_x)
+                                 & (y_values >= ymin - tolerance_y) & (y_values <= ymax + tolerance_y))
+        source_hits[matched] += 1
+        region_results.append({**region, 'candidate_count': len(matched),
+                               'source_indices': matched.tolist()})
+    found = int(np.count_nonzero(source_hits))
+    matched_regions = sum(item['candidate_count'] > 0 for item in region_results)
+    return {
+        'source_count': len(valid_rows), 'source_unusable_count': len(invalid_rows),
+        'source_covered_count': found,
+        'source_coverage': found / len(valid_rows) if valid_rows else None,
+        'region_count': len(regions), 'matched_region_count': matched_regions,
+        'unmatched_region_count': len(regions) - matched_regions,
+        'region_match_rate': matched_regions / len(regions) if regions else None,
+        'regions': region_results, 'source_candidate_counts': source_hits.tolist(),
+        'valid_sources': [row for row, _, _ in valid_rows], 'invalid_sources': invalid_rows,
+    }
+
+
+def weighted_rates(results, weights=(0.4, 0.3, 0.3)):
+    if len(results) != len(weights) or not math.isclose(sum(weights), 1.0):
+        raise ValueError('权重数量或总和无效')
+    result = {}
+    for key in ('source_coverage', 'region_match_rate'):
+        values = [item[key] for item in results]
+        result[key] = (sum(value * weight for value, weight in zip(values, weights))
+                       if all(value is not None for value in values) else None)
+    return result

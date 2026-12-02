@@ -1,0 +1,14 @@
+{
+  "sizes": [
+    6,
+    4,
+    2
+  ],
+  "slopes": [
+    0.0196078431372549,
+    0.007142857142857153
+  ],
+  "image": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\流程模拟\\散点图\\1用户输入\\565613v4_fig2.png",
+  "rule": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\流程模拟\\散点图\\4程序输出\\AI给Python的读取规则.json",
+  "说明": "只依据原图和图像规则提取，密集分块不代表独立点。"
+}

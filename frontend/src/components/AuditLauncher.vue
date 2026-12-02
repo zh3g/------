@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { api } from '../api'
 import { defaultProviderId, loadProviders, providers, providersState, toast } from '../store'
@@ -7,9 +7,21 @@ import { fileSizeText } from '../utils/format'
 
 const props = defineProps({
   compact: { type: Boolean, default: false },
-  openSettings: { type: Function, default: null }
+  openSettings: { type: Function, default: null },
+  imageRunning: { type: Boolean, default: false }
 })
-const emit = defineEmits(['started', 'image-selected'])
+const emit = defineEmits(['started', 'image-selected', 'stop-image'])
+const elapsed = ref(0)
+let timer = null
+watch(() => props.imageRunning, (running) => {
+  clearInterval(timer)
+  if (running) {
+    const started = Date.now()
+    elapsed.value = 0
+    timer = setInterval(() => { elapsed.value = Math.floor((Date.now() - started) / 1000) }, 1000)
+  }
+})
+onBeforeUnmount(() => clearInterval(timer))
 
 const pdfFile = ref(null)
 const sourceFile = ref(null)
@@ -102,6 +114,7 @@ function clearAll() {
 }
 
 async function start() {
+  if (props.imageRunning) { emit('stop-image'); return }
   error.value = ''
   if (!pdfFile.value) {
     error.value = '请先选择 PDF 或图表图片。'
@@ -283,15 +296,16 @@ function openSettings() {
 
     <div class="actions primary-actions">
       <input ref="bundleInput" type="file" accept="application/json,.json" hidden @change="importBundle" />
-      <button class="btn btn-primary start" :disabled="!canStart" @click="start">
+      <button class="btn btn-primary start" :disabled="!canStart && !imageRunning" @click="start">
         <span v-if="starting" class="spin" />
         <AppIcon v-else name="play" :size="14" />
-        {{ starting ? '提交中…' : (pdfFile && isImage(pdfFile) ? '开始图片核验' : '开始三方核验') }}
+        {{ imageRunning ? '停止图片核验' : (starting ? '提交中…' : (pdfFile && isImage(pdfFile) ? '开始图片核验' : '开始三方核验')) }}
       </button>
       <button class="btn" :disabled="importing || starting || demoStarting" @click="bundleInput?.click()">
         {{ importing ? '正在导入…' : '导入 JSON' }}
       </button>
     </div>
+    <p v-if="imageRunning" class="note" role="status">图片核验运行中 · 已用时 {{ Math.floor(elapsed / 60) }} 分 {{ elapsed % 60 }} 秒</p>
 
     <div class="actions demo-actions">
       <button class="btn demo" :disabled="demoStarting || starting" @click="startDemo('original')">

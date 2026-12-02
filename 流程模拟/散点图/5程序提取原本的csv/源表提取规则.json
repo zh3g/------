@@ -1,0 +1,11 @@
+{
+  "说明": "本案例已核对的模拟规则。表中哪些行实际绘入 C 图仍需确认。",
+  "sheet": "Cut_Run_CEBPb_microglia_results",
+  "header_row": 1,
+  "start_row": 2,
+  "end_row": 48913,
+  "name_col": "A",
+  "x_col": "C",
+  "y_col": "G",
+  "y_transform": "neg_log10"
+}

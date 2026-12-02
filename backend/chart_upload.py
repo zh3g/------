@@ -940,7 +940,7 @@ def _image_input_metadata(image_bytes, chart_id):
 
 
 def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None, chart_id=None,
-                       source_name=None, use_cwh=False):
+                       source_name=None, use_cwh=False, chart_snapshot=None):
     """Read the image first, then extract XLSX/CSV source values in Python."""
     from . import vlm_chart_reader, workbook_candidates, csv_candidates
 

@@ -1,0 +1,49 @@
+{
+  "规则来源": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\流程模拟\\散点图\\4程序输出\\AI给Python的读取规则.json",
+  "图表CSV来源": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\流程模拟\\散点图\\4程序输出\\图表CSV_20261203_000221_651555",
+  "权重": [
+    0.4,
+    0.3,
+    0.3
+  ],
+  "三种结果": [
+    {
+      "source_count": 48911,
+      "source_unusable_count": 1,
+      "source_covered_count": 48911,
+      "source_coverage": 1.0,
+      "region_count": 234,
+      "matched_region_count": 212,
+      "unmatched_region_count": 22,
+      "region_match_rate": 0.905982905982906,
+      "box_size": 6
+    },
+    {
+      "source_count": 48911,
+      "source_unusable_count": 1,
+      "source_covered_count": 48911,
+      "source_coverage": 1.0,
+      "region_count": 453,
+      "matched_region_count": 381,
+      "unmatched_region_count": 72,
+      "region_match_rate": 0.8410596026490066,
+      "box_size": 4
+    },
+    {
+      "source_count": 48911,
+      "source_unusable_count": 1,
+      "source_covered_count": 48911,
+      "source_coverage": 1.0,
+      "region_count": 1466,
+      "matched_region_count": 1224,
+      "unmatched_region_count": 242,
+      "region_match_rate": 0.834924965893588,
+      "box_size": 2
+    }
+  ],
+  "加权结果": {
+    "source_coverage": 1.0,
+    "region_match_rate": 0.8651885329559408
+  },
+  "说明": "位置候选指标，不代表逐点识别准确率"
+}

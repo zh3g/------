@@ -58,6 +58,8 @@ def create_app():
     db.init_db()
     db.mark_stale_audits()
     pipeline.start_worker()
+    from .chart_result_cache import blueprint as chart_result_cache_blueprint
+    app.register_blueprint(chart_result_cache_blueprint)
     _register_routes(app)
     _register_errors(app)
     return app
@@ -1082,6 +1084,14 @@ def _register_routes(app):
                     "candidates": candidates,
                     "image_asset": image_meta,
                 }
+                source = request.files.get('source')
+                if source and source.filename and source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                    from .scatter_coverage import recommend_panel
+                    try:
+                        payload['source_recommendation'] = recommend_panel(image_asset.original_bytes, source.read(), candidates)
+                    except Exception:
+                        app.logger.info('Unable to recommend a source-linked panel', exc_info=True)
+                        payload['source_recommendation'] = {'panel_id': None, 'reason': '未能确定关联子图，请手动选择'}
                 return jsonify(payload)
             payload["kind"] = "pdf"
             return jsonify(payload)
@@ -1095,6 +1105,82 @@ def _register_routes(app):
             if suffix != ".pdf":
                 return _error("图像校验/保存或候选区域生成失败：%s" % type(exc).__name__, 422)
             return _error("候选区域生成失败：%s" % type(exc).__name__, 422)
+
+    @app.post("/api/chart-upload/scatter/rules")
+    def chart_scatter_rules():
+        from .scatter_coverage import propose_image_rules, propose_source_rules
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                return _error('请上传图片和对应的 XLSX 源表', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
+            image_rule = propose_image_rules(crop)
+            source_rule = propose_source_rules(source.read(), image_rule)
+            return jsonify({'image_rule': image_rule, 'source_rule': source_rule,
+                            'crop_size': provenance['crop_size']})
+        except (ValueError, KeyError, TypeError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('scatter rule proposal failed')
+            return _error('散点图规则生成失败，请检查模型及输入文件', 422)
+
+    @app.post("/api/chart-upload/scatter/compare")
+    def chart_scatter_compare():
+        from .scatter_coverage import as_csv, compare_regions, extract_regions, extract_source, weighted_rates
+        import cv2
+        import numpy as np
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                return _error('请上传图片和对应的 XLSX 源表', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            image_rule = json.loads(request.form.get('image_rule') or '{}')
+            source_rule = json.loads(request.form.get('source_rule') or '{}')
+            crop, _ = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
+            image = cv2.imdecode(np.frombuffer(crop, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if image is None or image_rule.get('scale') != 'linear':
+                raise ValueError('图片或线性坐标轴规则无效')
+            box = image_rule['plot_box']
+            short_side = min(int(box[2]) - int(box[0]), int(box[3]) - int(box[1]))
+            if short_side <= 0:
+                raise ValueError('绘图区无效')
+            axes = (image_rule['x_ticks'], image_rule['y_ticks'])
+            sources = extract_source(source.read(), source_rule)
+            sizes = [max(1, round(short_side * n / 304)) for n in (6, 4, 2)]
+            runs = []
+            for size in sizes:
+                regions, slopes = extract_regions(image, box, axes, size)
+                if not regions:
+                    raise ValueError('绘图区未找到可读的红色或蓝色色块，请检查裁剪、规则和图中颜色')
+                report = compare_regions(regions, sources, slopes[0] + 0.0000005, 4 * slopes[1] + 0.0000005)
+                csv_rows = []
+                source_region_ids = [[] for _ in range(report['source_count'])]
+                for region in report.pop('regions'):
+                    for source_index in region.pop('source_indices'):
+                        source_region_ids[source_index].append(str(region['id']))
+                    csv_rows.append({**region, 'pixel_box': json.dumps(region['pixel_box']),
+                                     'status': '存在位置候选' if region['candidate_count'] else '无候选，请检查'})
+                source_counts = report.pop('source_candidate_counts')
+                valid_sources = report.pop('valid_sources')
+                invalid_sources = report.pop('invalid_sources')
+                source_comparison = [{**row, 'candidate_count': count, 'region_ids': ','.join(region_ids),
+                                      'result': '存在位置候选' if count else '无候选，请检查'}
+                                     for row, count, region_ids in zip(valid_sources, source_counts, source_region_ids)]
+                source_comparison.extend({**row, 'candidate_count': '', 'result': '不可比较'} for row in invalid_sources)
+                report['source_comparison_csv'] = as_csv(source_comparison, ['name','x','y','status','sheet','x_cell','y_cell','candidate_count','region_ids','result'])
+                report['box_size'] = size
+                report['region_rows'] = csv_rows
+                report['chart_csv'] = as_csv(csv_rows, ['id','color','pixel_box','xmin','xmax','ymin','ymax','component','candidate_count','status'])
+                runs.append(report)
+            return jsonify({'runs': runs, 'weighted': weighted_rates(runs), 'weights': [0.4, 0.3, 0.3],
+                            'source_csv': as_csv(sources, ['name','x','y','status','sheet','x_cell','y_cell']),
+                            'image_rule': image_rule, 'source_rule': source_rule})
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            return _error('散点图比较失败：' + str(exc), 422)
+        except Exception:
+            app.logger.exception('scatter comparison failed')
+            return _error('散点图比较失败，请检查输入和规则', 422)
 
     @app.post("/api/chart-upload/regions/analyze")
     def chart_upload_region_analyze():

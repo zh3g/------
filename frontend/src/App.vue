@@ -20,6 +20,8 @@ const historyError = ref('')
 const settingsOpen = ref(false)
 const recent = ref([])
 const imageUpload = ref(null)
+const imageRunning = ref(false)
+const imageWorkflow = ref(null)
 const imageRunId = ref  (0)
 
 const isHome = computed(() => route.name === 'home')
@@ -72,6 +74,7 @@ function openImageUpload(files) {
 }
 
 function goHome() {
+  try { sessionStorage.removeItem('chartaudit.activeImage') } catch { /* storage unavailable */ }
   navigate('#/')
 }
 
@@ -145,6 +148,10 @@ async function removeHistory(id) {
 
 onMounted(() => {
   parseHash()
+  try {
+    const active = sessionStorage.getItem('chartaudit.activeImage')
+    if (active && route.name === 'home') navigate('#/chart-upload?history=' + encodeURIComponent(active))
+  } catch { /* storage unavailable */ }
   restoreRecent()
   refreshHistory()
   window.addEventListener('hashchange', parseHash)
@@ -262,11 +269,11 @@ watch(() => route.historyId, async (id) => {
               </div>
               <span class="step-chip">第 1 步</span>
             </div>
-            <AuditLauncher :open-settings="openSettings" @started="openAudit" @image-selected="openImageUpload" />
+            <AuditLauncher :open-settings="openSettings" :image-running="imageRunning" @started="openAudit" @image-selected="openImageUpload" @stop-image="imageWorkflow?.stopRun()" />
           </div>
         </section>
 
-        <ChartUpload v-if="imageUpload" :key="imageRunId" :initial-files="imageUpload" embedded @history-updated="refreshHistory" />
+        <ChartUpload v-if="imageUpload" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
 
 
         <section v-if="recent.length" class="recent">
@@ -406,7 +413,7 @@ watch(() => route.historyId, async (id) => {
 .lead { font-size: 14px; line-height: 1.85; color: var(--text-2); max-width: 560px; }
 .points { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .points li { display: flex; gap: 10px; align-items: flex-start; }
-.pt-ico {
+.points .pt-ico {
   display: grid; place-items: center;
   width: 26px; height: 26px; flex: none;
   border-radius: 7px; background: var(--surface); color: var(--primary);
