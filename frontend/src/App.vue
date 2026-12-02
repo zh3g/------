@@ -209,9 +209,11 @@ watch(() => route.historyId, async (id) => {
           <div v-if="historyOpen" class="history-panel">
             <strong>历史记录</strong>
             <p v-if="!historyRecords.length">暂无记录</p>
-            <button v-for="record in historyRecords" :key="record.id" class="history-item" @click="openHistoryRecord(record)">
-              {{ record.title }} · {{ record.stage }} · {{ new Date(record.updatedAt).toLocaleString() }}
-            </button>
+            <div v-for="record in historyRecords" :key="record.id" class="history-row">
+              <button class="history-item" @click="openHistoryRecord(record)">{{ record.title }} · {{ record.stage }} · {{ new Date(record.updatedAt).toLocaleString() }}</button>
+              <button @click="removeHistory(record.id)" :aria-label="`删除 ${record.title} 的历史记录`">删除</button>
+            </div>
+            <p v-if="historyError">{{ historyError }}</p>
           </div>
         </div>
         <span class="health" :class="health.ok ? 'ok' : health.checked ? 'bad' : ''" :title="health.detail || '正在检查接口'">

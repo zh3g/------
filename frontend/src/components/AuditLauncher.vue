@@ -1,5 +1,6 @@
 <script setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { createLauncherSettings } from '../launcherSettings.js'
 import AppIcon from './AppIcon.vue'
 import { api } from '../api'
 import { defaultProviderId, loadProviders, providers, providersState, toast } from '../store'
@@ -27,6 +28,13 @@ const pdfFile = ref(null)
 const sourceFile = ref(null)
 const providerId = ref(defaultProviderId.value || '')
 const mode = ref('auto')
+const settingsError = ref('')
+const launcherSettings = createLauncherSettings({
+  initial: { provider_id: providerId.value, audit_mode: mode.value },
+  onChange: ({ values, error: message }) => { providerId.value = values.provider_id; mode.value = values.audit_mode; settingsError.value = message },
+})
+onMounted(() => launcherSettings.load())
+onBeforeUnmount(() => launcherSettings.dispose())
 const bundleInput = ref(null)
 const importing = ref(false)
 const dragging = ref(false)
@@ -250,7 +258,7 @@ function openSettings() {
         <div class="field">
           <label class="label">供应商（可选）</label>
           <div class="select-wrap">
-            <select v-model="providerId" class="select">
+            <select v-model="providerId" class="select" @change="launcherSettings.update('provider_id', providerId)">
               <option v-for="o in providerOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
             <button class="btn btn-ghost btn-sm icon-btn" title="刷新供应商" @click="refreshProviders">
@@ -261,7 +269,7 @@ function openSettings() {
         </div>
         <div class="field">
           <label class="label" for="audit-mode">核验方式</label>
-          <select id="audit-mode" v-model="mode" class="select">
+          <select id="audit-mode" v-model="mode" class="select" @change="launcherSettings.update('audit_mode', mode)">
             <option value="auto">自动让 AI 先判断</option>
             <option value="manual">先停下来问我</option>
           </select>
@@ -284,6 +292,7 @@ function openSettings() {
       <span>该供应商尚未配置密钥，AI 步骤可能失败并转为待复核。</span>
     </p>
 
+    <p v-if="settingsError" class="note error">{{ settingsError }} <button class="link-btn" @click="launcherSettings.retry()">重试</button></p>
     <p v-if="error" class="note error">
       <AppIcon name="alert" :size="13" />
       <span>{{ error }}</span>

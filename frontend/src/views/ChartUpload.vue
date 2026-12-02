@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
 import { providers, loadProviders } from '../store'
 import { continueSingleImageCandidate } from './chartUploadRegionFlow.js'
 import { historyFile, saveHistoryRecord } from '../historyStore.js'
@@ -15,7 +16,7 @@ function snapshotPanel() {
   if (!selectedRegion.value) return
   panelCache.value = { ...panelCache.value, [selectedRegion.value]: {
     result: result.value, scatterRules: scatterRules.value, scatterResult: scatterResult.value,
-    scatterCropSize: scatterCropSize.value, scatterTab: scatterTab.value,
+    scatterCropSize: scatterCropSize.value, scatterTab: scatterTab.value, scatterOnlyIssues: scatterOnlyIssues.value,
   } }
 }
 
@@ -26,6 +27,7 @@ function restorePanel(key) {
   scatterResult.value = saved.scatterResult || null
   scatterCropSize.value = saved.scatterCropSize || null
   scatterTab.value = saved.scatterTab || 0
+  scatterOnlyIssues.value = Boolean(saved.scatterOnlyIssues)
   scatterPage.value = 0
   scatterError.value = ''
 }
@@ -53,7 +55,10 @@ function persistHistory() {
     pendingOperation: pendingOperation.value, error: error.value || regionError.value || '',
   }
   // Serialize writes: opening IndexedDB connections can otherwise reorder snapshots.
-  historyWrites = historyWrites.then(() => saveHistoryRecord(record)).then(() => emit('history-updated')).catch((e) => {
+  historyWrites = historyWrites.then(() => saveHistoryRecord(record)).then(() => {
+    if (recoveryNotice.value.startsWith('历史记录保存失败：')) recoveryNotice.value = ''
+    emit('history-updated')
+  }).catch((e) => {
     recoveryNotice.value = `历史记录保存失败：${e.message || '浏览器存储不可用'}`
   })
   return historyWrites
@@ -82,10 +87,18 @@ const scatterTab = ref(0)
 const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
+let saveOptionsTimer
+watch([scatterRules, scatterResult, scatterTab, scatterOnlyIssues], () => {
+  if (!selectedRegion.value || !image.value) return
+  clearTimeout(saveOptionsTimer)
+  saveOptionsTimer = setTimeout(() => { snapshotPanel(); persistHistory() }, 700)
+}, { deep: true })
+onBeforeUnmount(() => { clearTimeout(saveOptionsTimer) })
+const scatterRegionPage = ref(0)
 const scatterImageRule = computed(() => {
   try { return JSON.parse(scatterRules.value?.image || '{}') } catch { return {} }
 })
-const scatterSourceRows = computed(() => {
+const scatterAllSourceRows = computed(() => {
   const csv = scatterResult.value?.runs?.[scatterTab.value]?.source_comparison_csv || ''
   const rows = []; let row = []; let field = ''; let quoted = false
   for (let i = 0; i < csv.length; i++) {
@@ -101,8 +114,9 @@ const scatterSourceRows = computed(() => {
   if (field || row.length) { row.push(field); rows.push(row) }
   const headers = rows.shift() || []
   const mapped = rows.map(values => Object.fromEntries(headers.map((key, i) => [key, values[i] || ''])))
-  return scatterOnlyIssues.value ? mapped.filter(item => item.result !== '存在位置候选') : mapped
+  return mapped
 })
+const scatterSourceRows = computed(() => scatterOnlyIssues.value ? scatterAllSourceRows.value.filter(item => item.result !== '存在位置候选') : scatterAllSourceRows.value)
 const API = '/api/chart-upload'
 const ecloud = computed(() => providers.value.find((p) => p.id === 'ecloud'))
 
@@ -580,20 +594,26 @@ function geometryText(position, axis) {
     <section v-if="scatterResult" class="card">
       <h3>散点图三尺寸比较</h3>
       <p>加权源表位置覆盖率 {{ percent(scatterResult.weighted.source_coverage) }} · 加权图表区域候选匹配率 {{ percent(scatterResult.weighted.region_match_rate) }}</p>
-      <p class="sub">当前按红色和蓝色色块提取，按大、中、小框以 4:3:3 加权。位置候选表示坐标接近，密集色块分块不代表独立点，不能作为逐点准确率。</p>
+      <p class="sub">当前按红色和蓝色色块提取，基准 6/4/2 按绘图区缩放为实际像素大小，按大、中、小框以 4:3:3 加权。位置候选表示坐标接近，密集色块分块不代表独立点，不能作为逐点准确率。</p>
+      <div class="scatter-size-picker">
+        <strong>选择方框大小：</strong>
+        <button v-for="(run, index) in scatterResult.runs" :key="index" class="ghost" :aria-pressed="scatterTab === index" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">{{ run.box_size }} 像素{{ scatterTab === index ? '（当前）' : '' }}</button>
+      </div>
+      <ScatterCoverageOverlay :image="selectedChartRegion?.candidate?.preview_data_url" :size="scatterResult.crop_size || scatterCropSize" :rule="scatterResult.image_rule" :run="scatterResult.runs[scatterTab]" :sources="scatterAllSourceRows" />
       <button class="ghost" @click="downloadCsv(scatterResult.source_csv, 'scatter_source.csv')">下载源表 CSV</button>
       <div class="table-wrap"><table><thead><tr><th>最大边长</th><th>图表框数</th><th>无候选框</th><th>源表位置覆盖率</th><th>区域候选匹配率</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="(run, index) in scatterResult.runs" :key="index"><td>{{ run.box_size }} 像素</td><td>{{ run.region_count }}</td><td>{{ run.unmatched_region_count }}</td><td>{{ percent(run.source_coverage) }}</td><td>{{ percent(run.region_match_rate) }}</td><td><button class="ghost" @click="scatterTab = index; scatterPage = 0">查看</button> <button class="ghost" @click="downloadCsv(run.chart_csv, `chart_regions_${run.box_size}.csv`)">图表 CSV</button> <button class="ghost" @click="downloadCsv(run.source_comparison_csv, `source_compare_${run.box_size}.csv`)">源表对照 CSV</button></td></tr></tbody></table></div>
+        <tbody><tr v-for="(run, index) in scatterResult.runs" :key="index"><td>{{ run.box_size }} 像素</td><td>{{ run.region_count }}</td><td>{{ run.unmatched_region_count }}</td><td>{{ percent(run.source_coverage) }}</td><td>{{ percent(run.region_match_rate) }}</td><td><button class="ghost" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">查看</button> <button class="ghost" @click="downloadCsv(run.chart_csv, `chart_regions_${run.box_size}.csv`)">图表 CSV</button> <button class="ghost" @click="downloadCsv(run.source_comparison_csv, `source_compare_${run.box_size}.csv`)">源表对照 CSV</button></td></tr></tbody></table></div>
       <h3>源表逐行对照</h3>
       <label><input v-model="scatterOnlyIssues" type="checkbox" @change="scatterPage = 0" /> 只看无候选或不可比较的行</label>
       <div class="table-wrap"><table><thead><tr><th>名称</th><th>源横轴</th><th>源纵轴</th><th>来源</th><th>对应框编号</th><th>结果</th></tr></thead><tbody>
         <tr v-for="(row, index) in scatterSourceRows.slice(scatterPage * 100, (scatterPage + 1) * 100)" :key="index" :class="{ 'scatter-review': row.result !== '存在位置候选' }"><td>{{ row.name || '未知' }}</td><td>{{ row.x }}</td><td>{{ row.y }}</td><td>{{ row.sheet }} / {{ row.x_cell }}、{{ row.y_cell }}</td><td>{{ row.region_ids || '—' }}</td><td>{{ row.result }}</td></tr>
       </tbody></table></div>
       <div><button class="ghost" :disabled="scatterPage === 0" @click="scatterPage--">上一页</button> 第 {{ scatterPage + 1 }} 页，共 {{ scatterSourceRows.length }} 行 <button class="ghost" :disabled="(scatterPage + 1) * 100 >= scatterSourceRows.length" @click="scatterPage++">下一页</button></div>
-      <p class="sub">以下是 {{ scatterResult.runs[scatterTab].box_size }} 像素方框，红色表示未找到源表位置候选。</p>
+      <p class="sub">以下是 {{ scatterResult.runs[scatterTab].box_size }} 像素区域；表格底色表示未找到源表位置候选，覆盖图中对应蓝框。</p>
       <div class="table-wrap"><table><thead><tr><th>框编号</th><th>颜色</th><th>横轴范围</th><th>纵轴范围</th><th>源表候选数</th><th>结果</th></tr></thead><tbody>
-        <tr v-for="row in scatterResult.runs[scatterTab].region_rows" :key="row.id" :class="{ 'scatter-review': !row.candidate_count }"><td>{{ row.id }}</td><td>{{ row.color }}</td><td>{{ row.xmin.toFixed(4) }} 至 {{ row.xmax.toFixed(4) }}</td><td>{{ row.ymin.toFixed(4) }} 至 {{ row.ymax.toFixed(4) }}</td><td>{{ row.candidate_count }}</td><td>{{ row.status }}</td></tr>
+        <tr v-for="row in scatterResult.runs[scatterTab].region_rows.slice(scatterRegionPage * 100, (scatterRegionPage + 1) * 100)" :key="row.id" :class="{ 'scatter-review': !row.candidate_count }"><td>{{ row.id }}</td><td>{{ row.color }}</td><td>{{ row.xmin.toFixed(4) }} 至 {{ row.xmax.toFixed(4) }}</td><td>{{ row.ymin.toFixed(4) }} 至 {{ row.ymax.toFixed(4) }}</td><td>{{ row.candidate_count }}</td><td>{{ row.status }}</td></tr>
       </tbody></table></div>
+      <div><button class="ghost" :disabled="scatterRegionPage === 0" @click="scatterRegionPage--">上一页</button> 第 {{ scatterRegionPage + 1 }} 页，共 {{ scatterResult.runs[scatterTab].region_rows.length }} 个框 <button class="ghost" :disabled="(scatterRegionPage + 1) * 100 >= scatterResult.runs[scatterTab].region_rows.length" @click="scatterRegionPage++">下一页</button></div>
     </section>
     <div v-if="error" class="err">{{ error }}</div>
 
@@ -736,6 +756,8 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .scatter-rules label { display: grid; gap: 6px; }
 .scatter-rules textarea { width: 100%; font-family: monospace; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .scatter-overlay { position: relative; max-width: 850px; margin: 12px 0; }
+.scatter-size-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.scatter-size-picker button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
 .scatter-overlay img { display: block; width: 100%; }
 .scatter-overlay svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .scatter-review { background: #ffe3e3; color: #a40000; }

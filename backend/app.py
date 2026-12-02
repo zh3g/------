@@ -60,6 +60,8 @@ def create_app():
     pipeline.start_worker()
     from .chart_result_cache import blueprint as chart_result_cache_blueprint
     app.register_blueprint(chart_result_cache_blueprint)
+    from .persistence import blueprint as persistence_blueprint
+    app.register_blueprint(persistence_blueprint)
     _register_routes(app)
     _register_errors(app)
     return app
@@ -1137,7 +1139,7 @@ def _register_routes(app):
             candidate = json.loads(request.form.get('candidate') or 'null')
             image_rule = json.loads(request.form.get('image_rule') or '{}')
             source_rule = json.loads(request.form.get('source_rule') or '{}')
-            crop, _ = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
+            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
             image = cv2.imdecode(np.frombuffer(crop, dtype=np.uint8), cv2.IMREAD_COLOR)
             if image is None or image_rule.get('scale') != 'linear':
                 raise ValueError('图片或线性坐标轴规则无效')
@@ -1155,8 +1157,10 @@ def _register_routes(app):
                     raise ValueError('绘图区未找到可读的红色或蓝色色块，请检查裁剪、规则和图中颜色')
                 report = compare_regions(regions, sources, slopes[0] + 0.0000005, 4 * slopes[1] + 0.0000005)
                 csv_rows = []
+                region_boxes = []
                 source_region_ids = [[] for _ in range(report['source_count'])]
                 for region in report.pop('regions'):
+                    region_boxes.append({key: region[key] for key in ('id', 'color', 'pixel_box', 'candidate_count')})
                     for source_index in region.pop('source_indices'):
                         source_region_ids[source_index].append(str(region['id']))
                     csv_rows.append({**region, 'pixel_box': json.dumps(region['pixel_box']),
@@ -1170,10 +1174,14 @@ def _register_routes(app):
                 source_comparison.extend({**row, 'candidate_count': '', 'result': '不可比较'} for row in invalid_sources)
                 report['source_comparison_csv'] = as_csv(source_comparison, ['name','x','y','status','sheet','x_cell','y_cell','candidate_count','region_ids','result'])
                 report['box_size'] = size
+                report['region_boxes'] = region_boxes
                 report['region_rows'] = csv_rows
                 report['chart_csv'] = as_csv(csv_rows, ['id','color','pixel_box','xmin','xmax','ymin','ymax','component','candidate_count','status'])
                 runs.append(report)
             return jsonify({'runs': runs, 'weighted': weighted_rates(runs), 'weights': [0.4, 0.3, 0.3],
+                            'crop_size': provenance['crop_size'],
+                            'crop_pixel_box': provenance['crop_pixel_box'],
+                            'region_box_coordinates': 'crop_pixel_xyxy_inclusive',
                             'source_csv': as_csv(sources, ['name','x','y','status','sheet','x_cell','y_cell']),
                             'image_rule': image_rule, 'source_rule': source_rule})
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:

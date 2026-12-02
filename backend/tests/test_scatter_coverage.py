@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from PIL import Image, ImageDraw
 import numpy as np
 import cv2
+import pytest
 
 from backend.app import _register_routes
 from backend import config
@@ -44,7 +45,17 @@ def test_scatter_compare_with_confirmed_rules(tmp_path, monkeypatch):
     assert response.status_code == 200, response.get_json()
     result = response.get_json()
     assert result['weights'] == [0.4, 0.3, 0.3]
+    assert result['crop_size'] == [100, 100]
+    assert result['crop_pixel_box'] == [0, 0, 100, 100]
+    assert result['region_box_coordinates'] == 'crop_pixel_xyxy_inclusive'
+    assert result['image_rule']['y_ticks'][0]['value'] == 10
     for run in result['runs']:
+        assert run['region_boxes']
+        for box, row in zip(run['region_boxes'], run['region_rows']):
+            assert box['pixel_box'] == json.loads(row['pixel_box'])
+            assert box['candidate_count'] == row['candidate_count']
+            assert 45 <= box['pixel_box'][0] <= box['pixel_box'][2] <= 49
+            assert 45 <= box['pixel_box'][1] <= box['pixel_box'][3] <= 49
         assert run['source_count'] == 2
         assert run['source_unusable_count'] == 1
         assert run['source_covered_count'] == 1
@@ -69,6 +80,28 @@ def test_refine_axis_positions_uses_ocr_not_model_pixel_guesses(monkeypatch):
     assert all(abs(a - b) <= 1 for a, b in zip(result['plot_box'], [30, 15, 181, 101]))
     assert [t['pixel'] for t in result['x_ticks']] == [50, 150]
     assert [t['pixel'] for t in result['y_ticks']] == [90, 30]
+
+
+def test_extract_regions_maps_inclusive_pixels_with_reversed_axis():
+    from backend.scatter_coverage import extract_regions
+    image = np.full((100, 100, 3), 255, dtype=np.uint8)
+    image[30:33, 20:23] = (255, 0, 0)
+    axes = ([{'pixel': 0, 'value': 0}, {'pixel': 100, 'value': 10}],
+            [{'pixel': 0, 'value': 10}, {'pixel': 100, 'value': 0}])
+    regions, slopes = extract_regions(image, [10, 10, 90, 90], axes, 10)
+    assert len(regions) == 1
+    assert regions[0]['pixel_box'] == [20, 30, 22, 32]
+    assert [regions[0][k] for k in ('xmin', 'xmax', 'ymin', 'ymax')] == pytest.approx([2, 2.2, 6.8, 7])
+    assert slopes == pytest.approx([0.1, 0.1])
+
+
+def test_extract_regions_rejects_inconsistent_linear_ticks():
+    from backend.scatter_coverage import extract_regions
+    image = np.full((100, 100, 3), 255, dtype=np.uint8)
+    axes = ([{'pixel': 0, 'value': 0}, {'pixel': 50, 'value': 9}, {'pixel': 100, 'value': 10}],
+            [{'pixel': 0, 'value': 10}, {'pixel': 100, 'value': 0}])
+    with pytest.raises(ValueError, match='刻度位置与数值不一致'):
+        extract_regions(image, [0, 0, 100, 100], axes, 10)
 
 
 def test_empty_regions_have_no_match_rate():
