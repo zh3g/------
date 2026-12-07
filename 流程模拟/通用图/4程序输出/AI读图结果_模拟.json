@@ -1,0 +1,39 @@
+{
+  "说明": "模拟读图结果，数值为图上位置的近似值；此前已查看源表，不能用于盲测准确率。",
+  "charts": [
+    {
+      "panel": "C", "chart_type": "bubble", "title": "Oncogenic signature (FKD)",
+      "category_name": "Pathway", "value_name": "NES", "value_unit": null, "value_source": "图形位置估计",
+      "points": [
+        {"category": "E2F3_UP.V1_UP", "value": 1.7, "bubble_size": null},
+        {"category": "RAF_UP.V1_UP", "value": 1.7, "bubble_size": null},
+        {"category": "RB_P107_DN.V1_UP", "value": 1.6, "bubble_size": null},
+        {"category": "ERBB2_UP.V1_DN", "value": 1.5, "bubble_size": null},
+        {"category": "GCNP_SHH_UP_EARLY.V1_UP", "value": 1.5, "bubble_size": null},
+        {"category": "ERBB2_UP.V1_UP", "value": -1.6, "bubble_size": null},
+        {"category": "AKT_UP.V1_UP", "value": -1.6, "bubble_size": null},
+        {"category": "P53_DN.V1_UP", "value": -1.6, "bubble_size": null},
+        {"category": "LTE2_UP.V1_UP", "value": -1.6, "bubble_size": null},
+        {"category": "ESC_J1_UP_EARLY.V1_DN", "value": -1.7, "bubble_size": null}
+      ]
+    },
+    {
+      "panel": "D", "chart_type": "bubble", "title": "Oncogenic signature (SPKD)",
+      "category_name": "Pathway", "value_name": "NES", "value_unit": null, "value_source": "图形位置估计",
+      "points": [
+        {"category": "RAF_UP.V1_UP", "value": 2.1, "bubble_size": null},
+        {"category": "BMI1_DN_MEL18_DN.V1_UP", "value": 1.9, "bubble_size": null},
+        {"category": "BMI1_DN.V1_UP", "value": 1.8, "bubble_size": null},
+        {"category": "ATF2_UP.V1_DN", "value": 1.8, "bubble_size": null},
+        {"category": "LEF1_UP.V1_UP", "value": 1.8, "bubble_size": null},
+        {"category": "ESC_V6.5_UP_LATE.V1_UP", "value": 1.8, "bubble_size": null},
+        {"category": "ERBB2_UP.V1_UP", "value": -1.6, "bubble_size": null},
+        {"category": "KRAS.600_UP.V1_DN", "value": -1.6, "bubble_size": null},
+        {"category": "LEF1_UP.V1_DN", "value": -1.7, "bubble_size": null},
+        {"category": "LTE2_UP.V1_UP", "value": -1.7, "bubble_size": null},
+        {"category": "ALK_DN.V1_UP", "value": -1.7, "bubble_size": null},
+        {"category": "RAF_UP.V1_DN", "value": -1.8, "bubble_size": null}
+      ]
+    }
+  ]
+}

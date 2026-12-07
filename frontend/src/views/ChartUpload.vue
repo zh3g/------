@@ -17,6 +17,10 @@ function snapshotPanel() {
   panelCache.value = { ...panelCache.value, [selectedRegion.value]: {
     result: result.value, scatterRules: scatterRules.value, scatterResult: scatterResult.value,
     scatterCropSize: scatterCropSize.value, scatterTab: scatterTab.value, scatterOnlyIssues: scatterOnlyIssues.value,
+    generalResult: generalResult.value, generalComparison: generalComparison.value, generalProposal: generalProposal.value,
+    generalSheet: generalSheet.value, generalHeader: generalHeader.value, generalCategoryColumn: generalCategoryColumn.value,
+    generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
+    generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
   } }
 }
 
@@ -28,6 +32,14 @@ function restorePanel(key) {
   scatterCropSize.value = saved.scatterCropSize || null
   scatterTab.value = saved.scatterTab || 0
   scatterOnlyIssues.value = Boolean(saved.scatterOnlyIssues)
+  generalResult.value = saved.generalResult || null; generalComparison.value = saved.generalComparison || null
+  generalProposal.value = saved.generalProposal || null; generalSheet.value = saved.generalSheet || ''
+  generalHeader.value = saved.generalHeader || 2; generalCategoryColumn.value = saved.generalCategoryColumn || ''
+  generalValueColumn.value = saved.generalValueColumn || ''; generalTolerance.value = saved.generalTolerance ?? 0.1
+  generalSeriesColumn.value = saved.generalSeriesColumn || ''
+  generalExpected.value = saved.generalExpected || ''; generalConfirmUnits.value = Boolean(saved.generalConfirmUnits)
+  generalSourceRows.value = saved.generalSourceRows || ''; generalAllRows.value = Boolean(saved.generalAllRows)
+  generalMappingConfirmed.value = Boolean(saved.generalMappingConfirmed)
   scatterPage.value = 0
   scatterError.value = ''
 }
@@ -79,6 +91,22 @@ const selectedRegion = ref(null)
 const selectedChartRegion = ref(null)
 const cropPathCopyState = ref({})
 const scatterRules = ref(null)
+const generalResult = ref(null)
+const generalComparison = ref(null)
+const generalSheet = ref('')
+const generalHeader = ref(2)
+const generalCategoryColumn = ref('')
+const generalValueColumn = ref('')
+const generalSeriesColumn = ref('')
+const generalTolerance = ref(0.1)
+const generalBusy = ref(false)
+const generalError = ref('')
+const generalProposal = ref(null)
+const generalExpected = ref('')
+const generalConfirmUnits = ref(false)
+const generalSourceRows = ref('')
+const generalAllRows = ref(false)
+const generalMappingConfirmed = ref(false)
 const scatterResult = ref(null)
 const scatterBusy = ref(false)
 let scatterRequestId = 0
@@ -88,7 +116,8 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([scatterRules, scatterResult, scatterTab, scatterOnlyIssues], () => {
+watch([scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
+  generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
   saveOptionsTimer = setTimeout(() => { snapshotPanel(); persistHistory() }, 700)
@@ -398,6 +427,82 @@ function scatterForm() {
   return form
 }
 
+async function readGeneral(candidate, page, force = false) {
+  if (selectedRegion.value && selectedRegion.value !== regionKey(candidate, page)) snapshotPanel()
+  selectedRegion.value = regionKey(candidate, page)
+  selectedChartRegion.value = { candidate, page }
+  if (!force && panelCache.value[selectedRegion.value]?.generalResult) {
+    restorePanel(selectedRegion.value)
+    generalError.value = ''
+    return
+  }
+  generalBusy.value = true; generalError.value = ''; generalResult.value = null; generalComparison.value = null; generalProposal.value = null; generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false
+  try {
+    const form = new FormData()
+    form.append('file', regionFile.value)
+    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+      sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
+    generalResult.value = await postForm('/general/read', form)
+  } catch (e) { generalError.value = e.message || '读图失败' }
+  finally { generalBusy.value = false }
+}
+
+async function suggestGeneralSource() {
+  generalBusy.value = true; generalError.value = ''; generalProposal.value = null; generalComparison.value = null; generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false
+  try {
+    const form = new FormData()
+    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
+    const p = await postForm('/general/source-proposal', form)
+    generalProposal.value = p
+    generalSheet.value = p.sheet; generalHeader.value = p.header_row
+    generalCategoryColumn.value = p.category_column; generalValueColumn.value = p.value_column
+    generalSeriesColumn.value = p.series_column || ''
+    generalSourceRows.value = (p.selected_rows || []).join(', '); generalAllRows.value = false
+  } catch (e) { generalError.value = e.message || '源表推荐失败' }
+  finally { generalBusy.value = false }
+}
+
+async function compareGeneral() {
+  generalBusy.value = true; generalError.value = ''; generalComparison.value = null
+  try {
+    let sourceRows = null
+    if (!generalAllRows.value) {
+      const parts = generalSourceRows.value.split(/[，,\s]+/).filter(Boolean)
+      if (!parts.length || parts.some(part => !/^[1-9]\d*$/.test(part))) throw new Error('请填写要提取的 Excel 行号，使用逗号分隔')
+      sourceRows = parts.map(Number)
+      if (new Set(sourceRows).size !== sourceRows.length) throw new Error('源表行号不能重复')
+    }
+    const form = new FormData()
+    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
+    form.append('sheet', generalSheet.value); form.append('header_row', String(generalHeader.value))
+    form.append('category_column', generalCategoryColumn.value); form.append('value_column', generalValueColumn.value)
+    form.append('series_column', generalSeriesColumn.value)
+    if (sourceRows) form.append('source_rows', JSON.stringify(sourceRows))
+    form.append('tolerance', String(generalTolerance.value))
+    form.append('expected_categories', generalExpected.value)
+    form.append('confirm_single_series_units', generalConfirmUnits.value ? '1' : '0')
+    generalComparison.value = await postForm('/general/compare', form)
+  } catch (e) { generalError.value = e.message || '源表比较失败' }
+  finally { generalBusy.value = false }
+}
+
+function clearGeneralSourceRows() {
+  generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false; generalComparison.value = null
+}
+
+function downloadCurrentSourceMapping() {
+  const parts = generalSourceRows.value.split(/[，,\s]+/).filter(Boolean)
+  if (!generalAllRows.value && (!parts.length || parts.some(part => !/^[1-9]\d*$/.test(part)))) {
+    generalError.value = '请先填写有效的源表行号'; return
+  }
+  downloadJson({ sheet: generalSheet.value, header_row: generalHeader.value,
+    category_column: generalCategoryColumn.value, value_column: generalValueColumn.value,
+    series_column: generalSeriesColumn.value || null,
+    source_rows: generalAllRows.value ? null : parts.map(Number),
+    selection: generalAllRows.value ? 'all' : 'selected',
+    note: '当前填写的源表位置；请核对图片和源表的对应关系。' }, 'source_mapping.json')
+}
+
 async function proposeScatterRules(candidate, page) {
   const requestId = ++scatterRequestId
   selectedRegion.value = regionKey(candidate, page)
@@ -435,6 +540,14 @@ function percent(value) {
 function downloadCsv(text, name) {
   if (!text) return
   const blob = new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = name; a.click()
+  URL.revokeObjectURL(url)
+}
+
+function downloadJson(value, name) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = name; a.click()
@@ -566,10 +679,43 @@ function geometryText(position, axis) {
              <small v-if="cropPathCopyState[`candidate:${regionKey(candidate, page)}`]?.message" role="status">{{ cropPathCopyState[`candidate:${regionKey(candidate, page)}`].message }}</small>
              <button class="ghost read-region" :disabled="loading" @click="readRegion(candidate, page)">{{ loading && selectedRegion === regionKey(candidate, page) ? '读取中…' : '读取此候选' }}</button>
              <button class="ghost read-region" :disabled="loading" @click="readRegion(candidate, page, undefined, true)">重新识图</button>
+             <button class="ghost" :disabled="generalBusy" @click="readGeneral(candidate, page)">AI 通用读图并生成 CSV</button>
+             <button class="ghost" :disabled="generalBusy" @click="readGeneral(candidate, page, true)">重新通用读图</button>
              <button class="ghost" :disabled="scatterBusy || !source" @click="proposeScatterRules(candidate, page)">{{ scatterBusy && selectedRegion === regionKey(candidate, page) ? '生成规则中…' : '散点图三尺寸比较' }}</button>
           </div>
         </div>
       </article>
+    </section>
+
+    <div v-if="generalError" class="err">{{ generalError }}</div>
+    <section v-if="generalResult" class="card">
+      <h3>AI 通用读图结果</h3>
+      <p>估计值由模型直接读图得到，应与源表核对。</p>
+      <button class="ghost" @click="downloadCsv(generalResult.chart_csv, 'chart_readings.csv')">下载图表 CSV</button>
+      <button class="ghost" @click="downloadJson(generalResult.chart, 'chart_readings.json')">下载 AI 读图 JSON</button>
+      <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr></thead><tbody><tr v-for="(p, i) in generalResult.chart.points" :key="i"><td>{{ p.category }}</td><td>{{ p.series }}</td><td>{{ p.value ?? '未知' }}</td><td>{{ p.unit }}</td><td>{{ p.value_source }}</td></tr></tbody></table></div>
+      <div v-if="source"><p>让 AI 推荐源表位置，或手动填写：</p>
+        <button class="ghost" :disabled="generalBusy" @click="suggestGeneralSource">AI 推荐源表位置</button>
+        <p v-if="generalProposal"><strong>AI 初步建议：</strong>{{ generalProposal.reason }}{{ generalProposal.uncertain ? '（需要确认；相似工作表：' + (generalProposal.similar_sheets?.join('、') || '请查看源表') + '）' : '' }}</p>
+        <p v-if="generalSheet && generalCategoryColumn && generalValueColumn" class="general-source-current">当前实际取数位置：{{ generalSheet }}，表头第 {{ generalHeader }} 行，类别 {{ generalCategoryColumn.toUpperCase() }} 列，数值 {{ generalValueColumn.toUpperCase() }} 列，{{ generalSeriesColumn ? '系列 ' + generalSeriesColumn.toUpperCase() + ' 列' : '单系列（无系列列）' }}。</p>
+        <label>工作表 <input v-model="generalSheet" @input="clearGeneralSourceRows" /></label>
+        <label>表头行 <input v-model.number="generalHeader" type="number" min="1" @input="clearGeneralSourceRows" /></label>
+        <label>类别列 <input v-model="generalCategoryColumn" placeholder="例如 B" @input="clearGeneralSourceRows" /></label>
+        <label>数值列 <input v-model="generalValueColumn" placeholder="例如 F" @input="clearGeneralSourceRows" /></label>
+        <label>系列列（可选） <input v-model="generalSeriesColumn" placeholder="例如 C" @input="clearGeneralSourceRows" /></label>
+        <div class="general-row-selection"><strong>从源表提取哪些行？</strong><p>AI 建议工作表和列后，程序按图中类别找出对应行；请核对，漏掉的行可手动补上。</p>
+          <label><input v-model="generalAllRows" type="checkbox" @change="generalComparison = null; generalMappingConfirmed = false" /> 表中数据全部对应图片，提取表头后的全部行</label>
+          <label v-if="!generalAllRows">指定行号 <input v-model="generalSourceRows" placeholder="例如 3, 4, 186, 191" @input="generalComparison = null; generalMappingConfirmed = false" /></label>
+          <p v-if="generalProposal?.unresolved_categories?.length" class="general-review">未能唯一匹配：{{ generalProposal.unresolved_categories.map(x => x.category + '（' + x.reason + '）').join('、') }}。请检查工作表或补充行号。</p>
+          <button class="ghost" :disabled="!generalSheet || !generalCategoryColumn || !generalValueColumn || (!generalAllRows && !generalSourceRows.trim())" @click="downloadCurrentSourceMapping">下载当前源表位置 JSON</button>
+          <label><input v-model="generalMappingConfirmed" type="checkbox" @change="generalComparison = null" /> 已核对工作表、列和提取行与图片对应</label>
+        </div>
+        <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="generalComparison = null" /></label>
+        <details><summary>计算准确率（可选）</summary><p>人工填写图中全部应读数据，每行一项。单系列填写类别；多系列填写“类别 | 系列”。漏读计入分母。</p><textarea v-model="generalExpected" rows="5" placeholder="每行一个完整类别" @input="generalComparison = null" /><label><input v-model="generalConfirmUnits" type="checkbox" @change="generalComparison = null" /> 已确认清单完整、系列对应且两边单位一致</label></details>
+        <button class="ghost" :disabled="generalBusy || !generalMappingConfirmed || !generalSheet || !generalCategoryColumn || !generalValueColumn || (!generalAllRows && !generalSourceRows.trim())" @click="compareGeneral">提取源表并比较</button>
+      </div>
+      <div v-if="generalComparison" class="general-comparison"><h4>图表与源表比较</h4><p>{{ generalComparison.message }}</p><div v-if="generalComparison.score" class="general-score"><strong>{{ percent(generalComparison.score.accuracy) }}</strong><span>符合 {{ generalComparison.score.correct }} / {{ generalComparison.score.total }} 项 · 漏读 {{ generalComparison.score.missing }} · 多读 {{ generalComparison.score.extra_count }}</span><small>{{ generalComparison.score.note }}</small></div><button class="ghost" @click="downloadCsv(generalComparison.source_csv, 'source.csv')">下载标准 CSV</button><button v-if="generalComparison.comparison_csv" class="ghost" @click="downloadCsv(generalComparison.comparison_csv, 'comparison.csv')">下载比较明细 CSV</button>
+        <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>图读值</th><th>源表值</th><th>单元格</th><th>差值</th><th>结果</th></tr></thead><tbody><tr v-for="(r, i) in generalComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.series || '—' }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_cell }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody></table></div></div>
     </section>
 
     <div v-if="scatterError" class="err">{{ scatterError }}</div>
@@ -764,6 +910,15 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .candidate-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .candidate p,.sub,small { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .candidate-summary { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--muted); }
+.general-source-current { margin: 6px 0 10px; padding: 8px 10px; border-left: 3px solid var(--primary); border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: 11px; line-height: 1.5; }
+.general-row-selection { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.general-row-selection label { display: block; margin: 6px 0; }
+.general-comparison { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.general-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 12px; margin: 12px 0; background: var(--surface-2); border-radius: 8px; }
+.general-score strong { font-size: 24px; color: var(--primary); }
+.general-score small { flex-basis: 100%; }
+.general-ok { color: #168047; font-weight: 600; }
+.general-review { color: #bd3c2c; font-weight: 600; }
 .region-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .region-form > label { min-width: 0; max-width: 100%; }
 .region-form input { max-width: 100%; min-width: 0; }

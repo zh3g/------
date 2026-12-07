@@ -46,7 +46,7 @@ const pdfInput = ref(null)
 const sourceInput = ref(null)
 
 const MAX_PDF = 120 * 1024 * 1024
-const MAX_SOURCE = 50 * 1024 * 1024
+const MAX_SOURCE = 100 * 1024 * 1024
 
 const providerOptions = computed(() => {
   const list = providers.value.map((p) => ({ value: p.id, label: p.name + (p.model ? ' · ' + p.model : '') }))
@@ -89,7 +89,7 @@ function setSource(file) {
     return
   }
   if (file.size > MAX_SOURCE) {
-    error.value = '源表超过 50 MB，请精简后再上传。'
+    error.value = '源表超过 100 MiB，请精简后再上传。'
     return
   }
   sourceFile.value = file
