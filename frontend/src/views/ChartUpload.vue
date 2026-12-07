@@ -21,6 +21,7 @@ function snapshotPanel() {
     generalSheet: generalSheet.value, generalHeader: generalHeader.value, generalCategoryColumn: generalCategoryColumn.value,
     generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
+    pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieComparison: pieComparison.value, pieError: pieError.value,
   } }
 }
 
@@ -40,6 +41,8 @@ function restorePanel(key) {
   generalExpected.value = saved.generalExpected || ''; generalConfirmUnits.value = Boolean(saved.generalConfirmUnits)
   generalSourceRows.value = saved.generalSourceRows || ''; generalAllRows.value = Boolean(saved.generalAllRows)
   generalMappingConfirmed.value = Boolean(saved.generalMappingConfirmed)
+  pieProposal.value = saved.pieProposal || null; pieRuleText.value = saved.pieRuleText || ''
+  pieComparison.value = saved.pieComparison || null; pieError.value = saved.pieError || ''
   scatterPage.value = 0
   scatterError.value = ''
 }
@@ -107,6 +110,11 @@ const generalConfirmUnits = ref(false)
 const generalSourceRows = ref('')
 const generalAllRows = ref(false)
 const generalMappingConfirmed = ref(false)
+const pieProposal = ref(null)
+const pieRuleText = ref('')
+const pieComparison = ref(null)
+const pieBusy = ref(false)
+const pieError = ref('')
 const scatterResult = ref(null)
 const scatterBusy = ref(false)
 let scatterRequestId = 0
@@ -490,6 +498,34 @@ function clearGeneralSourceRows() {
   generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false; generalComparison.value = null
 }
 
+async function proposePieSource() {
+  pieBusy.value = true; pieError.value = ''; pieProposal.value = null; pieComparison.value = null
+  try {
+    const form = new FormData()
+    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
+    const proposal = await postForm('/general/pie-proposal', form)
+    pieProposal.value = proposal
+    const rule = { ...proposal }
+    delete rule.reason; delete rule.uncertain
+    pieRuleText.value = JSON.stringify(rule, null, 2)
+  } catch (e) { pieError.value = e.message || '聚合规则推荐失败' }
+  finally { pieBusy.value = false }
+}
+
+async function comparePieChart() {
+  pieBusy.value = true; pieError.value = ''; pieComparison.value = null
+  try {
+    let rule
+    try { rule = JSON.parse(pieRuleText.value) }
+    catch { throw new Error('聚合规则不是有效 JSON，请检查后再比较') }
+    const form = new FormData()
+    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
+    form.append('rule', JSON.stringify(rule)); form.append('tolerance', String(generalTolerance.value))
+    pieComparison.value = await postForm('/general/pie-compare', form)
+  } catch (e) { pieError.value = e.message || '聚合比较失败' }
+  finally { pieBusy.value = false }
+}
+
 function downloadCurrentSourceMapping() {
   const parts = generalSourceRows.value.split(/[，,\s]+/).filter(Boolean)
   if (!generalAllRows.value && (!parts.length || parts.some(part => !/^[1-9]\d*$/.test(part)))) {
@@ -694,7 +730,31 @@ function geometryText(position, axis) {
       <button class="ghost" @click="downloadCsv(generalResult.chart_csv, 'chart_readings.csv')">下载图表 CSV</button>
       <button class="ghost" @click="downloadJson(generalResult.chart, 'chart_readings.json')">下载 AI 读图 JSON</button>
       <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr></thead><tbody><tr v-for="(p, i) in generalResult.chart.points" :key="i"><td>{{ p.category }}</td><td>{{ p.series }}</td><td>{{ p.value ?? '未知' }}</td><td>{{ p.unit }}</td><td>{{ p.value_source }}</td></tr></tbody></table></div>
-      <div v-if="source"><p>让 AI 推荐源表位置，或手动填写：</p>
+      <div v-if="source">
+        <template v-if="generalResult.chart.chart_type === 'pie'">
+          <p>这是聚合型饼图：源表按分组列分组、再按每组数量分桶得到扇区，不做逐行匹配。</p>
+          <button class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
+          <p v-if="pieProposal"><strong>AI 初步建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需要确认，请核对分组列与分桶）' : '' }}</p>
+          <label>聚合规则（可直接修改）<textarea v-model="pieRuleText" rows="14" @input="pieComparison = null" placeholder="点击上方按钮由 AI 生成，或手动填写" /></label>
+          <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null" /></label>
+          <button class="ghost" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">按规则聚合并比较</button>
+          <p v-if="pieError" class="err">{{ pieError }}</p>
+          <div v-if="pieComparison" class="general-comparison">
+            <h4>图表与聚合源表比较</h4>
+            <p>{{ pieComparison.message }}</p>
+            <div v-if="pieComparison.score" class="general-score">
+              <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
+              <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
+              <small>{{ pieComparison.score.note }}</small>
+            </div>
+            <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
+            <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
+            <div class="table-wrap"><table><thead><tr><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
+              <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
+            </table></div>
+          </div>
+        </template>
+        <template v-else><p>让 AI 推荐源表位置，或手动填写：</p>
         <button class="ghost" :disabled="generalBusy" @click="suggestGeneralSource">AI 推荐源表位置</button>
         <p v-if="generalProposal"><strong>AI 初步建议：</strong>{{ generalProposal.reason }}{{ generalProposal.uncertain ? '（需要确认；相似工作表：' + (generalProposal.similar_sheets?.join('、') || '请查看源表') + '）' : '' }}</p>
         <p v-if="generalSheet && generalCategoryColumn && generalValueColumn" class="general-source-current">当前实际取数位置：{{ generalSheet }}，表头第 {{ generalHeader }} 行，类别 {{ generalCategoryColumn.toUpperCase() }} 列，数值 {{ generalValueColumn.toUpperCase() }} 列，{{ generalSeriesColumn ? '系列 ' + generalSeriesColumn.toUpperCase() + ' 列' : '单系列（无系列列）' }}。</p>
@@ -713,6 +773,7 @@ function geometryText(position, axis) {
         <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="generalComparison = null" /></label>
         <details><summary>计算准确率（可选）</summary><p>人工填写图中全部应读数据，每行一项。单系列填写类别；多系列填写“类别 | 系列”。漏读计入分母。</p><textarea v-model="generalExpected" rows="5" placeholder="每行一个完整类别" @input="generalComparison = null" /><label><input v-model="generalConfirmUnits" type="checkbox" @change="generalComparison = null" /> 已确认清单完整、系列对应且两边单位一致</label></details>
         <button class="ghost" :disabled="generalBusy || !generalMappingConfirmed || !generalSheet || !generalCategoryColumn || !generalValueColumn || (!generalAllRows && !generalSourceRows.trim())" @click="compareGeneral">提取源表并比较</button>
+        </template>
       </div>
       <div v-if="generalComparison" class="general-comparison"><h4>图表与源表比较</h4><p>{{ generalComparison.message }}</p><div v-if="generalComparison.score" class="general-score"><strong>{{ percent(generalComparison.score.accuracy) }}</strong><span>符合 {{ generalComparison.score.correct }} / {{ generalComparison.score.total }} 项 · 漏读 {{ generalComparison.score.missing }} · 多读 {{ generalComparison.score.extra_count }}</span><small>{{ generalComparison.score.note }}</small></div><button class="ghost" @click="downloadCsv(generalComparison.source_csv, 'source.csv')">下载标准 CSV</button><button v-if="generalComparison.comparison_csv" class="ghost" @click="downloadCsv(generalComparison.comparison_csv, 'comparison.csv')">下载比较明细 CSV</button>
         <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>图读值</th><th>源表值</th><th>单元格</th><th>差值</th><th>结果</th></tr></thead><tbody><tr v-for="(r, i) in generalComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.series || '—' }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_cell }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody></table></div></div>

@@ -1233,6 +1233,53 @@ def _register_routes(app):
             app.logger.exception('general source comparison failed')
             return _error('源表比较失败，请检查工作表和列', 422)
 
+    @app.post("/api/chart-upload/general/pie-proposal")
+    def chart_general_pie_proposal():
+        from .pie_aggregation import propose_aggregation_rule
+        try:
+            source = request.files.get('source')
+            if not source:
+                return _error('请上传 XLSX 源表', 400)
+            chart = json.loads(request.form.get('chart') or '{}')
+            return jsonify(propose_aggregation_rule(source.read(), chart))
+        except (ValueError, TypeError, KeyError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('pie aggregation proposal failed')
+            return _error('聚合规则推荐失败，请检查工作簿和模型配置', 422)
+
+    @app.post("/api/chart-upload/general/pie-compare")
+    def chart_general_pie_compare():
+        from .pie_aggregation import (aggregate_pie_source, comparison_csv,
+                                      compare_pie, source_rows_csv)
+        try:
+            source = request.files.get('source')
+            if not source:
+                return _error('请上传 XLSX 源表', 400)
+            chart = json.loads(request.form.get('chart') or '{}')
+            rule = json.loads(request.form.get('rule') or '{}')
+            tolerance = float(request.form.get('tolerance', '1.0'))
+            rows = aggregate_pie_source(source.read(), rule)
+            comparison = compare_pie(chart, rows, tolerance)
+            return jsonify({
+                'source_csv': source_rows_csv(rows),
+                'comparison_csv': comparison_csv(comparison),
+                'rows': comparison['rows'],
+                'total_groups': rows[0]['total_groups'] if rows else None,
+                'tolerance': comparison['tolerance'],
+                'score': {
+                    'accuracy': comparison['accuracy'], 'correct': comparison['correct'],
+                    'total': comparison['total'], 'missing': comparison['missing'],
+                    'extra_count': comparison['extra'], 'note': comparison['note'],
+                },
+                'message': '按聚合规则分组分桶后与图读扇区比较，单位和分桶口径须人工核对。',
+            })
+        except (ValueError, TypeError, KeyError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('pie aggregation compare failed')
+            return _error('聚合比较失败，请检查规则和工作表', 422)
+
     @app.post("/api/chart-upload/scatter/rules")
     def chart_scatter_rules():
         from .scatter_coverage import propose_image_rules, propose_source_rules
