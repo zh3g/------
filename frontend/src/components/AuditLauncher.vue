@@ -45,8 +45,13 @@ const error = ref('')
 const pdfInput = ref(null)
 const sourceInput = ref(null)
 
-const MAX_PDF = 120 * 1024 * 1024
-const MAX_SOURCE = 50 * 1024 * 1024
+const MAX_SOURCE = 32 * 1024 * 1024
+const MAX_UPLOAD = 64 * 1024 * 1024
+watch([providers, defaultProviderId, providerId], ([available, fallback], before) => {
+  if (!providersState.loaded || !available.length) return
+  if (providerId.value && !available.some(p => p.id === providerId.value) ||
+      fallback !== before[1] && providerId.value === before[1]) providerId.value = fallback
+})
 
 const providerOptions = computed(() => {
   const list = providers.value.map((p) => ({ value: p.id, label: p.name + (p.model ? ' · ' + p.model : '') }))
@@ -58,13 +63,13 @@ const currentProvider = computed(() => providers.value.find((p) => p.id === prov
 const canStart = computed(() => !!pdfFile.value && !starting.value && !demoStarting.value && !importing.value)
 
 function isPdf(file) {
-  return /.pdf$/i.test(file.name) || file.type === 'application/pdf'
+  return /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
 }
 function isImage(file) {
   return /\.(png|jpe?g)$/i.test(file.name) || ['image/png', 'image/jpeg'].includes(file.type)
 }
 function isSource(file) {
-  return /\.(csv|xlsx|xlsm|xls)$/i.test(file.name)
+  return /\.(csv|xlsx|xlsm)$/i.test(file.name)
 }
 
 function setPdf(file) {
@@ -74,8 +79,8 @@ function setPdf(file) {
     error.value = '请选择 PDF、PNG 或 JPEG 文件。'
     return
   }
-  if (file.size > MAX_PDF) {
-    error.value = 'PDF 超过 120 MB，请压缩或拆分后再上传。'
+  if (file.size + (sourceFile.value?.size || 0) > MAX_UPLOAD) {
+    error.value = '主文件与源表合计超过 64 MiB，请精简后上传。'
     return
   }
   pdfFile.value = file
@@ -89,7 +94,11 @@ function setSource(file) {
     return
   }
   if (file.size > MAX_SOURCE) {
-    error.value = '源表超过 50 MB，请精简后再上传。'
+    error.value = '源表超过 32 MiB，请精简后上传。'
+    return
+  }
+  if (file.size + (pdfFile.value?.size || 0) > MAX_UPLOAD) {
+    error.value = '主文件与源表合计超过 64 MiB，请精简后上传。'
     return
   }
   sourceFile.value = file
@@ -133,7 +142,7 @@ async function start() {
       error.value = '图片核验的源表支持 XLSX、XLSM 或 CSV。'
       return
     }
-    emit('image-selected', { image: pdfFile.value, source: sourceFile.value })
+    emit('image-selected', { image: pdfFile.value, source: sourceFile.value, providerId: providerId.value || defaultProviderId.value })
     return
   }
   starting.value = true
@@ -241,7 +250,7 @@ function openSettings() {
     </div>
 
     <div class="source-row">
-      <input ref="sourceInput" type="file" accept=".csv,.xlsx,.xlsm,.xls" hidden @change="onSourcePick" />
+      <input ref="sourceInput" type="file" accept=".csv,.xlsx,.xlsm" hidden @change="onSourcePick" />
       <button class="source-btn" :class="{ filled: !!sourceFile }" @click="sourceInput?.click()">
         <AppIcon :name="sourceFile ? 'table' : 'plus'" :size="16" />
         <span class="truncate">{{ sourceFile ? sourceFile.name : '附加源表（CSV / XLSX，可选）' }}</span>

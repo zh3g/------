@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import requests
 
@@ -38,6 +39,9 @@ def _redact(text, api_key):
 def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=False,
          thinking=None, response_format=None):
     """Send one chat completion request. Returns {ok, content, error, model}."""
+    if provider.get("id") == "codex-session":
+        from .codex_session import complete
+        return complete(messages, timeout=max(timeout or 0, 240))
     model = provider.get("model")
     if not api_key:
         return {"ok": False, "content": "", "error": "未配置 API Key", "model": model}
@@ -63,7 +67,7 @@ def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=F
     read_timeout = timeout or config.AI_READ_TIMEOUT
     try:
         with requests.Session() as session:
-            session.trust_env = False
+            session.trust_env = os.getenv("CHARTAUDIT_TRUST_ENV_PROXY") == "1"
             resp = session.post(
                 url,
                 json=payload,
@@ -114,6 +118,39 @@ def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=F
     return {"ok": True, "content": str(content or ""), "error": None,
             "model": data.get("model") or model,
             "finish_reason": data["choices"][0].get("finish_reason")}
+
+
+def unsupported_parameter(error, parameter):
+    text = str(error or "").casefold()
+    return parameter in text and any(marker in text for marker in (
+        "unsupported", "not support", "unknown parameter", "unrecognized",
+        "invalid parameter", "extra_forbidden", "not permitted",
+    ))
+
+
+def structure_chat(provider, key, messages, max_tokens):
+    options = {"thinking": {"type": "disabled"}} if provider["id"] == config.ECLOUD_PROVIDER_ID else {}
+    response = chat(provider, key, messages, max_tokens=max_tokens,
+                    response_format={"type": "json_object"}, **options)
+    if not response.get("ok") and (
+        unsupported_parameter(response.get("error"), "response_format") or
+        (not options and unsupported_parameter(response.get("error"), "thinking"))
+    ):
+        response = chat(provider, key, messages, max_tokens=max_tokens, **options)
+    return response
+
+
+def model_object(text):
+    """Decode one JSON object, permitting model prose and Markdown fences."""
+    if not isinstance(text, str):
+        raise ValueError("缺少模型 JSON")
+    start = text.find("{")
+    if start < 0 or text[:start].rstrip().endswith("["):
+        raise ValueError("模型未返回 JSON 对象")
+    obj, end = json.JSONDecoder().raw_decode(text, start)
+    if "{" in text[end:] or "}" in text[end:]:
+        raise ValueError("模型返回多个或不完整 JSON 对象")
+    return obj
 
 
 def extract_json(text):

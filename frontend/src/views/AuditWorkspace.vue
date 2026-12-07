@@ -43,7 +43,7 @@ const filteredFindings = computed(() => {
   return audit.findings.value.filter((f) => {
     if (filterStatus.value !== 'all' && f.status !== filterStatus.value) return false
     if (!q) return true
-    const hay = [f.title, f.summary, f.details, kindText(f.kind), ...(f.checks || [])].join(' ').toLowerCase()
+    const hay = [f.title, f.summary, ...(f.detailsEntries || []).flatMap(d => [d.label, d.text]), kindText(f.kind), ...(f.checks || [])].join(' ').toLowerCase()
     return hay.includes(q)
   })
 })
@@ -147,6 +147,7 @@ const demoScope = computed(() => {
 function selectFinding(id) {
   if (!id) return
   selectedId.value = id
+  resolveNotice.value = ''
   activePdfRect.value = 0
   resolveError.value = ''
   detailOpen.value = false
@@ -582,7 +583,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="selected && selected.pdf.length" class="evidence-switch">
+          <div v-if="selected && (selected.pdf.length || selected.source.length)" class="evidence-switch">
             <span class="switch-label">同项证据</span>
             <div class="chip-tabs">
               <button
@@ -620,7 +621,7 @@ onBeforeUnmount(() => {
                 <span v-if="evidenceLines.length" class="pane-meta">正文行 {{ evidenceLines.map((l) => 'P' + l.page + ' L' + l.line).join(' · ') }}</span>
               </div>
               <PdfEvidenceViewer
-                :src="audit.currentId.value ? '/api/audits/' + audit.currentId.value + '/pdf' : ''"
+                :src="audit.currentId.value ? api.pdfUrl(audit.currentId.value) : ''"
                 :title="audit.pdfName.value"
                 :page="pdfPage"
                 :rects="pdfRects"
@@ -647,13 +648,14 @@ onBeforeUnmount(() => {
                 :height="stacked ? 460 : 0"
                 @update:active-sheet="activeSheet = $event"
               />
+              <div v-else-if="audit.sourceError.value" class="no-source-panel"><strong>源表读取失败</strong><p>{{ audit.sourceError.value }}</p><button class="btn" @click="audit.loadSource()">重试</button></div>
               <div v-else-if="!audit.sourceLoaded.value && audit.sourceName.value" class="sheet-loading">
                 <span class="spin" />
                 <span>正在读取工作表…</span>
               </div>
               <div v-else class="no-source-panel">
                 <span class="ns-icon"><AppIcon name="nosrc" :size="22" /></span>
-                <strong>本次未提供源表</strong>
+                <strong>{{ hasSource ? '源表中没有可显示的工作表' : '本次未提供源表' }}</strong>
                 <p>与源数据相关的检查没有执行，因此只能基于 PDF 内部证据判断。</p>
                 <ul class="ns-list">
                   <li v-for="(s, i) in selected?.source || []" :key="i">
@@ -675,11 +677,11 @@ onBeforeUnmount(() => {
               <p v-else>这一项证据不足。你可以直接确认对应关系，或让 AI 回看原句与候选图后给出判断；任务重新核对后结果会刷新。</p>
             </div>
             <div class="review-actions">
-              <select v-model="choiceDraft" class="select review-select">
+              <select v-if="selected.options?.length" v-model="choiceDraft" class="select review-select">
                 <option value="">选择一项候选…</option>
                 <option v-for="o in selected.options || []" :key="o.id" :value="o.id">{{ o.label }}</option>
               </select>
-              <button class="btn" :disabled="resolving || !choiceDraft" @click="chooseOption({ id: choiceDraft })">
+              <button class="btn" :disabled="resolving || (selected.options?.length > 0 && !choiceDraft)" @click="chooseOption({ id: choiceDraft })">
                 <AppIcon name="user" :size="13" />
                 人工确认
               </button>

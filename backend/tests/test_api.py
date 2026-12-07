@@ -16,11 +16,7 @@ BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE))
 
 TMP = Path(tempfile.mkdtemp(prefix="chartaudit-test-"))
-os.environ["CHARTAUDIT_DATA_DIR"] = str(TMP / "data")
-os.environ["CHARTAUDIT_ADMIN_TOKEN"] = "test-admin-token"
-os.environ.pop("CHARTAUDIT_AI_KEY", None)
-
-from backend import pipeline, samplegen  # noqa: E402
+from backend import config, pipeline, samplegen, security  # noqa: E402
 from backend.app import create_app  # noqa: E402
 
 
@@ -39,6 +35,14 @@ def wait_done(client, audit_id, timeout=90):
 class ChartAuditTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # This suite can also run via unittest without the pytest session fixture.
+        data = TMP / "data"
+        cls.enterClassContext(mock.patch.multiple(
+            config, DATA_DIR=data, AUDITS_DIR=data / "audits", DB_PATH=data / "chartaudit.sqlite3",
+            MASTER_KEY_PATH=data / "master.key", ADMIN_TOKEN_PATH=data / "admin-token"))
+        cls.enterClassContext(mock.patch.multiple(security, _MASTER=None, _FERNET=None, _ADMIN_CACHE=None))
+        cls.enterClassContext(mock.patch.dict(os.environ, {"CHARTAUDIT_ADMIN_TOKEN": "test-admin-token"}))
+        os.environ.pop("CHARTAUDIT_AI_KEY", None)
         cls.app = create_app()
         cls.app.testing = True
         cls.client = cls.app.test_client()
@@ -104,11 +108,11 @@ class ChartAuditTest(unittest.TestCase):
         self.assertNotIn("secret-key-value", created.get_data(as_text=True))
 
         # the key must not be readable from the database file either
-        db_path = TMP / "data" / "chartaudit.sqlite3"
+        db_path = config.DB_PATH
         for candidate in (db_path, db_path.with_name(db_path.name + "-wal")):
             if candidate.is_file():
                 self.assertNotIn(b"secret-key-value", candidate.read_bytes())
-        self.assertTrue((TMP / "data" / "master.key").is_file())
+        self.assertTrue(config.MASTER_KEY_PATH.is_file())
 
         deleted = self.client.delete("/api/providers/%s" % provider["id"],
                                      headers={"X-Admin-Token": "test-admin-token"})
@@ -119,6 +123,17 @@ class ChartAuditTest(unittest.TestCase):
         self.assertEqual(
             self.client.delete("/api/providers/ecloud",
                                headers={"X-Admin-Token": "test-admin-token"}).status_code, 400)
+
+    @mock.patch.dict(os.environ, {"CHARTAUDIT_CODEX_CLI": "1"})
+    def test_codex_session_rejects_mutations_before_accessing_sqlite(self):
+        from backend import db, providers
+
+        self.assertEqual(providers.get_config("codex-session")["id"], "codex-session")
+        with mock.patch.object(db, "connect", side_effect=AssertionError("unexpected database access")):
+            with self.assertRaisesRegex(providers.ProviderError, "^预配置供应商不能删除$"):
+                providers.delete_provider("codex-session")
+            with self.assertRaisesRegex(providers.ProviderError, "^请在本地环境配置中修改此供应商$"):
+                providers.update_provider("codex-session", {"name": "changed"})
 
     def test_rejects_non_pdf(self):
         data = {"pdf": (io.BytesIO(b"not a pdf"), "a.pdf")}

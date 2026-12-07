@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE))
-
-TMP = Path(tempfile.mkdtemp(prefix="chartaudit-read-demo-"))
-os.environ["CHARTAUDIT_DATA_DIR"] = str(TMP / "data")
 
 from backend.app import create_app  # noqa: E402
 

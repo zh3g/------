@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { columnLabel, parseRange, rangeText } from '../utils/format'
 
@@ -25,8 +25,10 @@ const rangeSheetName = computed(() => {
   return raw.includes('!') ? raw.split('!')[0].trim() : ''
 })
 
+const manualSheet = ref('')
 const effectiveSheetName = computed(() => {
   const names = sheetNames.value
+  if (names.includes(manualSheet.value)) return manualSheet.value
   if (rangeSheetName.value && names.includes(rangeSheetName.value)) return rangeSheetName.value
   if (props.activeSheet && names.includes(props.activeSheet)) return props.activeSheet
   return names[0] || ''
@@ -40,7 +42,7 @@ const currentSheet = computed(() => {
 
 const sheetSwitched = ref(false)
 
-const parsedRange = computed(() => parseRange(props.activeRange))
+const parsedRange = computed(() => rangeSheetName.value && rangeSheetName.value !== effectiveSheetName.value ? null : parseRange(props.activeRange))
 
 const rowCount = computed(() => {
   const sheet = currentSheet.value
@@ -59,14 +61,14 @@ const colCount = computed(() => {
   }
   const r = parsedRange.value
   if (r) max = Math.max(max, r.c1 + 1)
-  return Math.min(Math.max(max, 1), 40)
+  return Math.max(max, 1)
 })
 
 const rangeLabel = computed(() => {
   const r = parsedRange.value
   if (!r) return ''
   const name = currentSheet.value?.name || ''
-  return `${name}!${rangeText(props.activeRange)}`
+  return `${name}!${rangeText(props.activeRange).split('!').pop()}`
 })
 
 function cellValue(row, col) {
@@ -89,6 +91,7 @@ function isRangeHead(r, c) {
 }
 
 function pickSheet(name) {
+  manualSheet.value = name
   if (name === props.activeSheet) return
   emit('update:activeSheet', name)
 }
@@ -124,6 +127,7 @@ function scrollToRange() {
 watch(
   () => props.activeRange,
   () => {
+    manualSheet.value = ''
     const target = rangeSheetName.value
     if (target && target !== props.activeSheet && sheetNames.value.includes(target)) {
       emit('update:activeSheet', target)
@@ -151,6 +155,7 @@ watch(
 
 onMounted(() => nextTick(scrollToRange))
 
+onBeforeUnmount(() => clearTimeout(flashTimer))
 defineExpose({ scrollToRange })
 </script>
 

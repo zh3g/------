@@ -30,7 +30,7 @@ def proposal(header=1, start=2, end=3, category=1, series=None, value=2, unit="c
 
 def mock_ai(blob, candidates, name="measurements.csv", review_reason=None):
     payload = json.dumps({"candidates": candidates, "review_reason": review_reason}, ensure_ascii=False)
-    with mock.patch.object(cc.providers, "get_config", return_value={"id": "ecloud", "model": cc.CHART_AUDIT_MODEL}), \
+    with mock.patch.object(cc.providers, "get_config", return_value={"id": "ecloud", "model": "configured-model"}), \
          mock.patch.object(cc.providers, "get_api_key", return_value="secret-test-key"), \
          mock.patch.object(cc.ai, "chat", return_value={"ok": True, "content": payload}) as chat:
         result = cc.propose_candidates(blob, source_name=name)
@@ -142,7 +142,7 @@ def test_row_and_column_limits_are_enforced():
 def test_model_numeric_output_and_invalid_candidate_are_never_accepted():
     blob = csv_bytes([["Group", "Value"], ["A", "10"]])
     payload = json.dumps({"candidates": [{**proposal(end=2), "value": 999}]})
-    with mock.patch.object(cc.providers, "get_config", return_value={"id": "ecloud", "model": cc.CHART_AUDIT_MODEL}), \
+    with mock.patch.object(cc.providers, "get_config", return_value={"id": "ecloud", "model": "configured-model"}), \
          mock.patch.object(cc.providers, "get_api_key", return_value="secret"), \
          mock.patch.object(cc.ai, "chat", return_value={"ok": True, "content": payload}):
         with pytest.raises(cc.CsvCandidateError, match="额外字段"):

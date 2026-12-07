@@ -34,7 +34,7 @@ class VLMSubplotDetectorError(RuntimeError):
 
 
 def _prepare_original_image(image_bytes: bytes) -> bytes:
-    """Validate and encode the complete source image without cropping/resizing."""
+    """Encode a size-limited model copy while preserving the full image extent."""
     if not isinstance(image_bytes, (bytes, bytearray, memoryview)) or not image_bytes:
         raise VLMSubplotDetectorError("invalid_image", "图像数据为空或格式无效")
     if len(image_bytes) > _MAX_INPUT_BYTES:
@@ -49,10 +49,6 @@ def _prepare_original_image(image_bytes: bytes) -> bytes:
                 if (width < 1 or height < 1 or width > _MAX_IMAGE_DIMENSION
                         or height > _MAX_IMAGE_DIMENSION or width * height > _MAX_IMAGE_PIXELS):
                     raise VLMSubplotDetectorError("image_too_large", "图像尺寸超过读取限制")
-                if max(width, height) > _MAX_MODEL_DIMENSION:
-                    raise VLMSubplotDetectorError(
-                        "image_too_large", "图像超过视觉模型的 2048 像素边长限制，请先提供合适尺寸的原图"
-                    )
                 image.load()
                 if image.mode in ("RGBA", "LA") or "transparency" in image.info:
                     rgba = image.convert("RGBA")
@@ -61,6 +57,7 @@ def _prepare_original_image(image_bytes: bytes) -> bytes:
                     rgb = bg.convert("RGB")
                 else:
                     rgb = image.convert("RGB")
+                rgb.thumbnail((_MAX_MODEL_DIMENSION, _MAX_MODEL_DIMENSION), Image.Resampling.LANCZOS)
                 out = io.BytesIO()
                 rgb.save(out, format="PNG", optimize=False)
                 result = out.getvalue()
@@ -90,6 +87,7 @@ def _prompt() -> str:
         " [x0,y0,x1,y1]，相对整张图左上角，范围 0..1。单图时 is_composite=false 且 panels 必须恰有一项，"
         "该项框覆盖整张图 [0,0,1,1]。复合图每个独立子图各一项。框应尽量包含该子图的 A/B 等面板标签、标题、坐标轴标题、刻度标签、单位、图例和全部数据图形，不能只框中间的绘图区；尤其要包含柱状图或点图旁边的类别文字。标签用图上可见的 A/B 等，无法确认填 unknown。"
         "边界应沿该子图的完整内容收紧，不要把相邻子图的标题、刻度、图例或数据带进框；如果完整保留本子图文字与图形、又排除相邻子图无法兼顾，框优先覆盖本子图完整内容并在 review_flags 标记边界待确认。"
+        "若整图只有一个面板字母，多个并排小纵轴按时间/条件分组，并共用纵轴标题、底部处理或基因型说明，它们构成一张分面柱状图。保留一个完整框，不能沿两个时间/条件之间裁开共享标签。"
         "shared_axes_group：仅当多个图形元素属于同一个绘图区/共用坐标轴时给它们相同组名，否则 null；"
         "同一共用坐标轴上的柱形+折线必须作为同一个 panel，chart_types 可同时包含 bar 和 line。"
         "shared_axes_group 只能在图中能确认共用同一坐标轴时填写相同的显式组名；看不清就填 null 并在 review_flags 说明，"
@@ -284,9 +282,7 @@ def _normalize_panel(raw: Any, index: int) -> dict[str, Any]:
 
     if group is None:
         axes_group = None
-        if has_group and group is True:
-            generated_flags.append("shared_axes_group_unresolved")
-        elif not has_group:
+        if not has_group:
             generated_flags.append("shared_axes_relation_not_provided")
     elif isinstance(group, str) and group.strip() and len(group) <= 80:
         axes_group = group.strip()
@@ -408,7 +404,7 @@ def detect_subplots(image_bytes: bytes, *, provider_id: str | None = None) -> di
         raise
     except Exception:
         raise VLMSubplotDetectorError("provider_unavailable", "视觉模型配置不可用") from None
-    if not key:
+    if not key and provider["id"] != "codex-session":
         raise VLMSubplotDetectorError("missing_api_key", "所选视觉模型尚未配置 API Key")
     messages = [
         {"role": "system", "content": "你是谨慎的图表版面识别器。只依据图像；结果是候选框，所有不确定处须标待复核。"},

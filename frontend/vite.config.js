@@ -19,7 +19,7 @@ try {
 // 可用 VITE_API_PROXY 覆盖；生产构建为纯静态产物，接口仍走同源 /api。
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const apiTarget = env.VITE_API_PROXY || 'http://127.0.0.1:8872'
+  const apiTarget = env.VITE_API_PROXY || `http://127.0.0.1:${process.env.CHARTAUDIT_PORT || env.CHARTAUDIT_PORT || 8872}`
 
   return {
     plugins: [vue()],

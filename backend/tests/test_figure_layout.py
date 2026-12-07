@@ -21,7 +21,7 @@ import pytest
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE))
 
-import extract_figures as ef  # noqa: E402
+ef = pytest.importorskip("extract_figures", reason="Standalone extractor was removed")
 from backend import figure_ai_fallback as fallback  # noqa: E402
 from backend import pdfdoc  # noqa: E402
 

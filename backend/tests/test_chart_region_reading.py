@@ -62,6 +62,124 @@ def fake_result():
             "metric": {"state": "complete"}}
 
 
+def test_failed_automatic_source_selection_keeps_completed_image_csv(monkeypatch):
+    from backend import providers
+    image = png_bytes()
+    chart = {"chart_title": "Growth", "image_unit": "mm", "value_axis_title": "Growth (mm)",
+             "chart_legend_series": [], "chart_types": ["bar"]}
+    rows = [{"category": "Aster", "series": "单系列", "chart_value": 12}]
+    monkeypatch.setattr(chart_upload, "_read_structured_image", lambda *args: (chart, rows))
+    monkeypatch.setattr(providers, "get_config", lambda *_: {"id": "test"})
+    def no_match(*args, **kwargs):
+        raise workbook_candidates.WorkbookCandidateError("多个可能的数值列")
+    monkeypatch.setattr(workbook_candidates, "propose_candidates", no_match)
+    wb = Workbook()
+    wb.active.append(["Name", "Growth"])
+    wb.active.append(["Aster", 12])
+    source = io.BytesIO()
+    wb.save(source)
+    source.seek(0)
+    res = client().post("/api/chart-upload/regions/analyze", data={
+        "file": (io.BytesIO(image), "chart.png"), "source": (source, "study.xlsx"),
+        "candidate": json.dumps({"id": "chart", "box": [0, 0, 1, 1]})})
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["status"] == "awaiting_selection" and data["chart_snapshot"]
+    assert data["chart_rows"][0]["chart_value"] == 12 and "Aster" in data["chart_csv"]
+    assert data["candidate_ranges"] == [{"sheet": "Sheet", "range": "B2:B2"}]
+
+
+def test_single_series_regions_to_dual_csv_with_late_inline_headers(monkeypatch):
+    import csv
+    from backend import ai, providers, vlm_subplot_detector
+    im = Image.new("RGB", (200, 160), "white")
+    draw = ImageDraw.Draw(im)
+    draw.line([(30, 20), (30, 120), (180, 120)], fill="black")
+    for y in (20, 70, 120):
+        draw.line([(24, y), (30, y)], fill="black")
+    draw.rectangle((60, 90, 80, 119), fill="steelblue")
+    draw.rectangle((120, 50, 140, 119), fill="steelblue")
+    image = _bytes(im, "PNG")
+    wb = Workbook()
+    wb.active.title = "Inventory"
+    wb.active.append(["Name", "Price"])
+    wb.active.append(["Spare part", 1739])
+    source = wb.create_sheet("Growth")
+    source["C17"] = "Growth (mm)"
+    for row, (name, value) in enumerate([("Aster", 12), ("Birch", 28)], 18):
+        source.cell(row, 2, name)
+        source.cell(row, 3, value)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    panel = dict(id="P1", label="unknown", normalized_box=[0, 0, 1, 1],
+                 shared_axes_group=None, chart_types=["bar"], confidence=.99, review_flags=[])
+    monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", False)
+    monkeypatch.setattr(vlm_subplot_detector, "detect_subplots",
+                        lambda *a, **kw: {"is_composite": False, "panels": [panel]})
+    monkeypatch.setattr(providers, "get_config", lambda *_: {"id": "mock", "model": "test"})
+    monkeypatch.setattr(providers, "get_api_key", lambda *_: "mock")
+    observation = {"chart_type": "bar", "title": "Growth", "y_label": "Growth (mm)", "y_unit": "mm",
+                   "y_axis": {"scale": "linear", "ticks": [
+                       {"value": value, "y_ratio": y/160} for value, y in [(0, 120), (20, 70), (40, 20)]]},
+                   "points": [{"category": name, "series": "", "value_source": "axis_position",
+                               "position_x_ratio": x/199, "position_y_ratio": y/160,
+                               "confidence": "high", "review_status": "ok"}
+                              for name, x, y in [("Aster", 70, 90), ("Birch", 130, 50)]]}
+    monkeypatch.setattr(ai, "chat", lambda *a, **kw: {"ok": True, "content": json.dumps(observation)})
+    def choose(provider, key, messages, max_tokens):
+        preview = messages[1]["content"]
+        assert "Aster" in preview and "1739" not in preview and "<numeric>" in preview
+        return {"ok": True, "content": json.dumps({"candidates": [
+            dict(sheet="Growth", header_row=17, data_start_row=18, data_end_row=19,
+                 category_col="B", value_col="C", unit="mm", reason="inline")], "review_reason": None})}
+    monkeypatch.setattr(ai, "structure_chat", choose)
+    http = client()
+    regions = http.post("/api/chart-upload/regions", data={"file": (io.BytesIO(image), "growth.png")})
+    assert regions.status_code == 200
+    response = http.post("/api/chart-upload/regions/analyze", data={
+        "file": (io.BytesIO(image), "growth.png"), "source": (buf, "study.xlsx"),
+        "candidate": json.dumps(regions.get_json()["candidates"][0])})
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["status"] == "ready"
+    chart = list(csv.DictReader(io.StringIO(result["chart_csv"])))
+    excel = list(csv.DictReader(io.StringIO(result["excel_csv"])))
+    assert [float(row["chart_value"]) for row in chart] == pytest.approx([12, 28], abs=.4)
+    assert [(row["source_cell"], float(row["value"])) for row in excel] == [("C18", 12), ("C19", 28)]
+    assert [r["comparison_status"] for r in result["comparison"]] == ["matched", "matched"]
+
+
+def test_large_pdf_general_read_reuses_preview_coordinates_and_original_pdf(monkeypatch):
+    import pymupdf
+    from backend import general_chart_reader, vlm_subplot_detector
+
+    with pymupdf.open() as document:
+        page = document.new_page(width=1400, height=500)
+        page.draw_rect((500, 160, 555, 260), fill=(0, 0, 1))
+        pdf = document.tobytes()
+    panel = {"id": "C", "label": "C", "normalized_box": [0.2, 0.2, 0.6, 0.7],
+             "chart_types": ["bar"], "confidence": 0.9, "shared_axes_group": None, "review_flags": []}
+    monkeypatch.setattr(vlm_subplot_detector, "detect_subplots",
+                        lambda *a, **k: {"is_composite": True, "panels": [panel]})
+    monkeypatch.setattr(general_chart_reader, "read_chart_direct", lambda *a, **k: {"points": []})
+    monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", True)
+    api = client()
+    regions = api.post("/api/chart-upload/regions", data={"file": (io.BytesIO(pdf), "wide.pdf")})
+    assert regions.status_code == 200
+    page_data = regions.get_json()["pages"][0]
+    candidate = page_data["candidates"][0]
+    read = api.post("/api/chart-upload/general/read", data={
+        "file": (io.BytesIO(pdf), "wide.pdf"), "candidate": json.dumps(candidate)})
+    assert read.status_code == 200, read.get_json()
+    raster_width, raster_height = page_data["image_size"]
+    assert raster_width == 2048
+    x0, y0, x1, y1 = candidate["crop_pixel_box"]
+    expected = [x0 / raster_width, y0 / raster_height, x1 / raster_width, y1 / raster_height]
+    assert read.get_json()["crop_size"] == [x1 - x0, y1 - y0]
+    assert read.get_json()["enhancement"]["pdf_source"]["box"] == pytest.approx(expected)
+
+
 def test_confirmed_workbook_candidate_reuses_selected_crop_and_chart_id():
     blob = png_bytes()
     captured = {}

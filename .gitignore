@@ -21,6 +21,8 @@ dist/
 
 # Third-party research data and generated run outputs
 /数据集/
+/数据集.zip
+/cwh/
 /论文/
 /outputs/
 /extracted/
@@ -36,3 +38,4 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+/undefined/

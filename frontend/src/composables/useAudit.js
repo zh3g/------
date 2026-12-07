@@ -9,7 +9,7 @@ function normalizeRect(rect) {
   if (!rect) return null
   const arr = Array.isArray(rect)
     ? rect
-    : [rect.x0 ?? rect.x, rect.y0 ?? rect.y, rect.x1 ?? rect.x1, rect.y1 ?? rect.y1]
+    : [rect.x0 ?? rect.x, rect.y0 ?? rect.y, rect.x1 ?? rect.right ?? (Number(rect.x) + Number(rect.width ?? rect.w)), rect.y1 ?? rect.bottom ?? (Number(rect.y) + Number(rect.height ?? rect.h))]
   if (arr.length < 4) return null
   const nums = arr.slice(0, 4).map((n) => Number(n))
   if (nums.some((n) => !Number.isFinite(n))) return null
@@ -124,6 +124,7 @@ export function useAudit() {
   const findings = ref([])
   const events = ref([])
   const sheets = ref([])
+  let sourceRequest = null
   const sourceLoaded = ref(false)
   const sourceError = ref('')
   const loading = ref(false)
@@ -194,6 +195,7 @@ export function useAudit() {
     findings.value = []
     events.value = []
     sheets.value = []
+    sourceRequest = null
     sourceLoaded.value = false
     sourceError.value = ''
     error.value = ''
@@ -207,20 +209,25 @@ export function useAudit() {
   }
 
   async function loadSource() {
-    if (!currentId.value || sourceLoaded.value) return
+    if (!currentId.value || sourceLoaded.value || sourceRequest) return
+    const request = api.source(currentId.value)
+    sourceRequest = request
     try {
-      const data = await api.source(currentId.value)
+      const data = await request
+      if (sourceRequest !== request || disposed) return
       const list = Array.isArray(data?.sheets) ? data.sheets : []
       sheets.value = list.map((s) => ({
         name: s?.name ? String(s.name) : 'Sheet1',
         rows: Array.isArray(s?.rows) ? s.rows.map((r) => (Array.isArray(r) ? r : [])) : []
       }))
       sourceError.value = ''
+      sourceLoaded.value = true
     } catch (err) {
+      if (sourceRequest !== request || disposed) return
       sourceError.value = err?.message || '源表读取失败'
       sheets.value = []
     } finally {
-      sourceLoaded.value = true
+      if (sourceRequest === request) sourceRequest = null
     }
   }
 
@@ -279,6 +286,6 @@ export function useAudit() {
     audit, status, findings, events, sheets, sourceLoaded, sourceError,
     loading, error, pollError, lastUpdated, currentId,
     pdfName, sourceName, isDone, counts, runnable,
-    start, load, refresh, stop, reset
+    start, load, loadSource, refresh, stop, reset
   }
 }

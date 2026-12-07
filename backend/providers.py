@@ -13,6 +13,29 @@ class ProviderError(ValueError):
 
 
 BUILTIN_ID = config.ECLOUD_PROVIDER_ID
+_LOCAL_ID = "local-env"
+_CODEX_ID = "codex-session"
+_local_config = None
+
+
+def configure_local(model_config):
+    """Expose a process-local profile only when launched by a local entry point."""
+    global _local_config
+    _local_config = model_config
+
+
+def _local_public():
+    return {"id": _LOCAL_ID, "name": "本地模型配置", "base_url": _local_config.base_url,
+            "model": _local_config.model, "has_key": True, "builtin": True}
+
+
+def codex_enabled():
+    return bool(os.environ.get("CHARTAUDIT_CODEX_CLI"))
+
+
+def _codex_public():
+    return {"id": _CODEX_ID, "name": "Codex 登录会话", "model": "Codex",
+            "base_url": "", "builtin": True, "has_key": False}
 
 
 def _ecloud_key():
@@ -33,6 +56,10 @@ def list_public():
         "has_key": _ecloud_key() is not None,
         "builtin": True,
     }]
+    if codex_enabled():
+        items.append(_codex_public())
+    if _local_config:
+        items.append(_local_public())
     for row in db.list_providers():
         if row["id"] == BUILTIN_ID:
             continue
@@ -48,8 +75,12 @@ def list_public():
 
 
 def default_provider_id():
+    if codex_enabled():
+        return _CODEX_ID
     if _ecloud_key():
         return BUILTIN_ID
+    if _local_config:
+        return _LOCAL_ID
     for row in db.list_providers():
         if row.get("has_key"):
             return row["id"]
@@ -58,6 +89,10 @@ def default_provider_id():
 
 def get_config(provider_id):
     pid = (provider_id or "").strip() or default_provider_id()
+    if pid == _CODEX_ID and codex_enabled():
+        return _codex_public()
+    if pid == _LOCAL_ID and _local_config:
+        return _local_public()
     if pid == BUILTIN_ID:
         row = db.get_provider(BUILTIN_ID) or {}
         return {
@@ -80,6 +115,8 @@ def get_config(provider_id):
 
 
 def get_api_key(provider_id):
+    if provider_id == _LOCAL_ID and _local_config:
+        return _local_config.api_key
     if provider_id == BUILTIN_ID:
         return _ecloud_key()
     row = db.get_provider(provider_id)
@@ -122,12 +159,14 @@ def add_provider(payload):
 
 
 def delete_provider(provider_id):
-    if provider_id == BUILTIN_ID:
+    if provider_id in {BUILTIN_ID, _LOCAL_ID, _CODEX_ID}:
         raise ProviderError("预配置供应商不能删除")
     return db.delete_provider(provider_id)
 
 
 def update_provider(provider_id, payload):
+    if provider_id in {_LOCAL_ID, _CODEX_ID}:
+        raise ProviderError("请在本地环境配置中修改此供应商")
     existing = get_config(provider_id)
     if not existing:
         raise ProviderError("供应商不存在")

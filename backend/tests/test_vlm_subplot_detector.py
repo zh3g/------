@@ -205,13 +205,12 @@ def test_out_of_range_or_degenerate_box_fails_clearly(monkeypatch, bad_box, expe
     assert exc.value.code == expected_code
 
 
-def test_oversized_image_is_rejected_instead_of_resized(monkeypatch):
-    monkeypatch.setattr(detector.ai, "chat", lambda *a, **k: pytest.fail("oversized image must not be sent"))
-
-    with pytest.raises(detector.VLMSubplotDetectorError) as exc:
-        detector.detect_subplots(png_bytes((3000, 1000)))
-
-    assert exc.value.code == "image_too_large"
+def test_large_image_uses_proportional_model_copy():
+    source = png_bytes((3000, 1000))
+    with Image.open(io.BytesIO(detector._prepare_original_image(source))) as model_image:
+        assert model_image.size == (2048, 683)
+    with Image.open(io.BytesIO(source)) as original:
+        assert original.size == (3000, 1000)
 
 
 def test_missing_key_is_safe_and_skips_model(monkeypatch):

@@ -7,27 +7,30 @@ import math
 import re
 import zipfile
 from datetime import date, datetime
+from statistics import fmean, median
 
 from openpyxl import load_workbook
-from openpyxl.utils.cell import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import column_index_from_string, get_column_letter, range_boundaries
 from openpyxl.utils.exceptions import InvalidFileException
 
 from . import ai, config, providers
 
 MAX_ROWS = 20_000
 MAX_COLS = 60
-PREVIEW_ROWS = 12
-PREVIEW_TOTAL_ROWS = 60
-PREVIEW_COLS = 16
-PREVIEW_TOTAL_CELLS = 800
+PREVIEW_ROWS = 60
+PREVIEW_TOTAL_ROWS = 120
+PREVIEW_COLS = MAX_COLS
+PREVIEW_TOTAL_CELLS = 1600
 PREVIEW_TEXT_CHARS = 80
 OUTPUT_MAX_TOKENS = 1800
-CHART_AUDIT_PROVIDER = "ecloud"
-CHART_AUDIT_MODEL = "deepseek-v4.1-flash"
 
 
 class WorkbookCandidateError(ValueError):
     pass
+
+
+class _AggregateBoundsError(WorkbookCandidateError):
+    """A structural range conflict which the model can correct from the masked preview."""
 
 
 def _display(value):
@@ -91,22 +94,40 @@ def _open_pair(blob):
         raise WorkbookCandidateError("工作簿损坏或格式不支持，请上传未加密的 XLSX 文件") from exc
 
 
-def inspect_workbook(blob, chart_labels=None):
+def sheet_dimensions(sheet):
+    """Handle read-only worksheets whose XML omits dimensions, including empty sheets."""
+    if sheet.max_row is not None and sheet.max_column is not None:
+        return sheet.max_row, sheet.max_column
+    rows = cols = 0
+    for rows, values in enumerate(sheet.iter_rows(values_only=True), 1):
+        cols = max(cols, len(values))
+    return rows, cols
+
+
+def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
     """Return safe structure context under per-sheet and workbook-wide budgets."""
     formulas, values = _open_pair(blob)
     sheets, previews = [], []
     target_labels = {_display(label).casefold() for label in (chart_labels or []) if _display(label)}
     try:
         for fs, vs in zip(formulas.worksheets, values.worksheets):
-            rows, cols = fs.max_row or 0, fs.max_column or 0
+            rows, cols = sheet_dimensions(fs)
             if rows > MAX_ROWS or cols > MAX_COLS:
                 raise WorkbookCandidateError(
                     "工作表“%s”超过处理范围（最多 %d 行、%d 列）" % (fs.title, MAX_ROWS, MAX_COLS))
-            found = []
+            first_rows, priority = [], {}
+            text_columns, vocabulary, numeric_runs, header_cells = set(), {}, {}, []
+            repeated_labels, sample_rows = {}, {}
+            visible_labels = set(bar_labels or ())
+            relevant = {}
+            previous_two = None
+            previous, previous_match = None, False
             for row_number, row in enumerate(
                     fs.iter_rows(min_row=1, max_row=min(rows, MAX_ROWS),
                                  min_col=1, max_col=min(cols, MAX_COLS)), start=1):
                 cells, matches = [], False
+                numeric_columns = []
+                text_cells = []
                 for cell in row[:PREVIEW_COLS]:
                     val = cell.value
                     if val is None:
@@ -120,51 +141,196 @@ def inspect_workbook(blob, chart_labels=None):
                     elif isinstance(val, (datetime, date)):
                         shown = "<date>"
                     else:
+                        label = _display(val)
                         shown = _mask_numeric_text(val)
+                        if (bar_labels is not None and _number(val) is None
+                                and shown != "<numeric>" and
+                                (label in visible_labels or (cell.column_letter in text_columns
+                                 and re.fullmatch(r"[\w ()+/\-]{1,80}", label)))):
+                            shown = label[:PREVIEW_TEXT_CHARS]
                         matches = matches or _display(val).casefold() in target_labels
+                    if bar_labels is not None:
+                        if shown in ("<formula>", "<numeric>", "<numeric>%"):
+                            numeric_columns.append(cell.column_letter)
+                        elif isinstance(val, str):
+                            text_cells.append((cell, val.strip(), shown))
                     cells.append({"cell": cell.coordinate, "text": shown})
-                if cells:
-                    found.append((row_number, cells, matches))
-            # Keep title/header and early structure, while giving chart-label rows and
-            # their immediate neighbors priority within the per-sheet limit.
-            wanted_numbers = {n for n, _, _ in found[:8]}
-            matched = {n for n, _, is_match in found if is_match}
-            wanted_numbers.update(n for n, _, _ in found if any(abs(n - m) <= 1 for m in matched))
-            for n, _, _ in found:
-                if len(wanted_numbers) >= PREVIEW_ROWS:
+                if (bar_labels is not None and not numeric_columns and len(text_cells) > 1
+                        and re.fullmatch(r"(?:fig(?:ure)?\.?\s*)?\d{1,3}[a-z]", text_cells[0][1], re.I)):
+                    # Panel identifiers on a header row are structural coordinates.
+                    cells[0]["text"] = text_cells[0][1]
+                if bar_labels is not None:
+                    row_text = {c.column: (label, shown) for c, label, shown in text_cells}
+                    for col in numeric_columns:
+                        runs = numeric_runs.setdefault(col, [])
+                        if runs and runs[-1][1] == row_number-1:
+                            runs[-1][1] = row_number
+                            key = (col, runs[-1][0])
+                            repeated_labels[key] = {i: text for i, text in repeated_labels[key].items()
+                                                    if row_text.get(i, (None,))[0] == text}
+                        elif len(runs) < 12:
+                            runs.append([row_number, row_number])
+                            column = column_index_from_string(col)
+                            repeated_labels[col, row_number] = {
+                                i: label for i, (label, shown) in row_text.items()
+                                if abs(i-column) == 1 and (label in visible_labels or
+                                    (label == shown and _safe_label(label) and
+                                     (get_column_letter(i) in text_columns or re.fullmatch(r"[\w -]{1,32}[+-]", label))))}
+                    for cell, label, shown in text_cells:
+                        col = cell.column_letter
+                        if re.fullmatch(r"n\s*=\s*[0-9]{1,8}", label, re.I):
+                            sample_rows.setdefault(col, []).append(row_number)
+                        if not numeric_columns and label.casefold() in _LABEL_HEADERS:
+                            text_columns.add(col)
+                        safe = (label == shown and (label in visible_labels or _safe_label(label)
+                                or (col in text_columns and _number(label) is None
+                                    and re.fullmatch(r"[\w ()+/\-]{1,80}", label))))
+                        if safe and numeric_columns and col in text_columns:
+                            terms = vocabulary.setdefault(col, {})
+                            if len(terms) < 160:
+                                terms.setdefault(label, None)
+                        if row_number <= 8 and (label in visible_labels or
+                                (safe and (label.casefold() in _HEADER_TERMS
+                                           or re.fullmatch(r"[\w -]{1,32}[+-]", label)))):
+                            header_cells.append({"cell": cell.coordinate, "text": label})
+                if not cells:
+                    continue
+                item = {"row": row_number, "cells": cells}
+                if len(first_rows) < PREVIEW_ROWS:
+                    first_rows.append(item)
+                starts_block = (previous is not None and len(previous["cells"]) >= 2
+                                and not any(c["text"] in {"<numeric>", "<formula>"} for c in previous["cells"])
+                                and any(c["text"] in {"<numeric>", "<formula>"} for c in cells))
+                if bar_labels is not None and (matches or previous_match):
+                    window = [r for r in (previous_two, previous, item) if r]
+                    hits = {c["text"].casefold() for r in window for c in r["cells"]} & target_labels
+                    score = len(hits)
+                    for r in window:
+                        old = relevant.get(r["row"])
+                        if old is None or score > old[0]:
+                            relevant[r["row"]] = (score, r)
+                if (matches or previous_match or starts_block) and len(priority) < PREVIEW_ROWS:
+                    if previous is not None:
+                        priority.setdefault(previous["row"], previous)
+                    priority.setdefault(row_number, item)
+                previous_two, previous, previous_match = previous, item, matches
+            for item in first_rows:
+                if len(priority) >= PREVIEW_ROWS:
                     break
-                wanted_numbers.add(n)
-            previews.append([{"row": n, "cells": cells} for n, cells, _ in found
-                             if n in wanted_numbers][:PREVIEW_ROWS])
+                priority.setdefault(item["row"], item)
+            ranked = {r["row"]: r for _, r in sorted(relevant.values(), key=lambda pair: -pair[0])[:PREVIEW_ROWS]}
+            for row_id, item in priority.items():
+                ranked.setdefault(row_id, item)
+            previews.append(list(ranked.values())[:PREVIEW_ROWS])
             sheets.append({"sheet": fs.title, "max_row": rows, "max_column": cols,
                            "preview": []})
+            if bar_labels is not None:
+                blocks = []
+                for col, runs in numeric_runs.items():
+                    for first, last in runs:
+                        labels = [{"cell": f"{get_column_letter(i)}{first}", "text": v}
+                                  for i, v in repeated_labels[col, first].items()]
+                        if first < last and labels:
+                            address = f"{col}{first}:{col}{last}"
+                            blocks.append({"block_id": address, "range": address,
+                                           "first_observation_row": first, "last_observation_row": last,
+                                           "labels_in_first_observation_row": labels,
+                                           "sample_size_header_rows": [r for r in sample_rows.get(col, ())
+                                                                       if 0 < first-r <= 8],
+                                           "labels_above_this_column": [h for h in header_cells
+                                               if re.fullmatch(col + r"[0-9]+", h["cell"])
+                                               and 0 < first-int(h["cell"][len(col):]) <= 8]})
+                sheets[-1]["bar_structure"] = {
+                    "header_labels": header_cells, "text_values_by_column": {
+                        col: list(terms) for col, terms in vocabulary.items()},
+                    "observation_blocks": blocks[:MAX_COLS],
+                    "numeric_ranges": [f"{col}{lo}:{col}{hi}" for col, runs in numeric_runs.items()
+                                       for lo, hi in runs][:MAX_COLS * 2],
+                }
         # Round-robin allocation prevents early sheets from consuming the entire
         # workbook context; cell budget is enforced independently of row budget.
-        cell_count = 0
         preview_count = 0
+        cell_limits = [PREVIEW_TOTAL_CELLS // len(sheets) + (i < PREVIEW_TOTAL_CELLS % len(sheets))
+                       for i in range(len(sheets))]
         for depth in range(PREVIEW_ROWS):
-            for sheet, preview in zip(sheets, previews):
+            for i, (sheet, preview) in enumerate(zip(sheets, previews)):
                 if preview_count >= PREVIEW_TOTAL_ROWS:
                     break
-                if depth >= len(preview) or sum(len(r["cells"]) for r in sheet["preview"]) >= PREVIEW_TOTAL_CELLS:
+                if depth >= len(preview) or cell_limits[i] <= 0:
                     continue
                 row = preview[depth]
-                remaining = PREVIEW_TOTAL_CELLS - sum(len(r["cells"]) for r in sheet["preview"])
-                if remaining <= 0:
-                    continue
-                sheet["preview"].append({**row, "cells": row["cells"][:remaining]})
-                cell_count += min(len(row["cells"]), remaining)
+                cells = row["cells"][:cell_limits[i]]
+                sheet["preview"].append({**row, "cells": cells})
+                cell_limits[i] -= len(cells)
                 preview_count += 1
-                if cell_count >= PREVIEW_TOTAL_CELLS:
-                    break
-            if cell_count >= PREVIEW_TOTAL_CELLS:
-                break
+        for sheet in sheets:
+            sheet["preview"].sort(key=lambda row: row["row"])
         if not sheets:
             raise WorkbookCandidateError("工作簿中没有可读取的工作表")
         return sheets
     finally:
         formulas.close()
         values.close()
+
+
+_SCHEMA_TERMS = frozenset("""
+category categories group series name id sample label condition treatment control time point day week
+value values count number mean average median min max ratio abundance relative normalized total
+error deviation variance standard sd sem unit percent percentage frequency concentration dose
+x y axis column measurement measured observed expression fold change log foldchange logfoldchange
+p pvalue adjusted adj padj fdr genes gene nes pathway size score statistic significant enrichment
+mass volume length area weight cells cell temperature mg kg g ml l cm mm nm μm µm m c hours
+类别 分类 组别 系列 名称 样本 标签 处理 对照 时间 天 数值 计数 均值 平均值 中位数 单位
+比率 比例 百分比 浓度 剂量 丰度 表达量 基因 通路 分数 标准差 横轴 纵轴
+""".split())
+
+_LABEL_HEADERS = {"name", "category", "group", "condition", "series", "region",
+                  "treatment", "label", "类别", "组别", "名称", "系列", "脑区"}
+_HEADER_TERMS = _SCHEMA_TERMS | {"replicates", "genotype", "proportion"}
+
+
+def _safe_label(label):
+    # Exclude value-bearing note strings, scientific notation, and spelled numbers.
+    return (0 < len(label) <= PREVIEW_TEXT_CHARS
+            and re.fullmatch(r"[^\W\d_](?:[^\W\d]|[ ()\-+/])*", label) is not None
+            and not re.search(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+                              r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+                              r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+                              r"thousand|million|half|quarter)\b", label, re.I)
+            and not re.search(r"[零〇一二三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億]", label))
+
+
+def masked_preview_rows(rows, chart_labels=(), *, semantic=False):
+    """Keep candidate header labels, redact all other workbook/CSV body text."""
+    nonempty = [row for row in rows if row.get("cells")]
+    if semantic:
+        note_columns = {re.sub(r"[0-9]+$", "", c["cell"]) for row in nonempty for c in row["cells"]
+                        if re.fullmatch(r"(?:free )?(?:notes?|comments?|remarks?|备注|说明)", c["text"], re.I)}
+        return [{**row, "cells": [{**cell, "text": ("<masked>" if
+                 re.sub(r"[0-9]+$", "", cell["cell"]) in note_columns else cell["text"])}
+                 for cell in row["cells"]]} for row in rows]
+    headers = set()
+    def numeric(cell):
+        return "<numeric>" in cell["text"] or cell["text"] == "<formula>"
+    for row, following in zip(nonempty, nonempty[1:]):
+        cells = row["cells"]
+        if len(cells) >= 2 and not any(map(numeric, cells)) and any(map(numeric, following["cells"])):
+            headers.add(row["row"])
+    observed = {str(label).strip().casefold(): i for i, label in enumerate(chart_labels) if label}
+
+    def header_text(text):
+        words = re.findall(r"[^\W\d_]+", text.casefold())
+        if (words and len(words) <= 6 and all(word in _SCHEMA_TERMS for word in words)
+                and not re.search(r"\d|<|>|[=:]", text)):
+            return text
+        index = observed.get(text.strip().casefold())
+        return "<chart_label_%d>" % index if index is not None else "<masked>"
+
+    return [{**row, "cells": [
+        {**cell, "text": header_text(cell["text"]) if row["row"] in headers else
+         ("<numeric>" if "<numeric>" in cell["text"] else
+          "<formula>" if cell["text"] == "<formula>" else "<masked>")}
+        for cell in row["cells"]]} for row in rows]
 
 
 def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
@@ -175,21 +341,72 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
                "chart_types_read_from_image": chart_types or [],
                "chart_unit_read_from_image": chart_unit,
                 "value_axis_title_read_from_image": value_axis_title or "未知",
-               "workbook_sheets": sheets}
+               "workbook_sheets": [{**s, "preview": masked_preview_rows(s["preview"], chart_series or [], semantic="bar_structure" in s)} for s in sheets]}
+    # Repeated observation sheets have a compact, independent catalog of concrete
+    # blocks. Give it priority when the image's two dimensions are represented.
+    # The model must still select the sheet and assign every chart key itself.
+    targets = {str(t).strip() for t in chart_labels or []}
+    legends = {str(t).strip() for t in chart_series or []}
+    def represented(wanted, labels):
+        return bool(wanted) and all(any(x == y or (x in {"+", "-", "−"} and y.endswith(x.replace("−", "-")))
+                                        for y in labels) for x in wanted)
+
+    block_sheets = []
+    for sheet in sheets:
+        blocks = sheet.get("bar_structure", {}).get("observation_blocks", [])
+        if not blocks:
+            continue
+        above = {c["text"] for b in blocks for c in b["labels_above_this_column"]}
+        beside = {c["text"] for b in blocks for c in b["labels_in_first_observation_row"]}
+        if ((represented(targets, above) and represented(legends, beside))
+                or (represented(targets, beside) and represented(legends, above))):
+            block_sheets.append({"sheet": sheet["sheet"], "observation_blocks": blocks})
+    if block_sheets:
+        context["workbook_sheets"] = block_sheets
+        return (
+            "为图中的柱子选择 Excel 重复观测块。只允许 JSON："
+            '{"candidates":[{"sheet":"列出的工作表名","mode":"aggregate","groups":['
+            '{"category":"图中原类别","series":"图中原系列","block_id":"对应块的原样ID","operation":"mean"}],'
+            '"unit":"图中单位","reason":"匹配依据"}],"review_reason":null}。'
+            "一个 candidate 代表整张图的完整取数方案。把同一张图的所有柱写进同一个 groups 数组；"
+            "绝不能每根柱输出一个 candidate。仅有多套可覆盖整图的候选时才返回多个 candidates。"
+            "每根柱选一个块。同一列的上方标签和首个观测旁标签分别提供两种分组依据。"
+            "不要编造标签、地址，不要返回行列字段；只返回已列出的 block_id。"
+            "若无法对应可返回空 candidates 并说明理由。Python 会读取实际单元格并聚合；不输出任何标准值。"
+            "\n\n工作簿结构：" + json.dumps(context, ensure_ascii=False, separators=(",", ":")))
     return (
         "请结合图表标题、数值轴标题、图像读取的横轴类别/图例系列/单位/图表类型与工作簿表头，判断最可能对应当前图表的数据区域，并返回严格 JSON。"
+        "同表若有多个重复表头，结合图上实际印刷的面板字母与表头首格的图号（如 B 对应 3B），并同时核对类别、系列和行列范围。numeric_ranges 给出每个连续观测列的确切边界，允许同组各列长度不同。"
         "不能从图像或表格推断/抄录任何数值，也不能计算数值。输入中的 <numeric> 与 <formula> 是遮蔽标记。"
         "只允许以下结构：{\"candidates\":[{\"sheet\":字符串,\"header_row\":正整数,"
         "\"data_start_row\":正整数,\"data_end_row\":正整数,\"category_col\":Excel列字母,"
         "\"series_col\":Excel列字母或null,\"value_col\":Excel列字母或\"value_cols\":[Excel列字母,...],"
         "\"unit\":字符串或null,\"reason\":字符串}],\"review_reason\":字符串或null}。"
-        "列坐标和行号均为原工作簿的 1-based 坐标。header_row 必须是列名行；"
+        "列坐标和行号均为原工作簿的 1-based 坐标。单行列名用 header_row；分层列名可改用递增的 header_rows 数组。"
         "data_start_row/data_end_row 应只覆盖这张图对应的数据行，排除标题、注释、空行和其他图表。"
         "类别列应包含横轴标签；长表可用系列列+单个 value_col；宽表可将各系列数值列放入 value_cols，列标题作为系列名，series_col 置空。"
         "当数值轴标题包含 Abundance ratio 等 ratio 证据时，应优先匹配表头/单位明确含 ratio 的数值列（如 ratio_mean），并将 unit 设为 ratio；不得把 ratio 当作所有数值列的通用兼容单位。"
         "不得查看或推断被遮蔽的数值；若图轴或源表任一侧缺少明确 ratio 证据，候选映射必须说明待复核而不能宣称单位已匹配。"
+        "若长表只画了部分行，必须用 category_aliases 与 series_aliases 显式指定图标签→原表完整标签的一对一字典。"
+        "只选择匹配这两组字典的类别和系列。不输出逐点坐标。bar_structure.text_values_by_column 仅是标签词汇。"
+        "若每柱是一组重复观测且 observation_blocks 已列出对应块，优先用块选择模式："
+        "{mode:'aggregate',sheet,groups:[{category:图上原类别,series:图上原系列,"
+        "block_id:本表列出的确切block_id,operation:'mean'}],unit,reason}。"
+        "此模式不返回 header_rows、range、count、category_cell 或 series_cell；Python 会从已核实的块取这些字段。"
+        "category 和 series 要完全沿用图标签（图例为 + 或 - 时保留单独符号），原表中的较长标签由 Python 留证。"
+        "仅当缺少适用的 block_id 时，改用完整坐标候选：{mode:'aggregate',sheet,header_rows:[行号,...],groups:["
+        "{category:图类别,series:图系列,range:'C5:C31',operation:'mean',count:观测格数,"
+        "category_cell:表中类别标签地址,series_cell:表中系列标签地址}],unit,reason}。"
+        "range 是连续单列；count 根据范围内的行数，操作只允许 mean/median/sum/count。"
+        "优先综合组标签、时间与 observation_blocks 跨工作表选取重复观测列，不按图号字母盲选。"
+        "每个 block 的 first_observation_row 和 last_observation_row 都是有效样本（含首含尾）。"
+        "labels_in_first_observation_row 是与首个观测并排的组标签，其所在行必须进入 range，不能写入 header_rows。"
+        "所有 header_rows 必须严格小于所有组的首个观测行；标签地址 category_cell/series_cell 可来自表头或观测行。"
+        "独立统计量/标准误/汇总行不能混入重复观测。所有数值均由 Python 从原单元格计算。"
         "最多返回 5 个候选；"
         "遇到不确定、重复表头或无法排除歧义时返回多个候选并说明原因，不要强选。"
+        "review_reason 只写仍需人工决定的结构歧义。唯一匹配时填 null；原表行覆盖、数值读取、非空数、别名逐项核实均由 Python 完成。"
+        "预览是抽样；text_values_by_column、numeric_ranges 是从原工作表扫描的证据，不能仅因预览折叠或数值已遮蔽要求人工再选。"
         "不得输出标准值、单元格值或额外字段。\n\n工作簿结构：" +
         json.dumps(context, ensure_ascii=False, separators=(",", ":")))
 
@@ -203,22 +420,145 @@ def _column_index(value, field):
         raise WorkbookCandidateError("候选的 %s 列坐标无效" % field) from exc
 
 
-def validate_candidate(candidate, sheets, allow_internal=False):
+def _aliases(mapping, field):
+    if (not isinstance(mapping, dict) or not 1 <= len(mapping) <= 512
+            or any(not isinstance(v, str) or not v.strip() or len(v) > 160
+                   for pair in mapping.items() for v in pair)):
+        raise WorkbookCandidateError(f"{field} 必须是显式的非空文本标签映射")
+    result = {a.strip(): b.strip() for a, b in mapping.items()}
+    if (len({k.casefold() for k in result}) != len(mapping)
+            or len({v.casefold() for v in result.values()}) != len(mapping)):
+        raise WorkbookCandidateError(f"{field} 必须一对一，不能有重复或歧义的标签")
+    return result
+
+
+def _check_aggregate(candidate, sheet):
+    allowed = {"mode", "sheet", "header_rows", "groups", "unit", "reason"}
+    if set(candidate) - allowed:
+        raise WorkbookCandidateError("聚合候选含非结构化字段")
+    headers, groups = candidate.get("header_rows"), candidate.get("groups")
+    if (not isinstance(headers, list) or not headers
+            or any(type(r) is not int or not 1 <= r <= sheet["max_row"] for r in headers)
+            or headers != sorted(set(headers))):
+        raise _AggregateBoundsError("聚合候选必须声明递增、有效的复合表头行")
+    if not isinstance(groups, list) or not 1 <= len(groups) <= 512:
+        raise WorkbookCandidateError("聚合候选的 groups 必须是非空、有限的列表")
+    checked, keys, intervals = [], set(), {}
+    for group in groups:
+        fields = {"category", "series", "range", "operation", "count", "category_cell", "series_cell"}
+        if not isinstance(group, dict) or set(group) - fields:
+            raise WorkbookCandidateError("聚合组含非结构化字段")
+        if not all(isinstance(group.get(k), str) and 0 < len(group[k].strip()) <= 160
+                   for k in ("category", "series")):
+            raise WorkbookCandidateError("聚合组缺少类别或系列标签")
+        address = group.get("range")
+        if not isinstance(address, str) or not re.fullmatch(r"[A-Za-z]{1,3}[1-9]\d{0,4}:[A-Za-z]{1,3}[1-9]\d{0,4}", address):
+            raise WorkbookCandidateError("聚合 range 必须为原表内的单列 A1:A9 区间")
+        left, top, right, bottom = range_boundaries(address)
+        if (left != right or left > min(MAX_COLS, sheet["max_column"])
+                or not headers[-1] < top <= bottom <= min(MAX_ROWS, sheet["max_row"])):
+            raise _AggregateBoundsError("聚合列区间或行范围越界")
+        count = group.get("count", bottom-top+1)
+        if type(count) is not int or count != bottom-top+1:
+            raise _AggregateBoundsError("聚合样本数与区间长度不符")
+        if group.get("operation") not in ("mean", "sum", "median", "count"):
+            raise WorkbookCandidateError("聚合操作仅允许 mean、median、sum 或 count")
+        key = tuple(group[k].strip().casefold() for k in ("category", "series"))
+        if key in keys or any(lo <= bottom and hi >= top for lo, hi in intervals.get(left, [])):
+            raise WorkbookCandidateError("聚合组重复或重复使用同一观测区间")
+        keys.add(key)
+        intervals.setdefault(left, []).append((top, bottom))
+        clean = dict(group, category=group["category"].strip(), series=group["series"].strip(),
+                     range=address.upper(), count=count)
+        for field in ("category_cell", "series_cell"):
+            if field not in group:
+                continue
+            cell = group[field]
+            if not isinstance(cell, str) or not re.fullmatch(r"[A-Za-z]{1,3}[1-9]\d{0,4}", cell):
+                raise _AggregateBoundsError("聚合组标签单元格地址无效")
+            col, row, _, _ = range_boundaries(cell)
+            if col > min(MAX_COLS, sheet["max_column"]) or row > min(MAX_ROWS, sheet["max_row"]):
+                raise WorkbookCandidateError("聚合组标签单元格越界")
+            clean[field] = cell.upper()
+        checked.append(clean)
+    return dict(candidate, groups=checked)
+
+
+def _expand_block_selection(candidate, sheet, blob):
+    groups = candidate["groups"]
+    fields = {"category", "series", "block_id", "operation"}
+    if "header_rows" in candidate or any(not isinstance(g, dict) or set(g) != fields for g in groups):
+        raise _AggregateBoundsError("观测块模式只接受 category、series、block_id、operation；请删除手写地址")
+    if not 1 <= len(groups) <= 512 or any(not all(isinstance(v, str) for v in g.values()) for g in groups):
+        raise WorkbookCandidateError("观测块组必须声明文本类别、系列、标识符和聚合方式")
+    if "bar_structure" not in sheet and blob is not None:
+        labels = {g[k] for g in groups for k in ("category", "series")}
+        sheet = next(s for s in inspect_workbook(blob, bar_labels=labels) if s["sheet"] == sheet["sheet"])
+    blocks = {b["block_id"]: b for b in sheet.get("bar_structure", {}).get("observation_blocks", [])}
+    normalized, headers, starts = [], set(), []
+    for g in groups:
+        block = blocks.get(g["block_id"])
+        if not block:
+            raise _AggregateBoundsError("所选工作表中没有这个观测块")
+        first = block["first_observation_row"]
+        starts.append(first)
+        headers.update(block.get("sample_size_header_rows", ()))
+        headers.update(range_boundaries(h["cell"])[1] for h in block["labels_above_this_column"])
+        group = {k: g[k] for k in ("category", "series", "operation")}
+        group.update(range=block["range"], count=block["last_observation_row"] - first + 1)
+        above = block["labels_above_this_column"]
+        beside = block["labels_in_first_observation_row"]
+        # A model explicitly selected this block. Retain the original labels at
+        # their structural addresses, allowing time and treatment to switch roles.
+        if (any(c["text"] == group["series"] for c in above)
+                or any(c["text"] == group["category"] for c in beside)):
+            above, beside = beside, above
+        for field, cells in (("category", above), ("series", beside)):
+            exact = [c for c in cells if c["text"] == group[field]]
+            choices = exact or cells
+            if len(choices) == 1:
+                group[field+"_cell"] = choices[0]["cell"]
+            else:
+                raise _AggregateBoundsError("观测块的行列标签不唯一，请改用完整坐标候选")
+        normalized.append(group)
+    return dict(candidate, groups=normalized, header_rows=sorted(r for r in headers if r < min(starts)))
+
+
+def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
     """Validate model/user coordinates against real workbook bounds and headers."""
     if not isinstance(candidate, dict):
         raise WorkbookCandidateError("候选结构必须是对象")
-    allowed = {"sheet", "header_row", "data_start_row", "data_end_row",
-               "category_col", "series_col", "value_col", "value_cols", "unit", "reason"}
-    if allow_internal:
-        allowed.add("headers")
-    if set(candidate) - allowed:
-        raise WorkbookCandidateError("候选含非结构化字段，已拒绝模型数值/额外输出")
     sheet_name = candidate.get("sheet")
     sheet = next((s for s in sheets if s["sheet"] == sheet_name), None)
     if sheet is None:
         raise WorkbookCandidateError("候选工作表不存在")
+    unit = candidate.get("unit")
+    reason = candidate.get("reason")
+    if unit is not None and (not isinstance(unit, str) or len(unit) > 80):
+        raise WorkbookCandidateError("候选单位格式无效")
+    if not isinstance(reason, str) or len(reason) > 300:
+        raise WorkbookCandidateError("候选复核说明必须是 300 字符以内的字符串")
+    if candidate.get("mode") == "aggregate":
+        groups = candidate.get("groups")
+        if isinstance(groups, list) and any(isinstance(g, dict) and "block_id" in g for g in groups):
+            candidate = _expand_block_selection(candidate, sheet, blob)
+        return _check_aggregate(candidate, sheet)
+    allowed = {"sheet", "header_row", "header_rows", "data_start_row", "data_end_row",
+               "category_col", "series_col", "value_col", "value_cols", "unit", "reason",
+               "category_aliases", "series_aliases"}
+    if allow_internal:
+        allowed.add("headers")
+    if set(candidate) - allowed:
+        raise WorkbookCandidateError("候选含非结构化字段，已拒绝模型数值/额外输出")
     try:
-        header_row = candidate["header_row"]
+        header_rows = candidate.get("header_rows", [candidate.get("header_row")])
+        if (not isinstance(header_rows, list) or not header_rows
+                or any(type(r) is not int or r < 1 for r in header_rows)
+                or sorted(set(header_rows)) != header_rows):
+            raise ValueError
+        header_row = header_rows[-1]
+        if "header_row" in candidate and candidate["header_row"] != header_row:
+            raise ValueError
         start_row = candidate["data_start_row"]
         end_row = candidate["data_end_row"]
         if any(isinstance(x, bool) or not isinstance(x, int) for x in (header_row, start_row, end_row)):
@@ -250,21 +590,55 @@ def validate_candidate(candidate, sheets, allow_internal=False):
     if len(set(cols)) != len(cols):
         raise WorkbookCandidateError("类别、系列、数值列不能重叠或重复")
     header_map = {cell["cell"]: cell["text"] for row in sheet["preview"] for cell in row["cells"]}
-    header = lambda col: header_map.get("%s%d" % (get_column_letter(col), header_row), "")
+    if blob is not None:
+        # The AI context is budgeted, but user-confirmed / proposed coordinates
+        # are checked directly against the original sheet, including later headers.
+        wb = load_workbook(io.BytesIO(blob), read_only=True, data_only=False)
+        try:
+            chosen = set(header_rows)
+            for number, row in enumerate(wb[sheet_name].iter_rows(min_row=header_rows[0],
+                                         max_row=header_row, max_col=max(cols), values_only=True), header_rows[0]):
+                if number in chosen:
+                    for col in cols:
+                        raw = row[col - 1] if col <= len(row) else None
+                        address = f"{get_column_letter(col)}{number}"
+                        label = _display(raw)
+                        header_map[address] = (label if isinstance(raw, str) and not label.startswith("=")
+                                               and _mask_numeric_text(label) != "<numeric>" else "")
+        finally:
+            wb.close()
+    def header(col):
+        labels = [header_map.get(f"{get_column_letter(col)}{r}", "") for r in header_rows]
+        return " / ".join(dict.fromkeys(label for label in labels if label))
     cat_header = header(cat_col)
+    # An unlabeled category column can be identified by a textual inline label
+    # alongside the first numeric observation. Verify both in the original row.
+    inline_category = False
+    if not cat_header and blob is not None:
+        wb = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+        try:
+            first = next(wb[sheet_name].iter_rows(min_row=start_row, max_row=start_row,
+                                                  max_col=max(cols), values_only=True))
+            inline = first[cat_col-1]
+            if isinstance(inline, str) and inline.strip() and any(
+                    _number(first[col-1]) is not None for col in value_cols):
+                inline_category = True
+        finally:
+            wb.close()
     value_headers = {get_column_letter(col): header(col) for col in value_cols}
     series_header = header(ser_col) if ser_col is not None else None
-    if not cat_header or any(not name for name in value_headers.values()) or (ser_col is not None and not series_header):
-        raise WorkbookCandidateError("候选表头单元格为空或不在 AI 预览范围内")
+    if not wide and not unit and re.fullmatch(r"proportion|占比|比例", next(iter(value_headers.values())), re.I):
+        unit = "proportion"
+    if (not cat_header and not inline_category) or any(not name for name in value_headers.values()) or (ser_col is not None and not series_header):
+        raise WorkbookCandidateError("候选表头缺少可核实的列名")
     if cat_header == "<numeric>" or any(name == "<numeric>" for name in value_headers.values()):
         raise WorkbookCandidateError("候选类别/数值表头不可信")
-    unit = candidate.get("unit")
-    reason = candidate.get("reason")
-    if unit is not None and (not isinstance(unit, str) or len(unit) > 80):
-        raise WorkbookCandidateError("候选单位格式无效")
-    if not isinstance(reason, str) or len(reason) > 300:
-        raise WorkbookCandidateError("候选复核说明必须是 300 字符以内的字符串")
-    return {"sheet": sheet_name, "header_row": header_row,
+    aliases = {k: _aliases(candidate[k], k) for k in ("category_aliases", "series_aliases") if k in candidate}
+    if aliases and (("series_aliases" in aliases and not ser_col) or wide):
+        raise WorkbookCandidateError("显式长表映射需要类别、系列及单一数值列")
+    if "header_rows" in candidate:
+        aliases["header_rows"] = header_rows
+    return {**aliases, "sheet": sheet_name, "header_row": header_row,
             "data_start_row": start_row, "data_end_row": end_row,
             "category_col": get_column_letter(cat_col),
             "series_col": get_column_letter(ser_col) if ser_col else None,
@@ -299,13 +673,73 @@ def _number(value):
         return None
 
 
+def _aggregate_rows(ws, candidate):
+    # Read the bounded worksheet rectangle once, including any explicit label cells.
+    groups = candidate["groups"]
+    references = [range_boundaries(g[k]) for g in groups
+                  for k in ("range", "category_cell", "series_cell") if k in g]
+    left = min(r[0] for r in references)
+    top = min(min(r[1] for r in references), candidate["header_rows"][0])
+    values = list(ws.iter_rows(min_row=top, max_row=max(r[3] for r in references),
+                               min_col=left, max_col=max(r[2] for r in references), values_only=True))
+    rows = []
+    for group in groups:
+        col, first, _, last = range_boundaries(group["range"])
+        for row in candidate["header_rows"]:
+            sample_size = re.fullmatch(r"n\s*=\s*([0-9]{1,8})", _display(values[row-top][col-left]), re.I)
+            if sample_size and int(sample_size[1]) != group["count"]:
+                raise WorkbookCandidateError(f"{group['range']} 样本数与原表 n 表头不一致")
+        def observation(raw):
+            if isinstance(raw, str) and not re.fullmatch(
+                    r"[+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)"
+                    r"(?:[eE][+-]?[0-9]+)?%?", raw.strip()):
+                return None
+            return _number(raw)
+
+        numbers = [observation(values[r-top][col-left]) for r in range(first, last+1)]
+        usable = sum(x is not None for x in numbers)
+        operation = group["operation"]
+        reason = ""
+        value = None
+        if usable != group["count"]:
+            reason = "观测数不符，存在空值、非有限数值或缺失公式缓存"
+        else:
+            aggregate = {"mean": fmean, "median": median, "sum": sum, "count": len}[operation]
+            try:
+                value = aggregate(numbers)
+                if not math.isfinite(value):
+                    raise OverflowError
+            except OverflowError:
+                value, reason = None, "聚合结果超过有限数值范围"
+        labels = {}
+        for name in ("category", "series"):
+            cell = group.get(name+"_cell")
+            if cell:
+                x, y, _, _ = range_boundaries(cell)
+                labels[name] = _display(values[y-top][x-left])
+                if not labels[name]:
+                    reason = reason or "声明的类别或系列标签单元格为空"
+        rows.append({"category": group["category"], "series": group["series"], "unit": candidate.get("unit"),
+                     "source_category": labels.get("category"), "source_series": labels.get("series"),
+                     "value": value, "source_sheet": ws.title, "sample_count": usable,
+                     "source_cell": f"{ws.title}!{group['range']} ({operation}, n={usable})",
+                     "category_cell": group.get("category_cell"), "series_cell": group.get("series_cell"),
+                     "status": "review" if reason else "ready", "reason": reason})
+    return candidate, rows, all(r["status"] == "ready" for r in rows)
+
+
 def extract_standard_rows(blob, candidate, sheets):
-    candidate = validate_candidate(candidate, sheets, allow_internal=True)
+    candidate = validate_candidate(candidate, sheets, allow_internal=True, blob=blob)
     formulas, values = _open_pair(blob)
     rows, complete = [], True
     try:
         fws = formulas[candidate["sheet"]]
         vws = values[candidate["sheet"]]
+        if candidate.get("mode") == "aggregate":
+            return _aggregate_rows(vws, candidate)
+        categories = {v: k for k, v in candidate.get("category_aliases", {}).items()}
+        series_names = {v: k for k, v in candidate.get("series_aliases", {}).items()}
+        found_categories, found_series = set(), set()
         cat_col = column_index_from_string(candidate["category_col"])
         value_cols = ([column_index_from_string(c) for c in candidate["value_cols"]]
                       if candidate.get("value_cols") else
@@ -330,6 +764,10 @@ def extract_standard_rows(blob, candidate, sheets):
             if isinstance(cat_cell.value, str) and cat_cell.value.startswith("=") and cat_value is None:
                 category = ""
             series_long = _display(at(vrow, ser_col).value) if ser_col else ""
+            if (categories and category not in categories) or (series_names and series_long not in series_names):
+                continue
+            found_categories.add(category)
+            found_series.add(series_long)
             for value_col in value_cols:
                 value_cell = at(frow, value_col)
                 raw_value = at(vrow, value_col).value
@@ -357,7 +795,9 @@ def extract_standard_rows(blob, candidate, sheets):
                 if ser_col is not None and not series:
                     reason = reason or "系列为空"
                 complete = complete and not reason
-                rows.append({"category": category, "series": series, "value": value,
+                rows.append({"category": categories.get(category, category),
+                             "series": series_names.get(series, series), "value": value,
+                             "source_category": category, "source_series": series,
                              "unit": candidate["unit"], "source_sheet": candidate["sheet"],
                              "source_cell": "%s%d" % (get_column_letter(value_col), row_idx),
                              "category_cell": "%s%d" % (get_column_letter(cat_col), row_idx),
@@ -365,6 +805,8 @@ def extract_standard_rows(blob, candidate, sheets):
                                              if wide else ("%s%d" % (get_column_letter(ser_col), row_idx)
                                                            if ser_col else None)),
                              "status": "ready" if not reason else "review", "reason": reason})
+        if categories.keys() - found_categories or series_names.keys() - found_series:
+            raise WorkbookCandidateError("候选中的类别/系列别名在指定源表范围内没有精确匹配")
     finally:
         formulas.close()
         values.close()
@@ -377,66 +819,61 @@ def standard_csv(rows):
     out = _io.StringIO(newline="")
     writer = csv.writer(out)
     columns = ("category", "series", "value", "unit", "source_sheet", "source_cell",
-               "category_cell", "series_cell", "status", "reason")
+               "category_cell", "series_cell", "status", "reason", "source_category", "source_series")
     writer.writerow(list(columns))
     for row in rows:
         writer.writerow([row.get(k, "") if row.get(k) is not None else "" for k in columns])
     return out.getvalue()
 
 
-def _unsupported_request_parameter(error, parameter):
-    """Recognize explicit proxy rejections without treating arbitrary failures as fallback signals."""
-    text = str(error or "").casefold()
-    if parameter.casefold() not in text:
-        return False
-    return any(marker in text for marker in (
-        "unsupported", "not support", "does not support", "unknown parameter",
-        "unrecognized", "invalid parameter", "extra_forbidden", "not permitted",
-    ))
-
-
 def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                        chart_title="未知", chart_series=None, chart_types=None,
                        value_axis_title="未知"):
-    sheets = inspect_workbook(blob, chart_labels=chart_labels)
-    if provider_id and provider_id != CHART_AUDIT_PROVIDER:
-        raise WorkbookCandidateError("ChartAudit 工作簿定位固定使用 ecloud provider")
-    provider = providers.get_config(CHART_AUDIT_PROVIDER)
-    if not provider or provider.get("model") != CHART_AUDIT_MODEL:
-        raise WorkbookCandidateError("ecloud provider 模型配置不可用，请检查现有 provider 设置")
+    bar_labels = (set(chart_labels) | set(chart_series or [])
+                  if set(chart_types or ()) & {"bar", "grouped_bar"} else None)
+    sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels)
+    provider = providers.get_config(provider_id)
+    if not provider:
+        raise WorkbookCandidateError("所选供应商模型配置不可用")
     key = providers.get_api_key(provider["id"])
-    if not key:
+    if not key and provider["id"] != "codex-session":
         raise WorkbookCandidateError("AI 工作簿判断不可用：所选供应商尚未配置 API Key")
     messages = [{"role": "system", "content": "你是工作簿结构定位器。只输出符合用户 schema 的 JSON；不读数、不算数、不把任何数字作为标准值。"},
                 {"role": "user", "content": _prompt(
                     sheets, chart_labels, chart_unit, chart_title,
                     chart_series=chart_series, chart_types=chart_types,
                      value_axis_title=value_axis_title)}]
-    request_options = {
-        "thinking": {"type": "disabled"},
-        "response_format": {"type": "json_object"},
-    }
-    response = ai.chat(provider, key, messages, max_tokens=OUTPUT_MAX_TOKENS,
-                       **request_options)
-    if (not response.get("ok")
-            and _unsupported_request_parameter(response.get("error"), "response_format")):
-        # Some OpenAI-compatible proxies reject JSON mode. Retry at most once,
-        # retaining disabled thinking and the same bounded output budget; strict
-        # local parsing/schema validation below remains mandatory.
-        response = ai.chat(provider, key, messages, max_tokens=OUTPUT_MAX_TOKENS,
-                           thinking={"type": "disabled"})
+    try:
+        parsed = _request_structure(provider, key, messages)
+        return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series)
+    except WorkbookCandidateError as exc:
+        if bar_labels is None or not (isinstance(exc, _AggregateBoundsError) or "缺少可核实的列名" in str(exc)):
+            raise
+    # Send only the same masked input and fixed feedback. A rejected model response
+    # may itself contain sensitive text or fabricated numbers; never replay it.
+    feedback = ("上一次聚合候选未通过原表边界检查。优先改用 block_id 模式，仅选择下文 observation_blocks 里本表已列出的 ID。"
+                "不要附加或猜测单元格地址。若确实需要完整坐标："
+                "range 原样覆盖首尾观测行，count 等于末行减首行加一；header_rows 中最后一行必须在首行之前。"
+                "同一行上标签与观测值并排时，该行是观测行。需要消歧时返回多个候选及说明。重新输出完整纯结构 JSON。")
+    retry_messages = [messages[0], {"role": "user", "content": feedback + "\n" + messages[1]["content"]}]
+    corrected = _request_structure(provider, key, retry_messages)
+    return _validated_proposals(corrected, sheets, blob, chart_labels, chart_series)
+
+
+def _request_structure(provider, key, messages):
+    response = ai.structure_chat(provider, key, messages, OUTPUT_MAX_TOKENS)
     if not response.get("ok"):
         error = response.get("error")
         if not isinstance(error, str) or not error:
             error = "供应商不可用"
         # Provider messages are untrusted and can accidentally echo credentials.
-        safe_error = error.replace(key, "[已隐藏]")[:300]
-        if _unsupported_request_parameter(error, "thinking"):
+        safe_error = (error.replace(key, "[已隐藏]") if key else error)[:300]
+        if ai.unsupported_parameter(error, "thinking"):
             raise WorkbookCandidateError(
                 "ecloud 不支持禁用 thinking 参数，已安全停止；未切换到思考模式")
-        if _unsupported_request_parameter(error, "response_format"):
+        if ai.unsupported_parameter(error, "response_format"):
             raise WorkbookCandidateError(
-                "ecloud 不支持 JSON object response_format，且兼容回退未成功；未读取或猜测工作簿数值")
+                "所选供应商不支持 JSON object response_format，且兼容回退未成功；未读取或猜测工作簿数值")
         raise WorkbookCandidateError("AI 工作簿判断失败：%s" % safe_error)
     content = response.get("content")
     finish_reason = str(response.get("finish_reason") or "").casefold()
@@ -458,22 +895,37 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
         raise WorkbookCandidateError("AI review_reason 必须是 300 字符以内的字符串或 null")
     if len(parsed["candidates"]) > 5:
         raise WorkbookCandidateError("AI 返回候选过多，已拒绝；请缩小工作簿范围")
+    return parsed
+
+
+def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series):
     valid, rejected = [], []
     for raw in parsed["candidates"]:
         try:
-            candidate = validate_candidate(raw, sheets)
+            candidate = validate_candidate(raw, sheets, blob=blob)
+            for key, known in (("category_aliases", chart_labels), ("series_aliases", chart_series)):
+                if known and set(candidate.get(key, {})) - set(known):
+                    raise WorkbookCandidateError("别名包含图上没有的类别或系列")
+            for group in candidate.get("groups", []):
+                if ((chart_labels and group["category"] not in chart_labels)
+                        or (chart_series and group["series"] not in chart_series)):
+                    raise WorkbookCandidateError("重复观测的组标签与图上类别或系列不一致")
+            groups = candidate.get("groups")
+            if groups and (set(chart_labels or []) - {g["category"] for g in groups}
+                           or set(chart_series or []) - {g["series"] for g in groups}):
+                raise _AggregateBoundsError("单个聚合候选未覆盖整图；请将全部柱的观测块放入一个 groups 数组")
             if candidate not in valid:
                 valid.append(candidate)
         except WorkbookCandidateError as exc:
-            rejected.append(str(exc))
+            rejected.append(exc)
+    if rejected:
+        # Keep ambiguity visible: never use a subset of a mixed valid/invalid response.
+        error_type = (_AggregateBoundsError if all(isinstance(e, _AggregateBoundsError) for e in rejected)
+                      else WorkbookCandidateError)
+        raise error_type("AI 候选坐标校验失败，已拒绝全部建议：%s" % rejected[0])
     if not valid:
-        if rejected:
-            raise WorkbookCandidateError("AI 候选坐标校验失败，已拒绝建议：%s" % rejected[0])
         detail = parsed.get("review_reason")
         if not isinstance(detail, str) or not detail:
             detail = "AI 未找到可信数据区域"
         raise WorkbookCandidateError("需要人工复核：%s" % detail[:240])
-    if rejected:
-        # Invalid AI coordinates must never be silently mixed with valid proposals.
-        raise WorkbookCandidateError("AI 候选坐标校验失败，已拒绝全部建议：%s" % rejected[0])
     return sheets, valid, parsed.get("review_reason") if isinstance(parsed.get("review_reason"), str) else None
