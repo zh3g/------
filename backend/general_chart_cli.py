@@ -15,6 +15,7 @@ from .general_chart_workflow import extract_source_rows, propose_source_mapping
 def main():
     from run_local import load_model_key
     parser = argparse.ArgumentParser(description='裁剪所选子图，AI 读图，整理源表并比较')
+    parser.add_argument('--provider-id', help='已配置供应商 ID')
     parser.add_argument('--image', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--box', required=True, help='选中子图的归一化坐标，格式 x0,y0,x1,y1')
@@ -33,12 +34,14 @@ def main():
         parser.error('box 应为四个逗号分隔的数字')
     if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
         parser.error('box 应为 0 到 1 之间有效的 x0,y0,x1,y1')
+    from . import db
+    db.init_db()
     load_model_key()
     image_path, source_path = Path(args.image), Path(args.source)
     crop, provenance = _crop_chart_candidate(image_path.read_bytes(), image_path.name,
                                               {'id': 'selected', 'box': box, 'page': 1, 'sibling_boxes': []})
     enhanced, enhancement, _ = _enhance_crop_artifacts(crop, provenance['crop_artifact'])
-    chart = read_chart_direct(enhanced, chart_id='selected')
+    chart = read_chart_direct(enhanced, chart_id='selected', provider_id=args.provider_id)
     # Persist the image-only result before loading or proposing workbook data.
     output = Path(args.output) / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     output.mkdir(parents=True, exist_ok=False)
@@ -48,7 +51,7 @@ def main():
     (output / '图表.csv').write_text(chart_points_csv(chart), encoding='utf-8-sig')
     blob = source_path.read_bytes()
     try:
-        proposal = propose_source_mapping(blob, chart)
+        proposal = propose_source_mapping(blob, chart, provider_id=args.provider_id)
     except Exception as exc:
         proposal = {'error': str(exc), 'note': '使用命令行中人工确认的位置'}
     (output / 'AI源表建议.json').write_text(json.dumps(proposal, ensure_ascii=False, indent=2), encoding='utf-8')

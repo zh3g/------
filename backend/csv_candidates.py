@@ -21,8 +21,6 @@ MAX_COLS = 60
 PREVIEW_ROWS = 80
 PREVIEW_COLS = 24
 MAX_CANDIDATES = 5
-CHART_AUDIT_PROVIDER = "ecloud"
-CHART_AUDIT_MODEL = "deepseek-v4.1-flash"
 DELIMITERS = (",", "\t", ";")
 
 
@@ -105,7 +103,9 @@ def inspect_csv(blob, source_name="source.csv"):
 
 
 def _prompt(info, chart_labels=None, chart_unit=None):
+    from .workbook_candidates import masked_preview_rows
     context = {k: info[k] for k in ("encoding", "delimiter", "row_count", "max_column", "preview")}
+    context["preview"] = masked_preview_rows(info["preview"])
     return (
         "只识别最可能对应图表的 CSV 表头和数据区域，返回严格 JSON。预览中所有数字均已遮蔽；"
         "不得猜测、生成、计算或输出任何标准数值。只提表头行、类别/系列/数值列、单位和数据范围。"
@@ -205,8 +205,6 @@ def extract_standard_rows(blob, candidate, source_name="source.csv", info=None):
             reasons.append("数值为空或不是可读数字")
         if selected["unit"] is None:
             reasons.append("单位未知")
-        if selected["reason"]:
-            reasons.append(selected["reason"])
         reason = "；".join(dict.fromkeys(reasons))
         complete = complete and not reason
         rows.append({"category": category, "series": series, "value": raw if _number(raw) is not None else None, "numeric_value": _number(raw),
@@ -235,18 +233,18 @@ def standard_csv(rows):
 
 def propose_candidates(blob, chart_labels=None, chart_unit=None, source_name="source.csv", provider_id=None):
     info = inspect_csv(blob, source_name)
-    if provider_id and provider_id != CHART_AUDIT_PROVIDER:
-        raise CsvCandidateError("CSV 结构定位固定使用 ecloud provider")
-    provider = providers.get_config(CHART_AUDIT_PROVIDER)
-    if not provider or provider.get("model") != CHART_AUDIT_MODEL:
-        raise CsvCandidateError("ecloud provider 模型配置不可用")
+    provider = providers.get_config(provider_id)
+    if not provider:
+        raise CsvCandidateError("所选供应商模型配置不可用")
     key = providers.get_api_key(provider["id"])
     if not key:
         raise CsvCandidateError("AI CSV 判断不可用：所选供应商尚未配置 API Key")
-    response = ai.chat(provider, key, [{"role": "system", "content": "你只定位 CSV 结构，不输出或推断数值。"},
+    response = ai.structure_chat(provider, key, [{"role": "system", "content": "你只定位 CSV 结构，不输出或推断数值。"},
                                       {"role": "user", "content": _prompt(info, chart_labels, chart_unit)}], max_tokens=1400)
     if not response.get("ok"):
         raise CsvCandidateError("AI CSV 判断失败：%s" % (response.get("error") or "供应商不可用"))
+    if response.get("finish_reason") == "length":
+        raise CsvCandidateError("CSV 结构建议被截断，请重试")
     content = response.get("content", "")
     parsed = ai.extract_json(content)
     if parsed is None:

@@ -33,19 +33,23 @@ const providerLabel = computed(() => {
   return def ? '供应商：' + def.name : providers.value.length + ' 个供应商'
 })
 
+function decodeRoutePart(value) {
+  try { return decodeURIComponent(value) } catch { return '' }
+}
+
 function parseHash() {
   const raw = (window.location.hash || '').replace(/^#/, '')
   const m = /^\/audit\/([^/?#]+)(?:\?status=([a-z_]+))?/.exec(raw)
   const upload = /^\/chart-upload(?:\?history=([^&]+))?/.exec(raw)
   if (m) {
     route.name = 'audit'
-    route.id = decodeURIComponent(m[1])
+    route.id = decodeRoutePart(m[1])
     route.historyId = ''
     route.initialStatus = m[2] || 'queued'
   } else if (upload) {
     route.name = 'chart-upload'
     route.id = ''
-    route.historyId = upload[1] ? decodeURIComponent(upload[1]) : ''
+    route.historyId = upload[1] ? decodeRoutePart(upload[1]) : ''
   } else {
     route.name = 'home'
     route.id = ''
@@ -69,15 +73,14 @@ function openAudit({ id, status }) {
 }
 
 function openImageUpload(files) {
-  historyRecord.value = null
   imageUpload.value = files
   imageRunId.value++
 }
 
 function goHome() {
-  try { sessionStorage.removeItem('chartaudit.activeImage') } catch { /* storage unavailable */ }
-  historyRecord.value = null
   imageUpload.value = null
+  historyRecord.value = null
+  try { sessionStorage.removeItem('chartaudit.activeImage') } catch { /* storage unavailable */ }
   navigate('#/')
 }
 
@@ -135,10 +138,7 @@ async function openHistoryRecord(record) {
   try {
     historyRecord.value = await getHistoryRecord(record.id)
     if (!historyRecord.value?.imageBlob) throw new Error('原图文件缺失或浏览器已清理此记录')
-    imageUpload.value = null
-    imageRunId.value++
-    sessionStorage.setItem('chartaudit.activeImage', record.id)
-    navigate('#/')
+    navigate('#/chart-upload?history=' + encodeURIComponent(record.id))
   } catch (e) {
     historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}`
   }
@@ -147,6 +147,8 @@ async function openHistoryRecord(record) {
 async function removeHistory(id) {
   try {
     await deleteHistoryRecord(id)
+    if (id === historyRecord.value?.id || id === route.historyId || id === 'pdf-' + route.id ||
+        id === imageWorkflow.value?.historyId || id === sessionStorage.getItem('chartaudit.activeImage')) goHome()
     await refreshHistory()
   } catch (e) { historyError.value = `删除历史记录失败：${e.message || '存储不可用'}` }
 }
@@ -156,11 +158,7 @@ onMounted(() => {
   parseHash()
   try {
     const active = sessionStorage.getItem('chartaudit.activeImage')
-    if (active && route.name === 'home') {
-      getHistoryRecord(active).then(record => {
-        if (record?.imageBlob && route.name === 'home' && !imageUpload.value) historyRecord.value = record
-      }).catch(e => { historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}` })
-    }
+    if (active && route.name === 'home') navigate('#/chart-upload?history=' + encodeURIComponent(active))
   } catch { /* storage unavailable */ }
   restoreRecent()
   refreshHistory()
@@ -177,11 +175,16 @@ watch(
 )
 
 watch(() => route.historyId, async (id) => {
+  if (!id) {
+    if (route.name === 'chart-upload') historyRecord.value = null
+    return
+  }
   historyRecord.value = null
-  if (!id) return
   try {
-    historyRecord.value = await getHistoryRecord(id)
-    if (!historyRecord.value?.imageBlob) historyError.value = '此图片历史记录已被浏览器清理或无法读取。'
+    const record = await getHistoryRecord(id)
+    if (route.historyId !== id) return
+    historyRecord.value = record
+    if (!record?.imageBlob) historyError.value = '此图片历史记录已被浏览器清理或无法读取。'
     else historyError.value = ''
   } catch (e) { historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}` }
 }, { immediate: true })
@@ -285,7 +288,7 @@ watch(() => route.historyId, async (id) => {
           </div>
         </section>
 
-        <ChartUpload v-if="imageUpload || historyRecord" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" :history-record="historyRecord" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
+        <ChartUpload v-if="imageUpload" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
 
 
         <section v-if="recent.length" class="recent">

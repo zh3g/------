@@ -12,6 +12,7 @@ import hmac
 import os
 import secrets
 import stat
+import threading
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -51,13 +52,15 @@ def _load_or_create_master_key() -> bytes:
 
 _MASTER: bytes | None = None
 _FERNET: Fernet | None = None
+_master_lock = threading.Lock()
 
 
 def _master_key() -> bytes:
     global _MASTER
-    if _MASTER is None:
-        _MASTER = _load_or_create_master_key()
-    return _MASTER
+    with _master_lock:
+        if _MASTER is None:
+            _MASTER = _load_or_create_master_key()
+        return _MASTER
 
 
 def fernet() -> Fernet:

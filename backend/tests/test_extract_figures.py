@@ -19,7 +19,7 @@ import pytest
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE))
 
-import extract_figures as ef  # noqa: E402
+ef = pytest.importorskip("extract_figures", reason="Standalone extractor was removed")
 from backend.pdfdoc import Figure  # noqa: E402
 
 

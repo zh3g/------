@@ -793,6 +793,14 @@ def _save_region_artifacts(source_bytes, candidate_id, crop_png, preview_jpeg):
     }
 
 
+def _render_pdf_candidate_page(page):
+    """Use the same pixel coordinate system for detection, previews and crops."""
+    import pymupdf
+
+    scale = min(150 / 72, 2048 / max(1.0, page.rect.width, page.rect.height))
+    return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
+
+
 def _crop_chart_candidate(blob, filename, candidate):
     """Validate VLM geometry, pad/clamp a working copy, and return crop evidence."""
     import hashlib
@@ -821,8 +829,7 @@ def _crop_chart_candidate(blob, filename, candidate):
                 if page_value > len(document):
                     raise ValueError("PDF 页码超出范围：文档共 %d 页，请重新生成候选" % len(document))
                 page = document[page_value - 1]
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(150 / 72, 150 / 72),
-                                      colorspace=pymupdf.csRGB, alpha=False)
+                pix = _render_pdf_candidate_page(page)
                 image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         except ValueError:
             raise
@@ -933,10 +940,7 @@ def _register_routes(app):
             any_composite = False
             for page_index in range(min(page_count, 12)):
                 page = document[page_index]
-                page_max_points = max(float(page.rect.width), float(page.rect.height))
-                render_scale = min(150 / 72, 2048 / max(1.0, page_max_points))
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(render_scale, render_scale),
-                                      colorspace=pymupdf.csRGB, alpha=False)
+                pix = _render_pdf_candidate_page(page)
                 preview = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
                 image_buffer = BytesIO()
                 preview.save(image_buffer, format="PNG", optimize=True)
@@ -1000,12 +1004,11 @@ def _register_routes(app):
                     return _error("上传内容不是有效 PDF")
                 import pymupdf
                 payload = _detect_pdf_candidate_pages(
-                    blob, filename, request.form.get("provider_id") or "ecloud")
+                    blob, filename, request.form.get("provider_id") or None)
                 with pymupdf.open(stream=blob, filetype="pdf") as document:
                     for page_data in payload["pages"]:
                         page = document[page_data["page"] - 1]
-                        pix = page.get_pixmap(matrix=pymupdf.Matrix(100 / 72, 100 / 72),
-                                              colorspace=pymupdf.csRGB, alpha=False)
+                        pix = _render_pdf_candidate_page(page)
                         preview = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
                         siblings = [{"id": item["id"], "box": item["box"]}
                                     for item in page_data["candidates"]]
@@ -1029,7 +1032,7 @@ def _register_routes(app):
                 # a separate working copy for the requested candidate previews.
                 detection = vlm_subplot_detector.detect_subplots(
                     image_asset.original_bytes,
-                    provider_id=request.form.get("provider_id") or "ecloud",
+                    provider_id=request.form.get("provider_id") or None,
                 )
                 image = image_asset.open_working_copy().convert("RGB")
                 candidates = []
@@ -1090,7 +1093,7 @@ def _register_routes(app):
                 if source and source.filename and source.filename.lower().endswith(('.xlsx', '.xlsm')):
                     from .scatter_coverage import recommend_panel
                     try:
-                        payload['source_recommendation'] = recommend_panel(image_asset.original_bytes, source.read(), candidates)
+                        payload['source_recommendation'] = recommend_panel(image_asset.original_bytes, source.read(), candidates, provider_id=request.form.get('provider_id'))
                     except Exception:
                         app.logger.info('Unable to recommend a source-linked panel', exc_info=True)
                         payload['source_recommendation'] = {'panel_id': None, 'reason': '未能确定关联子图，请手动选择'}
@@ -1117,9 +1120,14 @@ def _register_routes(app):
             if not uploaded or not uploaded.filename:
                 return _error('请上传图表图片', 400)
             candidate = json.loads(request.form.get('candidate') or 'null')
-            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
-            enhanced, enhancement, _ = _enhance_crop_artifacts(crop, provenance['crop_artifact'])
-            data = read_chart_direct(enhanced, chart_id=str(candidate.get('id', 'chart')))
+            source_bytes = uploaded.read()
+            crop, provenance = _crop_chart_candidate(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            enhanced, enhancement, _ = _enhance_crop_artifacts(
+                crop, provenance['crop_artifact'],
+                source_pdf=source_bytes if provenance['pdf_page'] is not None else None,
+                pdf_page=provenance['pdf_page'], crop_box=provenance['crop_pixel_box'],
+                page_image_size=provenance['original_size'])
+            data = read_chart_direct(enhanced, chart_id=str(candidate.get('id', 'chart')), provider_id=request.form.get('provider_id'))
             return jsonify({'chart': data, 'chart_csv': chart_points_csv(data), 'crop_size': provenance['crop_size'], 'enhancement': enhancement})
         except VLMChartReaderError as exc:
             return jsonify({'error': str(exc), 'code': exc.code}), 422
@@ -1137,7 +1145,7 @@ def _register_routes(app):
             if not source:
                 return _error('请上传 XLSX 源表', 400)
             chart = json.loads(request.form.get('chart') or '{}')
-            return jsonify(propose_source_mapping(source.read(), chart))
+            return jsonify(propose_source_mapping(source.read(), chart, provider_id=request.form.get('provider_id')))
         except (ValueError, TypeError, KeyError) as exc:
             return _error(str(exc), 422)
         except Exception:
@@ -1280,6 +1288,53 @@ def _register_routes(app):
             app.logger.exception('pie aggregation compare failed')
             return _error('聚合比较失败，请检查规则和工作表', 422)
 
+    @app.post("/api/chart-upload/line/sheets")
+    def chart_line_sheets():
+        from io import BytesIO
+        from openpyxl import load_workbook
+        try:
+            source = request.files.get('source')
+            if not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                return _error('请选择 XLSX 源表', 400)
+            data = source.read(config.MAX_SOURCE_BYTES + 1)
+            if len(data) > config.MAX_SOURCE_BYTES:
+                return _error('源表文件过大', 413)
+            book = load_workbook(BytesIO(data), read_only=True, data_only=False)
+            try:
+                return jsonify({'sheets':book.sheetnames[:100]})
+            finally:
+                book.close()
+        except Exception:
+            app.logger.exception('line workbook listing failed')
+            return _error('无法读取 XLSX 工作表', 422)
+
+    @app.post("/api/chart-upload/line/run")
+    def chart_line_run():
+        from . import line_chart
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source or not source.filename.lower().endswith(('.xlsx','.xlsm')):
+                return _error('请上传图片及对应的 XLSX 源表', 400)
+            image_bytes=uploaded.read(config.MAX_UPLOAD_BYTES+1)
+            source_bytes=source.read(config.MAX_SOURCE_BYTES+1)
+            if len(image_bytes)>config.MAX_UPLOAD_BYTES or len(source_bytes)>config.MAX_SOURCE_BYTES:
+                return _error('输入文件过大', 413)
+            candidate=json.loads(request.form.get('candidate') or 'null')
+            crop,provenance=_crop_chart_candidate(image_bytes,_safe_name(uploaded.filename,'figure.png'),candidate)
+            # Image inference is completed before workbook structure is inspected.
+            image_rule=line_chart.image_rules(crop)
+            selected_sheet=(request.form.get('sheet') or '').strip()
+            table_rule=line_chart.source_rules(source_bytes,image_rule,selected_sheet)
+            result=line_chart.run(crop,source_bytes,image_rule,table_rule,candidate['id'])
+            result.update({'crop_size':provenance['crop_size'],'crop_preview_data_url':provenance['crop_preview_data_url'],
+                           'crop_artifact':provenance['crop_artifact']})
+            return jsonify(result)
+        except (ValueError,KeyError,TypeError,json.JSONDecodeError) as exc:
+            return _error('折线图核验失败：'+str(exc),422)
+        except Exception:
+            app.logger.exception('line chart analysis failed')
+            return _error('折线图核验失败，请检查图片、源表及模型配置',422)
+
     @app.post("/api/chart-upload/scatter/rules")
     def chart_scatter_rules():
         from .scatter_coverage import propose_image_rules, propose_source_rules
@@ -1289,8 +1344,8 @@ def _register_routes(app):
                 return _error('请上传图片和对应的 XLSX 源表', 400)
             candidate = json.loads(request.form.get('candidate') or 'null')
             crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
-            image_rule = propose_image_rules(crop)
-            source_rule = propose_source_rules(source.read(), image_rule)
+            image_rule = propose_image_rules(crop, provider_id=request.form.get('provider_id'))
+            source_rule = propose_source_rules(source.read(), image_rule, provider_id=request.form.get('provider_id'))
             return jsonify({'image_rule': image_rule, 'source_rule': source_rule,
                             'crop_size': provenance['crop_size']})
         except (ValueError, KeyError, TypeError) as exc:
@@ -1401,9 +1456,10 @@ def _register_routes(app):
             source_name = _safe_name(source.filename, "source.csv") if xlsx_bytes is not None else None
             chart_id = "p%s-%s" % (provenance.get("pdf_page") or 1,
                                     provenance.get("candidate_id") or "selected")
-            result = analyze_structured(reader_input_bytes, xlsx_bytes, "ecloud",
+            result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                       **({"chart_snapshot": request.form["chart_snapshot"]} if request.form.get("chart_snapshot") else {}),
                                         **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
             if isinstance(result.get("chart", {}).get("image_input"), dict):
                 result["chart"]["image_input"].update({
@@ -1476,7 +1532,7 @@ def _register_routes(app):
             source_blob = source.read() if source and source.filename else None
             source_name = _safe_name(source.filename, "source.csv") if source_blob is not None else None
             result = analyze_structured(scratch.getvalue(), source_blob,
-                                        request.form.get("provider_id") or "ecloud",
+                                        request.form.get("provider_id") or None,
                                         chart_id=chart_id, **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
             if isinstance(result.get("chart", {}).get("image_input"), dict):
                 result["chart"]["image_input"]["source_asset_id"] = metadata["asset_id"]
@@ -1514,7 +1570,7 @@ def _register_routes(app):
         except json.JSONDecodeError:
             return _error("candidate 不是合法 JSON")
         try:
-            return jsonify(analyze_structured(image.read(), source.read(), "ecloud", candidate,
+            return jsonify(analyze_structured(image.read(), source.read(), request.form.get("provider_id"), candidate,
                                              source_name=_safe_name(source.filename, "source.csv")))
         except VLMChartReaderError as exc:
             status = 503 if exc.code in {"missing_api_key", "provider_unavailable", "model_unavailable", "quota_exceeded"} else 422
@@ -1594,6 +1650,19 @@ def _register_routes(app):
         except providers.ProviderError as exc:
             return _error(str(exc), 400)
         return jsonify({"provider": provider}), 201
+
+    @app.put("/api/providers/<provider_id>")
+    def update_provider(provider_id):
+        denied = _require_admin()
+        if denied:
+            return denied
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return _error("需要 JSON 请求体")
+        try:
+            return jsonify({"provider": providers.update_provider(provider_id, payload)})
+        except providers.ProviderError as exc:
+            return _error(str(exc), 400)
 
     @app.delete("/api/providers/<provider_id>")
     def remove_provider(provider_id):

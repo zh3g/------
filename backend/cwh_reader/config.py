@@ -25,6 +25,7 @@ class AIConfig:
     api_key: str
     base_url: str
     model: str
+    provider_id: str | None = None
 
 
 def _parse_env_file(env_path: Path) -> dict[str, str]:

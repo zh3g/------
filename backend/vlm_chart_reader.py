@@ -1,4 +1,4 @@
-"""Read one already-cropped chart with the configured ecloud vision model.
+"""Read one already-cropped chart with the selected vision model.
 
 This is a service-only module: it neither reads a source workbook nor exposes an
 HTTP route. Model output is treated as an untrusted proposal and validated by
@@ -116,6 +116,8 @@ def _prompt(chart_id: str) -> str:
         "没有直接印出的数值时 value=null、value_source=unknown，绝不能在模型侧估算数值。"
         "此时尽量返回柱顶/折线点在裁剪图中的归一化位置 position（左上为 0,0，右下为 1,1），"
         "以及数值轴方向 value_axis、刻度 scale 和至少两个刻度值与其归一化坐标 ticks；"
+        "竖向柱图无论数值是否直接标注，都记录全部可见纵轴刻度。axis.bar_layout 填 ordinary/grouped/stacked/unknown。"
+        "只有能看到各柱共用的底边与标注刻度对齐时，才把该刻度值记录为 axis.baseline_value，否则填 null。"
         "scale 只在确认线性时填 linear，对数或其他非线性分别填 log/other，不确定填 unknown。"
         "如果类别或系列不清晰，填未知并设 status=review、说明原因；"
         "如果数值未直接印出但点位、线性轴方向和刻度明确，value=null 时仍可标 recognized，Python 将据几何换算；"
@@ -144,11 +146,11 @@ def _model_failure(response: dict[str, Any]) -> VLMChartReaderError:
     if re.search(r"(?:HTTP\s*)?429\b|quota|rate.?limit|too many requests", detail, re.I):
         return VLMChartReaderError("quota_exceeded", "视觉模型额度或频率限制，请稍后重试")
     if "未配置 API Key" in detail:
-        return VLMChartReaderError("missing_api_key", "ecloud 尚未配置 API Key")
-    return VLMChartReaderError("model_unavailable", "视觉模型调用失败，请检查 ecloud 配置或稍后重试")
+        return VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
+    return VLMChartReaderError("model_unavailable", "视觉模型调用失败，请检查供应商配置或稍后重试")
 
 
-def read_chart(image_bytes: bytes, *, chart_id: str = "chart-1") -> list[dict[str, Any]]:
+def read_chart(image_bytes: bytes, *, chart_id: str = "chart-1", provider_id=None) -> list[dict[str, Any]]:
     """Read a single cropped chart and return schema-validated point records.
 
     ``chart_id`` is a caller-supplied stable identifier, not a value inferred by
@@ -161,18 +163,18 @@ def read_chart(image_bytes: bytes, *, chart_id: str = "chart-1") -> list[dict[st
     png_bytes = _safe_image_png(image_bytes)
 
     try:
-        provider = providers.get_config(providers.BUILTIN_ID)
+        provider = providers.get_config(provider_id)
         if not provider:
-            raise VLMChartReaderError("provider_unavailable", "ecloud provider 配置不可用")
+            raise VLMChartReaderError("provider_unavailable", "所选供应商配置不可用")
         # Use the existing provider/key loading path; never accept a key from the
         # caller, environment override, request body, or model output.
         api_key = providers.get_api_key(provider["id"])
     except VLMChartReaderError:
         raise
     except Exception:
-        raise VLMChartReaderError("provider_unavailable", "ecloud provider 配置不可用") from None
-    if not api_key:
-        raise VLMChartReaderError("missing_api_key", "ecloud 尚未配置 API Key")
+        raise VLMChartReaderError("provider_unavailable", "所选供应商配置不可用") from None
+    if not api_key and provider["id"] != "codex-session":
+        raise VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
 
     messages = [
         {"role": "system", "content": "你是严谨的图表读数器。只读取图像证据；不确定就标未知并要求复核。严格遵循用户指定 JSON schema。"},
@@ -201,7 +203,7 @@ def read_chart(image_bytes: bytes, *, chart_id: str = "chart-1") -> list[dict[st
     if _is_refusal(content):
         raise VLMChartReaderError("model_refused", "视觉模型拒绝处理该图像")
     try:
-        payload = json.loads(content)
+        payload = ai.model_object(content)
     except (json.JSONDecodeError, TypeError, ValueError):
         raise VLMChartReaderError("invalid_json", "视觉模型未返回严格 JSON，结果已拒绝") from None
     if (not isinstance(payload, dict) or set(payload) != {"readings"}

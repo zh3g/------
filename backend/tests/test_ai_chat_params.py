@@ -58,6 +58,28 @@ def test_default_chat_payload_is_unchanged():
     }
 
 
+def test_local_entry_loads_profile_without_changing_ecloud(monkeypatch, tmp_path):
+    import run_local
+    from backend import config, providers
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(providers, "_local_config", None)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "providers.sqlite3")
+    providers.db.init_db()
+    for name in ("AI_KEY", "API_KEY", "BASE_URL", "MODEL", "VLM_API_KEY", "VLM_BASE_URL", "VLM_MODEL"):
+        monkeypatch.delenv("CHARTAUDIT_" + name, raising=False)
+    (tmp_path / ".env.local").write_text("CHARTAUDIT_API_KEY=test-local\nCHARTAUDIT_VLM_MODEL=vision\n"
+                                        "CHARTAUDIT_BASE_URL=https://example.invalid/v1\n", encoding="utf8")
+    assert providers.get_config(None)["id"] == "ecloud"
+    assert not providers.get_config("ecloud")["has_key"]
+    run_local.load_model_key()
+    provider = providers.get_config(None)
+    assert provider["model"] == "vision" and provider["base_url"] == "https://example.invalid/v1"
+    assert providers.get_api_key(provider["id"]) == "test-local"
+    assert not providers.get_config("ecloud")["has_key"]
+    assert "test-local" not in str(providers.list_public())
+
+
 def test_explicit_thinking_and_json_mode_are_added_only_when_requested():
     assert _chat_payload(thinking={"type": "disabled"},
                          response_format={"type": "json_object"}) == {

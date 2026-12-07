@@ -10,7 +10,6 @@ import json
 import math
 import csv
 import io
-import re
 
 from . import ai, providers
 from .vlm_chart_reader import VLMChartReaderError, _model_failure, _safe_image_png
@@ -23,44 +22,60 @@ class GeneralChartError(ValueError):
     pass
 
 
-def read_chart_direct(image_bytes: bytes, *, chart_id="chart"):
-    """Read only the image; the model supplies values and their provenance."""
-    provider = providers.get_config(providers.BUILTIN_ID)
-    key = providers.get_api_key(providers.BUILTIN_ID) if provider else None
+def read_chart_direct(image_bytes: bytes, *, chart_id="chart", provider_id=None):
+    """Transcribe printed labels and calculate unlabelled values from image geometry."""
+    provider = providers.get_config(provider_id)
+    key = providers.get_api_key(provider["id"]) if provider else None
     if not provider or not key:
-        raise VLMChartReaderError("missing_api_key", "ecloud 尚未配置 API Key")
-    prompt = ("只看这张图，将所有可见的数据整理为JSON。不要使用外部数据或猜测不清楚的值。"
-              "若用坐标估算，先辨认刻度及间隔，以柱顶或数据点中心为准，在相邻刻度之间按位置插值；"
-              "气泡图应看圆心，不能把圆边缘、网格边界当成数据值。逐项单独估计，不要全部取最近刻度。"
-              "图上印出的数字标为printed，根据图形位置估计的数字标为estimated，无法读出用unknown和null。"
-              "只输出JSON：{\"chart_type\":\"图表类型\",\"points\":[{\"category\":\"类别\","
-              "\"series\":\"系列或空字符串\",\"value\":数字或null,\"unit\":\"单位或空字符串\","
-              "\"value_source\":\"printed|estimated|unknown\"}]}。每个可见数据项一条。")
+        raise VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
+    prompt = ("只观察裁剪图。转录图表类型、分类和系列、单位、图上印出的数值。"
+              "无印刷数值时只报告归一化点位及可见数值轴刻度，由 Python 换算，勿估读数值。"
+              "坐标相对整幅输入图，左上角(0,0)，右下角(1,1)，气泡取圆心，柱取柱顶。"
+              '返回 JSON {"chart_type":"图表类型","numeric_axis":{"axis":"x 或 y","scale":"linear 或 log 或 unknown",'
+              '"ticks":[{"coordinate":归一化数值轴坐标,"value":印刷刻度}]},"points":[{"category":"横轴类别",'
+              '"series":"系列名","unit":"单位","value_source":"printed 或 axis_position 或 unknown",'
+              '"confidence":0到1或null,"value":直接印出的数字或null,"position":{"x":横坐标,"y":纵坐标}}]}。'
+              "每个可见点一项，不确定就填 unknown。")
     response = ai.chat(provider, key, [{"role": "user", "content": [
         {"type": "text", "text": prompt}, ai.image_part(_safe_image_png(image_bytes))]}],
         max_tokens=8000, timeout=180, compact=True)
     if not response.get("ok"):
         raise _model_failure(response)
-    raw = (response.get("content") or "").strip()
-    raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.I)
+    if response.get("finish_reason") == "length":
+        raise VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
+    raw = response.get("content") or ""
+    if len(raw) > MAX_RESPONSE_CHARS:
+        raise VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
     try:
-        data = json.loads(raw)
+        data = ai.model_object(raw)
         if not isinstance(data, dict) or not isinstance(data.get("chart_type"), str) or not isinstance(data.get("points"), list) or len(data["points"]) > MAX_POINTS:
             raise ValueError("JSON结构无效")
         for point in data["points"]:
-            if not isinstance(point, dict) or not isinstance(point.get("category"), str) or point.get("value_source") not in {"printed", "estimated", "unknown"}:
+            if isinstance(point, dict) and _finite(point.get("category")):
+                point["category"] = str(point["category"])
+            if not isinstance(point, dict) or not isinstance(point.get("category"), str) or point.get("value_source") not in {"printed", "estimated", "axis_position", "unknown"}:
                 raise ValueError("数据点格式无效")
-            value = point.get("value")
-            if value is not None and not _finite(value):
-                raise ValueError("数值无效")
-            if point["value_source"] == "unknown":
-                point["value"] = None
-            elif value is None:
-                raise ValueError("缺少数值")
+            method = point["value_source"]
+            value = point.get("value") if method == "printed" else None
+            reason = None
+            if method in {"axis_position", "estimated"}:
+                value, reason = _calibrate_position(point.get("position"), data.get("numeric_axis"))
+                method = "estimated" if value is not None else "unknown"
+            if not _finite(value):
+                value, method = None, "unknown"
+            if point.get("status") == "review" or not point["category"].strip():
+                value, method = None, "unknown"
+                reason = point.get("review_reason") or "标签或读数尚未确认"
+            point.update(value=value, value_source=method, status="review" if value is None else "recognized")
+            if not _unit(point.get("confidence")):
+                point["confidence"] = None
+            if reason:
+                point["review_reason"] = reason
             for field in ("series", "unit"):
+                if point.get(field) is None:
+                    point[field] = ""
                 if not isinstance(point.get(field, ""), str):
                     raise ValueError("文本字段无效")
-                point.setdefault(field, "")
         data["chart_id"] = chart_id
         return data
     except (ValueError, TypeError, KeyError) as exc:
@@ -69,11 +84,13 @@ def read_chart_direct(image_bytes: bytes, *, chart_id="chart"):
 
 def chart_points_csv(data):
     output = io.StringIO(newline="")
-    fields = ["chart_id", "chart_type", "category", "series", "value", "unit", "value_source"]
+    fields = ["chart_id", "chart_type", "category", "series", "value", "unit", "value_source", "confidence", "status", "x_ratio", "y_ratio"]
     writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     for point in data["points"]:
-        writer.writerow({**point, "chart_id": data["chart_id"], "chart_type": data["chart_type"]})
+        position = point.get("position") if isinstance(point.get("position"), dict) else {}
+        writer.writerow({**point, "chart_id": data["chart_id"], "chart_type": data["chart_type"],
+                         "x_ratio": position.get("x"), "y_ratio": position.get("y")})
     return output.getvalue()
 
 
@@ -103,10 +120,14 @@ def _prompt(chart_id: str) -> str:
 
 def _calibrate_position(position, numeric_axis):
     """Calibrate only inside a verified linear tick span; never extrapolate."""
+    if not isinstance(numeric_axis, dict) or numeric_axis.get("axis") not in ("x", "y"):
+        return None, "缺少数值轴"
     ticks = numeric_axis.get("ticks")
     if numeric_axis.get("scale") != "linear" or not isinstance(ticks, list) or len(ticks) < 2:
         return None, "至少需要两个可验证的线性数值刻度"
-    if position is None:
+    if any(not isinstance(t, dict) or not _unit(t.get("coordinate")) or not _finite(t.get("value")) for t in ticks):
+        return None, "刻度坐标或数值无效"
+    if not isinstance(position, dict) or not _unit(position.get(numeric_axis["axis"])):
         return None, "缺少可靠的数据点中心坐标"
     axis = numeric_axis["axis"]
     coordinates = [float(t["coordinate"]) for t in ticks]
@@ -213,12 +234,12 @@ def _unit(value):
     return _finite(value) and 0 <= float(value) <= 1
 
 
-def read_categorical_bubble(image_bytes: bytes, *, chart_id="C"):
+def read_categorical_bubble(image_bytes: bytes, *, chart_id="C", provider_id=None):
     png = _safe_image_png(image_bytes)
-    provider = providers.get_config(providers.BUILTIN_ID)
-    key = providers.get_api_key(providers.BUILTIN_ID) if provider else None
+    provider = providers.get_config(provider_id)
+    key = providers.get_api_key(provider["id"]) if provider else None
     if not provider or not key:
-        raise VLMChartReaderError("missing_api_key", "ecloud 尚未配置 API Key")
+        raise VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
     response = ai.chat(provider, key, [
         {"role": "system", "content": "你是严谨的科研图表视觉读取助手。只报告图像可见事实，绝不猜测外部标准值。"},
         {"role": "user", "content": [
@@ -227,10 +248,12 @@ def read_categorical_bubble(image_bytes: bytes, *, chart_id="C"):
     ], max_tokens=8000, timeout=180, compact=True)
     if not response.get("ok"):
         raise _model_failure(response)
+    if response.get("finish_reason") == "length":
+        raise VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
     text = response.get("content") or ""
     if len(text) > MAX_RESPONSE_CHARS:
         raise VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
     try:
-        return _validate(json.loads(text), chart_id)
+        return _validate(ai.model_object(text), chart_id)
     except (ValueError, TypeError, KeyError) as exc:
         raise VLMChartReaderError("invalid_response", "分类气泡图读数无效：" + type(exc).__name__) from None

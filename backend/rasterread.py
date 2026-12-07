@@ -258,7 +258,7 @@ def _ocr_tick_values(arr: np.ndarray, frame: Frame):
     tight gutter crop is too small, fall back to a full-image OCR ladder.
     """
     try:
-        from .ocr_engine import _engine
+        from .ocr_engine import recognize
     except Exception:
         return []
     h, w = arr.shape[:2]
@@ -274,8 +274,7 @@ def _ocr_tick_values(arr: np.ndarray, frame: Frame):
             crop = np.asarray(Image.fromarray(crop).resize(
                 ((x1 - x0) * scale, (y1 - y0) * scale), Image.BILINEAR))
         try:
-            engine = _engine()
-            results, _ = engine(np.ascontiguousarray(crop[:, :, ::-1]))
+            results, _ = recognize(crop[:, :, ::-1])
         except Exception:
             results = None
         for points, text, confidence in results or []:
@@ -300,10 +299,8 @@ def _ocr_tick_values(arr: np.ndarray, frame: Frame):
 def _ocr_full_image_ladder(arr: np.ndarray, frame: Frame):
     """OCR the whole figure once; keep the longest numeric value ladder."""
     try:
-        from .ocr_engine import _engine
-        engine = _engine()
-        results, _ = engine(np.ascontiguousarray(
-            (arr * 255).astype(np.uint8)[:, :, ::-1]))
+        from .ocr_engine import recognize
+        results, _ = recognize((arr * 255).astype(np.uint8)[:, :, ::-1])
     except Exception:
         return []
     found = []

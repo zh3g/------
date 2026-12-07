@@ -36,6 +36,7 @@ CHART_CSV_COLUMNS = [
     "confidence",
     "review_status",
     "note",
+    "axis_id",
 ]
 
 CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助手。
@@ -44,14 +45,16 @@ CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助�
 核心原则（必须严格遵守）：
 1. 若图上直接印出了数据标签数字，优先使用 value_source="printed_label" 并给出准确的 printed_value。
 2. 若图上没有印出数值标签，不要凭空编造数字！请给出 y_axis.ticks（列出纵轴上**所有可见的主刻度**及其在整张图中的纵向比例位置 y_ratio，精确到 4 位小数，0=图像最顶部，1=图像最底部）；若横轴也是连续数值刻度（如散点图或折线图），请同时给出 x_axis.ticks（scale="linear"，x_ratio 为 0=图像最左端，1=图像最右端）。每个数据点请给出其在**整张图中的像素位置比例** position_x_ratio（0..1）和 position_y_ratio（0..1）（注意：是图像比例坐标，不要填成坐标轴数值！），设置 value_source="axis_position" 和 printed_value=null，由 Python 计算数值。
-3. 对于带误差棒的柱状图，position_y_ratio 请尽量指向柱体顶边本身（而非误差棒顶端）。
+3. 对于带误差棒的柱状图，position_y_ratio 指向柱体顶边。即使有直接标注，也请记录所有可见纵轴刻度。仅当各柱共用的底边清楚地与一个有标注的刻度对齐时，记录该刻度值为 y_axis.baseline_value，否则填 null。
 4. 任何看不清、有遮挡、对数轴无法确定、复合图未拆分或图例与柱子颜色无法对应的数据点，必须标记 value_source="unknown"、review_status="review"、confidence="low"，绝不猜测数值。
 5. 按层次读取横轴文字。若每个大组横跨数根柱，且相同子标签在每个大组里重复，把大组作为 category、重复子标签作为 series，一柱一条。纵轴名称写入 y_label，单位写入 y_unit。真正的单系列且无图例时 series 留空。分组可来自下层横轴文字，legend 只列图上实际可见的图例。
-6. 只返回严格合法的单个 JSON 对象，不要包含额外解释文字。"""
+6. 若同一个裁剪图包含多组并排的独立纵轴，请返回 y_axes 对象，用图上对应的标识作为键。每轴分别记录 x_ratio（纵轴脊线相对整张图的横坐标）、scale、baseline_value 和全部 ticks。每条数据点附 axis_id。单一纵轴只填 y_axis。
+7. 对每个横轴类别逐系列枚举全部可见柱子，包括空心白柱和接近基线的短柱。只返回单个 JSON 对象。"""
 
 CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{panel_id}），按如下 JSON 结构输出：
 {{
   "panel_id": "{panel_id}",
+  "panel_label": "图上实际印刷的面板字母（如 C）；没有则留空，不能用文件名推测",
   "chart_type": "bar | grouped_bar | stacked_bar | line | scatter | other",
   "title": "图标题或空字符串",
   "x_label": "横轴标签或空字符串",
@@ -66,6 +69,7 @@ CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{pane
   }},
   "y_axis": {{
     "scale": "linear | log | unknown",
+    "baseline_value": null,
     "ticks": [
       {{"value": 100.0, "y_ratio": 0.1250}},
       {{"value": 50.0, "y_ratio": 0.4875}},
@@ -73,6 +77,7 @@ CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{pane
     ]
   }},
   "categories": ["类别1", "类别2"],
+  "y_axes": {{}},
   "series": ["系列1"],
   "legend": [
     {{"series": "系列1", "color_or_marker": "蓝色柱/圆形"}}
@@ -81,6 +86,7 @@ CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{pane
     {{
       "category": "类别1",
       "series": "系列1",
+      "axis_id": "",
       "value_source": "printed_label | axis_position | unknown",
       "printed_value": null,
       "position_x_ratio": 0.2500,
@@ -118,6 +124,9 @@ def calibrate_linear_y_axis(y_axis: dict[str, Any] | None) -> dict[str, Any]:
 
     ratios = np.array([p[0] for p in valid_ticks], dtype=float)
     values = np.array([p[1] for p in valid_ticks], dtype=float)
+    order = np.argsort(ratios)
+    if np.any(np.diff(ratios[order]) <= 0) or np.any(np.diff(values[order]) >= 0):
+        return {"valid": False, "reason": "纵轴刻度须严格单调且位置不能重复", "slope": None, "intercept": None}
     if np.ptp(ratios) < 1e-4 or np.ptp(values) <= 0.0:
         return {"valid": False, "reason": "纵轴刻度位置或数值无跨度，无法标定", "slope": None, "intercept": None}
 
@@ -155,6 +164,8 @@ def calibrate_linear_y_axis(y_axis: dict[str, Any] | None) -> dict[str, Any]:
         "slope": slope,
         "intercept": intercept,
         "tick_count": len(valid_ticks),
+        "min_ratio": float(ratios.min()),
+        "max_ratio": float(ratios.max()),
         "max_rel_residual": round(max_rel_res, 6),
     }
 
@@ -442,6 +453,22 @@ def _refine_ticks_with_cv(
             if len(aligned) == len(sorted_parsed):
                 candidates = aligned
 
+    # Plot-relative coordinates use the same affine frame for ticks and tips.
+    # Anchor both ends only when the model describes the full plot and each
+    # intermediate numeric tick agrees with an actual mark.
+    if not candidates and len(sorted_parsed) <= len(sorted_tick_ys):
+        ratios = np.array([t[2] for t in sorted_parsed])
+        values = np.array([t[1] for t in sorted_parsed])
+        if (ratios[0] <= .12 and ratios[-1] >= .94 and np.all(np.diff(ratios) > 0)
+                and values[0] > values[-1]):
+            top, bottom = sorted_tick_ys[0], sorted_tick_ys[-1]
+            expected = top + (bottom-top)*(values[0]-values)/(values[0]-values[-1])
+            found = [min(sorted_tick_ys, key=lambda y: abs(y-target)) for target in expected]
+            fitted = np.polyval(np.polyfit(ratios, found, 1), ratios)
+            if (max(abs(expected-found)) <= max(3, .015*height)
+                    and max(abs(fitted-found)) <= .04*height):
+                candidates = [(*item, y) for item, y in zip(sorted_parsed, found)]
+
     if not candidates:
         # Match each VLM tick to nearest CV tick within 5% of image height
         tol_px = 0.05 * height
@@ -475,139 +502,367 @@ def _refine_ticks_with_cv(
     refined = 0
     for t_dict, _val, old_ratio, best_y in sorted_by_val:
         t_dict["vlm_y_ratio"] = round(old_ratio, 4)
-        t_dict["y_ratio"] = round(float(best_y) / float(height), 4)
+        t_dict["y_ratio"] = round(float(best_y) / float(height), 7)
         refined += 1
     return refined
 
 
-def _detect_bar_top_y(
-    img: np.ndarray,
-    x_px: int,
-    y_baseline: int,
-    vlm_y_px: int,
-) -> float | None:
-    """Locate a horizontal bar edge spanning both shoulders of the bar.
+def _bar_axes(gray):
+    """Find left spines whose foot has a right-going baseline and visible ticks."""
+    h, w = gray.shape
+    dark = (gray < 185).astype(np.uint8)
+    vertical = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((max(12, h // 5), 1), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(vertical, connectivity=8)
+    axes = []
+    for left, top, width, height, _ in stats[1:]:
+        if width > max(6, w // 100) or left < 4:
+            continue
+        x = int(left + (width - 1) // 2)
+        foot = min(h - 1, int(top + height - 1))
+        # A real left axis has empty space to its left and extends across the plot to its right.
+        lines = []
+        for y in range(max(0, foot - 8), min(h, foot + 3)):
+            if not dark[y, x]:
+                continue
+            gaps = np.flatnonzero(~dark[y, x:].astype(bool))
+            run = int(gaps[0]) if gaps.size else w - x
+            # Keep the observation window wider than the tick projecting to the
+            # left, including after crop enhancement has enlarged the image.
+            window = max(32, w // 24)
+            if run >= max(18, w // 10) and dark[y, max(0, x-window):x-4].mean() < .65:
+                lines.append((run, y))
+        if not lines:
+            continue
+        run, ybase = max(lines)
+        baseline = np.mean([y for length, y in lines if length >= .85 * run and abs(y-ybase) <= 2])
+        # Ticks must actually reach the spine; isolated tick-label glyphs do not.
+        a = max(0, int(top) - 2)
+        mask = np.all(dark[a:int(baseline)+2, x-4:x] != 0, axis=1)
+        indices = np.flatnonzero(mask) + a
+        groups = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+        ticks = [float(g.mean()) for g in groups if 0 < len(g) <= max(5, h // 100)]
+        if len(ticks) < 2:
+            continue
+        if abs(baseline - ticks[-1]) <= 3:
+            ticks[-1] = float(baseline)
+        axes.append(dict(ok=True, x_spine=x, y_baseline=float(baseline),
+                         y_top_spine=int(top), tick_ys=ticks, x_plot_span=(x, x + run - 1)))
+    accepted = []
+    for axis in sorted(axes, key=lambda a: a["x_spine"]):
+        if not accepted or axis["x_spine"] > accepted[-1]["x_plot_span"][1]:
+            accepted.append(axis)
+    if not accepted:
+        legacy = _detect_axes_and_ticks(gray)
+        if legacy.get("ok"):
+            accepted.append(legacy)
+    return accepted
 
-    Detect the sides low in the bar where dots and whiskers rarely cover
-    them. Use the same geometric test for outlined and solid rectangles.
-    """
+
+def _bar_centers(points, width):
+    """Use repeated, regularly spaced groups to disambiguate adjacent narrow bars."""
+    centers = {}
+    groups = {}
+    for i, pt in enumerate(points):
+        x = parse_ratio(pt.get("position_x_ratio"))
+        if x is None or not 0 <= x <= 1:
+            continue
+        centers[i] = x * (width - 1)
+        groups.setdefault(pt.get("category"), []).append((pt.get("series"), i))
+    if len(groups) < 4:
+        return centers
+    ordered = sorted(groups.values(), key=lambda g: np.median([centers[i] for _, i in g]))
+    series = [s for s, _ in ordered[0]]
+    if len(series) < 2 or len(set(series)) != len(series) or any(
+        len(g) != len(series) or set(s for s, _ in g) != set(series) for g in ordered
+    ):
+        return centers
+    matrix = np.array([[centers[dict(g)[s]] for s in series] for g in ordered])
+    group_x = matrix.mean(axis=1)
+    index = np.arange(len(group_x))
+    pitch, _ = np.polyfit(index, group_x, 1)
+    if pitch <= 0:
+        return centers
+    offsets = np.mean(matrix - index[:, None] * pitch, axis=0)
+    ranks = np.argsort(np.argsort(offsets))
+    spacing, intercept = np.polyfit(ranks, offsets, 1)
+    predicted = index[:, None]*pitch + ranks*spacing + intercept
+    if spacing < 3 or np.max(abs(predicted-matrix)) > pitch*.25:
+        return centers
+    for row, group in enumerate(ordered):
+        for col, s in enumerate(series):
+            centers[dict(group)[s]] = predicted[row, col]
+    return centers
+
+
+def _align_bar_columns(img, detected, centers, points):
+    """Order plot-relative hints within each physical plot, measuring bar walls near its foot."""
+    if not centers or not detected:
+        return
+    ordered = sorted(centers, key=centers.get)
+    left = detected[0]["x_spine"]
+    right = detected[-1]["x_plot_span"][1]
+    if centers[ordered[0]] >= left and centers[ordered[-1]] <= right + 1:
+        return
+    # Separate adjacent plots at the largest breaks in the hinted positions.
+    gaps = np.diff([centers[i] for i in ordered])
+    splits = sorted(np.argsort(gaps)[-(len(detected)-1):]+1) if len(detected)>1 else []
+    if len(detected)>1 and (len(gaps)==0 or min(gaps[i-1] for i in splits) < 1.4*np.median(gaps)):
+        keys = [points[i].get("axis_id") for i in ordered]
+        splits = [j for j in range(1,len(keys)) if keys[j] != keys[j-1]]
+        if len(splits) != len(detected)-1:
+            return
+    for axis, indices in zip(detected, np.split(ordered, splits)):
+        if not len(indices):
+            continue
+        l, r = axis["x_plot_span"]
+        base = int(axis["y_baseline"])
+        strip = img[max(0,base-6):base-2,l:r].astype(float)
+        if not strip.size:
+            continue
+        signal = np.median(strip,axis=0)
+        strength = np.abs(np.diff(signal,axis=0)).max(axis=1)
+        edges = np.flatnonzero(strength >= 15)
+        groups = np.split(edges,np.flatnonzero(np.diff(edges)>2)+1)
+        walls = [l+np.average(g+.5,weights=strength[g]) for g in groups if g.size]
+        walls = [x for x in walls if x > l+3]
+        n = len(indices)
+        pitch = (r-l)/n
+        # Adjacent outlined bars share walls. Separate groups by their pitch.
+        categories = [points[i].get("category") for i in indices]
+        counts = [categories.count(c) for c in dict.fromkeys(categories)]
+        size = counts[0] if counts and len(set(counts)) == 1 else 1
+        if size == n:
+            size = 1
+        widths = np.diff(walls)
+        typical = widths[(widths > .36*pitch) & (widths < pitch)]
+        spacing = np.median(typical) if len(typical) else pitch
+        foreground = np.max(np.abs(signal-255),axis=1)>18
+        segments = np.split(np.flatnonzero(foreground),np.flatnonzero(np.diff(np.flatnonzero(foreground))>1)+1)
+        solid = [l+(g[0]+g[-1])/2 for g in segments if len(g)>=max(4,.28*pitch) and g[0]>2]
+        for j, index in enumerate(indices):
+            target = l+(j//size+.5)*size*pitch+(j%size-(size-1)/2)*spacing
+            if len(solid)==n:
+                centers[index]=solid[j]
+            else:
+                pairs = [(a+b)/2 for a,b in zip(walls,walls[1:]) if .34*pitch <= b-a <= 1.15*pitch]
+                nearest = min(pairs,key=lambda x:abs(x-target),default=target)
+                centers[index] = nearest if abs(nearest-target)<.42*pitch else target
+
+
+def _detect_bar_top_y(img, x_px, y_baseline, vlm_y_px):
+    """Locate the anti-aliased horizontal top, anchored to two persistent bar walls."""
     h, w = img.shape[:2]
-    expected_height = y_baseline - vlm_y_px
-    if expected_height < 8 or not 0 <= x_px < w:
+    base = min(h-1, int(round(y_baseline)))
+    if not 0 <= x_px < w or base < 3 or vlm_y_px > base + max(6, .015*h):
         return None
-    strip = img[max(0, y_baseline - max(8, expected_height // 3)):y_baseline - 3]
-    if not strip.size:
+    expected = max(2, base - vlm_y_px)
+    radius = max(10, round(.10*h))
+    start = max(1, vlm_y_px-radius)
+    stop = min(base-1, vlm_y_px+radius)
+    if stop <= start:
         return None
-    # A side has a sustained colour gradient across many rows. This also
-    # rejects faint vertical texture introduced by local contrast enhancement.
-    dx = np.max(np.abs(np.diff(strip.astype(np.int16), axis=1)), axis=2)
-    edge_pixels = np.flatnonzero(np.mean(dx >= 12, axis=0) >= 0.8)
-    groups = np.split(edge_pixels, np.flatnonzero(np.diff(edge_pixels) > 3) + 1)
-    edges = [int(round(g.mean() + 0.5)) for g in groups if g.size]
-    radius = max(8, round(h * 0.10))
-    y0, y1 = max(2, vlm_y_px - radius), min(y_baseline - 4, vlm_y_px + radius)
+    # Measure shoulders low down, including two rows on very short bars.
+    depth = min(max(2, expected//3), max(3, base//4))
+    search = min(w//3, max(16, w//6))
+    x0, x1 = max(0, x_px-search), min(w, x_px+search+1)
+    strip = img[base-depth:base, x0:x1].astype(np.float32)
+    dx = np.abs(np.diff(strip, axis=1)).max(axis=2)
+    strength = np.median(dx, axis=0)
+    edges = np.flatnonzero(strength >= 15)
+    groups = np.split(edges, np.flatnonzero(np.diff(edges) > 2) + 1)
+    walls = [float(np.average(g+.5, weights=strength[g]))+x0 for g in groups if g.size]
     best = None
-    for left, right in zip(edges, edges[1:]):
-        width = right - left
-        if width < 6 or width > w / 3:
+    for left, right in zip(walls, walls[1:]):
+        width = right-left
+        if width < 4 or width > w/3 or abs(x_px-(left+right)/2) > width*.64:
             continue
-        mid = (left + right) / 2
-        if abs(mid - x_px) > width * 0.75:
+        # Both shoulders must change. The center can contain dots and error bars.
+        l = int(np.ceil(left+max(.7,width*.055)))
+        r = int(np.floor(right-max(.7,width*.055)))
+        if r-l < 2:
             continue
-        inset = max(1, width // 12)
-        interior = img[y0 - 2:y1 + 3, left + inset:right - inset].astype(np.int16)
-        if interior.shape[0] < 5 or interior.shape[1] < 4:
-            continue
-        delta = np.max(np.abs(interior[4:] - interior[:-4]), axis=2)
-        third = max(1, delta.shape[1] // 3)
-        left_vote = (delta[:, :third] >= 15).mean(axis=1)
-        right_vote = (delta[:, -third:] >= 15).mean(axis=1)
-        coverage = np.minimum(left_vote, right_vote)
-        for idx in np.flatnonzero(coverage >= 0.60):
-            y = int(idx) + y0
-            strength = np.median(delta[idx]) / 255.0
-            score = (coverage[idx] + 0.25 * strength - 0.22 * abs(mid - x_px) / width
-                     - 0.16 * abs(y - vlm_y_px) / radius)
+        shoulder = max(1, int(round((r-l+1)*.24)))
+        cols = np.r_[l:l+shoulder, r-shoulder+1:r+1]
+        pixels = img[start-1:base, cols].astype(float)
+        bg = np.median(pixels[:max(1,min(6, len(pixels)//4))], axis=0)
+        # Row evidence is the weaker shoulder, in the colour channel with greatest contrast.
+        contrast = np.abs(pixels-bg).max(axis=2)
+        profile = np.minimum(np.median(contrast[:,:shoulder],axis=1),
+                             np.median(contrast[:,shoulder:],axis=1))
+        interior = float(np.median(profile[-depth:]))
+        # Filled top: subpixel half-contrast boundary. Outlined top: line center.
+        threshold = max(18, interior*.50)
+        visible = profile >= threshold
+        for j in np.flatnonzero(visible & ~np.r_[False,visible[:-1]]):
+            y = start-1+int(j)
+            if j == 0 or y > stop:
+                continue
+            lw, rw = int(round(left))-x0, int(round(right))-x0
+            wall_strip = img[y:base, x0:x1].astype(np.int16)
+            # Measure both sides on the same position throughout the bar, tolerating AA.
+            wall_support = []
+            wall_onsets = []
+            for col in (lw, rw):
+                patch = wall_strip[:,max(0,col-2):col+3]
+                gradients = np.abs(np.diff(patch,axis=1)).max(axis=(1,2))
+                wall_support.append(np.mean(gradients >= 12))
+                above = img[max(0,y-6):max(0,y-1), x0+max(0,col-2):x0+col+3].astype(np.int16)
+                if above.size:
+                    prior_edges = np.abs(np.diff(above, axis=1)).max(axis=(1,2))
+                    wall_onsets.append(1 - np.mean(prior_edges >= 12))
+            if min(wall_support) < .78:
+                continue
+            if interior < 18:
+                # A white bar needs an unbroken dark outline, not a whisker cap.
+                if j+1 >= len(profile):
+                    continue
+                end = j
+                while end+1 < len(profile) and profile[end+1] >= threshold:
+                    end += 1
+                if end-j > max(4, h//150):
+                    continue
+                top = start-1 + np.average(np.arange(j,end+1),weights=profile[j:end+1])
+            else:
+                if np.mean(visible[j:]) < .86:
+                    continue
+                # Dark outline can be much stronger than its fill; use outline center.
+                if profile[j:min(j+3,len(profile))].max() > max(38,interior*1.6):
+                    idx = np.arange(j,min(j+3,len(profile)))
+                    weights = np.maximum(0, profile[idx]-interior)
+                    top = start-1+np.average(idx,weights=weights)
+                else:
+                    top = y-1 + (threshold-profile[j-1]) / (profile[j]-profile[j-1])
+                if width >= 16:
+                    # Two overlaid round markers sometimes cover both shoulders.
+                    # Their upper arcs do not span the central half of the bar.
+                    margin = max(1, (r-l)//4)
+                    core = img[start-1:base, l+margin:r-margin+1].astype(float)
+                    paper = np.median(core[:max(1,min(6,len(core)//4))], axis=0)
+                    signal = np.median(np.abs(core-paper).max(axis=2), axis=1)
+                    local = signal[j:min(len(signal),j+max(4,int(width*.3)))]
+                    if len(local) and local[0] < threshold and np.any(local >= threshold):
+                        k = j + int(np.flatnonzero(local >= threshold)[0])
+                        top = start-2+k + (threshold-signal[k-1])/(signal[k]-signal[k-1])
+            if base-top < 1.5:
+                continue
+            # Penalize shoulders starting below the first body edge (e.g. a lower cap).
+            score = (min(wall_support) + .65 * max(wall_onsets, default=0)
+                     - .18*abs(top-vlm_y_px)/radius - .25*abs(x_px-(left+right)/2)/width)
             if best is None or score > best[0]:
-                best = (score, float(y))
-    return best[1] if best else None
+                best = (score, float(top))
+    return best[1] if best is not None else None
 
 
-def refine_bar_y_ratios_with_cv(
-    image_path: str | Path,
-    chart_data: dict[str, Any],
-) -> dict[str, Any]:
-    """Refine linear y-axis ticks and bar-top ``position_y_ratio`` using OpenCV pixels."""
-    chart_type = str(chart_data.get("chart_type") or "").strip().lower()
-    y_axis = chart_data.get("y_axis") or {}
-    scale = str(y_axis.get("scale") or "unknown").strip().lower()
-    if chart_type not in ("bar", "grouped_bar") or scale != "linear":
-        info = {"applied": False, "reason": f"跳过 CV 精修（chart_type={chart_type}, scale={scale}）"}
-        chart_data["cv_refinement"] = info
+def _named_axes(payload):
+    axes = payload.get("y_axes") or {}
+    if isinstance(axes, list):
+        return {str(a["axis_id"]): a for a in axes}
+    return axes
+
+
+def refine_bar_y_ratios_with_cv(image_path, chart_data):
+    """Refine image-only positions with the local spine and linear ticks for each bar."""
+    chart_type = chart_data.get("chart_type")
+    main = chart_data.get("y_axis") or {}
+    named = _named_axes(chart_data)
+    info = {"applied": False}
+    chart_data["cv_refinement"] = info
+    if chart_type not in ("bar", "grouped_bar") or not any(
+        a.get("scale") == "linear" for a in list(named.values())+[main]
+    ):
+        info["reason"] = "非线性纵轴或非柱状图"
         return info
-
     img = _imread_unicode(Path(image_path))
     h, w = img.shape[:2]
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    axes = _detect_axes_and_ticks(gray)
-    if not axes.get("ok"):
-        info = {"applied": False, "reason": str(axes.get("reason") or "未检测到坐标轴")}
-        chart_data["cv_refinement"] = info
+    detected = _bar_axes(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    info["image_size"] = {"width": w, "height": h}
+    if not detected:
+        info["reason"] = "未检测到坐标轴"
         return info
-
-    ticks_refined = _refine_ticks_with_cv(y_axis, axes, h)
-    y_baseline = int(axes["y_baseline"])
-
-    points_refined = 0
-    points_skipped = 0
-    for pt in chart_data.get("points") or []:
-        if not isinstance(pt, dict):
+    points = chart_data.get("points") or []
+    centers = _bar_centers(points, w)
+    _align_bar_columns(img, detected, centers, points)
+    # An implicit shared scale can be split only when its ticks can actually be
+    # paired on each sub-axis. Never invent additional tick values.
+    implicit = len(detected) > 1 and not named
+    if implicit:
+        from copy import deepcopy
+        named = {f"axis_{i+1}": deepcopy(main) for i in range(len(detected))}
+        chart_data["y_axes"] = named
+    keys = list(named) or [""]
+    def position(key):
+        anchor = parse_ratio(named[key].get("x_ratio"))
+        if anchor is not None:
+            return anchor*(w-1)
+        group = [centers[i] for i,p in enumerate(points) if i in centers and p.get("axis_id")==key]
+        return min(group) if group else float("inf")
+    if named:
+        keys.sort(key=position)
+    bindings = {}
+    transforms = {}
+    ticks_refined = 0
+    if len(keys) == len(detected):
+        for key, a in zip(keys, detected):
+            axis = named[key] if named else main
+            bindings[key] = a
+            if axis.get("scale") == "linear":
+                n_ticks = _refine_ticks_with_cv(axis, a, h)
+                ticks_refined += n_ticks
+                snapped = [t for t in axis["ticks"] if "vlm_y_ratio" in t]
+                if len(snapped) >= 2:
+                    old = [t["vlm_y_ratio"] for t in snapped]
+                    new = [t["y_ratio"] for t in snapped]
+                    if np.ptp(old) > .02:
+                        transforms[key] = np.polyfit(old, new, 1)
+                if implicit and n_ticks < 2:
+                    axis["scale"] = "unknown"
+                if n_ticks and axis.get("baseline_value") is None:
+                    for tick in axis["ticks"]:
+                        if "vlm_y_ratio" in tick and abs(tick["y_ratio"] * h - a["y_baseline"]) <= 1:
+                            axis["baseline_value"] = parse_number(tick["value"])
+                            break
+    points_refined = skipped = 0
+    for i, pt in enumerate(points):
+        if i not in centers:
+            if pt.get("value_source") == "axis_position":
+                skipped += 1
             continue
-        if str(pt.get("value_source") or "").strip().lower() != "axis_position":
+        x = round(centers[i])
+        options = [key for key,a in bindings.items() if a["x_spine"] < x <= a["x_plot_span"][1]+1]
+        key = options[-1] if options else pt.get("axis_id","")
+        if named and key in named:
+            pt["axis_id"] = key
+        if pt.get("value_source") != "axis_position" or parse_number(pt.get("printed_value")) is not None:
             continue
-        if parse_number(pt.get("printed_value")) is not None:
-            continue
-        xr = parse_ratio(pt.get("position_x_ratio"))
         yr = parse_ratio(pt.get("position_y_ratio"))
-        if xr is None or yr is None or not (0.0 <= xr <= 1.0) or not (0.0 <= yr <= 1.0):
-            points_skipped += 1
+        axis = named.get(key, main)
+        if yr is None or not 0 <= yr <= 1 or key not in bindings or axis.get("scale") != "linear":
+            skipped += 1
             continue
-
-        pt["vlm_position_y_ratio"] = round(yr, 4)
-        x_px = int(round(xr * (w - 1)))
-        vlm_y_px = int(round(yr * h))
-        y_top = _detect_bar_top_y(img, x_px, y_baseline, vlm_y_px)
-        if y_top is None:
-            points_skipped += 1
+        pt["vlm_position_y_ratio"] = yr
+        if key in transforms:
+            yr = float(np.polyval(transforms[key], yr))
+            if abs(yr - pt["vlm_position_y_ratio"]) > .02:
+                pt["position_y_ratio"] = yr
+        y = _detect_bar_top_y(img, x, bindings[key]["y_baseline"], round(yr*h))
+        if y is None:
+            skipped += 1
             continue
-
-        cv_ratio = round(float(y_top) / float(h), 4)
-        pt["cv_position_y_ratio"] = cv_ratio
-        if abs(cv_ratio - yr) <= 0.08:
-            pt["position_y_ratio"] = cv_ratio
-            old_note = str(pt.get("note") or "").strip()
-            suffix = f"CV 精修柱顶比例 {yr:.4f}->{cv_ratio:.4f}"
-            pt["note"] = f"{old_note}; {suffix}" if old_note else suffix
-            points_refined += 1
-        else:
-            old_note = str(pt.get("note") or "").strip()
-            suffix = f"柱体边缘 {cv_ratio:.4f} 与模型位置 {yr:.4f} 偏差过大，需复核"
+        ratio = round(y/h, 7)
+        if abs(ratio-yr) > .08:
             pt["review_status"] = "review"
-            pt["note"] = f"{old_note}; {suffix}" if old_note else suffix
-            points_skipped += 1
-
-    info = {
-        "applied": True,
-        "image_size": {"width": w, "height": h},
-        "y_baseline_px": y_baseline,
-        "x_spine_px": axes["x_spine"],
-        "detected_ticks_count": len(axes.get("tick_ys") or []),
-        "ticks_refined": ticks_refined,
-        "points_refined": points_refined,
-        "points_skipped": points_skipped,
-    }
-    chart_data["cv_refinement"] = info
+            skipped += 1
+            continue
+        pt["cv_position_y_ratio"] = ratio
+        pt["position_y_ratio"] = ratio
+        pt["note"] = "; ".join(filter(None, [pt.get("note"), f"CV 精修柱顶比例 {yr:.4f}->{ratio:.4f}"]))
+        points_refined += 1
+    first = detected[0]
+    info.update(applied=True, axes=bindings, y_baseline_px=first["y_baseline"],
+                x_spine_px=first["x_spine"], detected_ticks_count=len(first["tick_ys"]),
+                ticks_refined=ticks_refined, points_refined=points_refined, points_skipped=skipped)
     return info
+
 
 
 def _refine_x_ticks_with_cv(
@@ -1055,8 +1310,22 @@ def _validate_chart(payload: Any) -> None:
         axis = payload.get(name)
         if axis is not None and (not isinstance(axis, dict) or not isinstance(axis.get("ticks", []), list)):
             raise ValueError(f"{name} 应为包含 ticks 数组的坐标轴对象")
+    axes = payload.get("y_axes")
+    if axes is not None:
+        if not isinstance(axes, (dict, list)):
+            raise ValueError("y_axes 应为坐标轴映射或数组")
+        items = axes.items() if isinstance(axes, dict) else (
+            (a.get("axis_id") if isinstance(a, dict) else None, a) for a in axes
+        )
+        seen = set()
+        for name, axis in items:
+            if not isinstance(name, str) or not name.strip() or name in seen:
+                raise ValueError("每根纵轴必须具有唯一非空 axis_id")
+            if not isinstance(axis, dict) or not isinstance(axis.get("ticks"), list):
+                raise ValueError("y_axes 中每个纵轴必须提供 ticks 数组")
+            seen.add(name)
     for point in payload["points"]:
-        for field in ("category", "series", "panel_id", "value_source", "confidence", "review_status"):
+        for field in ("category", "series", "panel_id", "axis_id", "value_source", "confidence", "review_status"):
             if isinstance(point.get(field), (list, dict)):
                 raise ValueError(f"数据点的 {field} 格式错误")
 
@@ -1076,7 +1345,8 @@ def chart_json_to_csv(
     _validate_chart(payload)
     default_panel = str(payload.get("panel_id") or "panel_1").strip() or "panel_1"
     unit = unit_text(payload.get("y_unit"))
-    calibration = calibrate_linear_y_axis(payload.get("y_axis"))
+    default_calibration = calibrate_linear_y_axis(payload.get("y_axis"))
+    calibrations = {key: calibrate_linear_y_axis(axis) for key, axis in _named_axes(payload).items()}
     x_calibration = calibrate_linear_x_axis(payload.get("x_axis"))
     points = payload.get("points") or []
 
@@ -1086,6 +1356,13 @@ def chart_json_to_csv(
 
     normalized_points = []
     for pt in points:
+        axis_id = str(pt.get("axis_id") or "")
+        unresolved = {"valid": False, "reason": "未能确认目标纵轴"}
+        if calibrations:
+            calibration = calibrations.get(axis_id, unresolved)
+        else:
+            main_id = str((payload.get("y_axis") or {}).get("axis_id") or "main")
+            calibration = default_calibration if axis_id in ("", main_id) else unresolved
         panel_id = str(pt.get("panel_id") or default_panel).strip() or default_panel
         category = str(pt["category"]).strip() if pt.get("category") is not None else ""
         series = str(pt["series"]).strip() if pt.get("series") is not None else ""
@@ -1132,6 +1409,9 @@ def chart_json_to_csv(
             elif not calibration.get("valid"):
                 review_status = "review"
                 note_parts.append(str(calibration.get("reason") or "纵轴未能标定"))
+            elif not calibration["min_ratio"] <= pos_ratio <= calibration["max_ratio"]:
+                review_status = "review"
+                note_parts.append("点位超出可确认的刻度范围，未外推")
             else:
                 estimated = calibration["slope"] * pos_ratio + calibration["intercept"]
                 final_val = float(estimated)
@@ -1178,11 +1458,12 @@ def chart_json_to_csv(
                 "category": category,
                 "series": series,
                 "value": "" if final_val is None else f"{final_val:.15g}",
+                "axis_id": axis_id,
                 "x_value": "" if final_x_val is None else f"{final_x_val:.15g}",
                 "unit": point_unit,
                 "value_source": value_source,
                 "position_x_ratio": "" if pos_x_ratio is None else f"{pos_x_ratio:.6g}",
-                "position_y_ratio": "" if pos_ratio is None else f"{pos_ratio:.4f}",
+                "position_y_ratio": "" if pos_ratio is None else f"{pos_ratio:.8g}",
                 "confidence": confidence,
                 "review_status": review_status,
                 "note": "; ".join(p for p in note_parts if p),
@@ -1204,7 +1485,8 @@ def chart_json_to_csv(
         "total_points": len(rows),
         "ok_count": ok_count,
         "review_count": review_count,
-        "calibration": calibration,
+        "calibration": default_calibration,
+        "axis_calibrations": calibrations,
         "x_calibration": x_calibration,
     }
 

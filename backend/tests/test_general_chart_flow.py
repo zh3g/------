@@ -140,8 +140,9 @@ def test_image_only_model_input_and_csv_unknown(monkeypatch):
     monkeypatch.setattr(general_chart_reader.providers, 'get_api_key', lambda _: 'test-key')
     def fake_chat(provider, key, messages, **kwargs):
         captured['messages'] = messages
-        return {'ok': True, 'content': json.dumps({'chart_type': 'bar', 'points': [
-            {'category': 'A', 'value': 3.5, 'unit': 'mg', 'series': '', 'value_source': 'estimated'},
+        return {'ok': True, 'content': json.dumps({'chart_type': 'bar', 'numeric_axis': {'scale': 'linear', 'axis':'y',
+            'ticks': [{'value':0, 'coordinate':1}, {'value':10, 'coordinate':0}]}, 'points': [
+            {'category': 'A', 'value': 999, 'position': {'x':.2, 'y':.65}, 'unit':'mg', 'series':None, 'value_source':'axis_position'},
             {'category': 'B', 'value': None, 'unit': 'mg', 'series': '', 'value_source': 'unknown'},
         ]})}
     monkeypatch.setattr(general_chart_reader.ai, 'chat', fake_chat)
@@ -174,6 +175,39 @@ def test_long_table_matches_category_and_series():
     assert 'series_cell' in result['source_csv'] and 'B2' in result['source_csv']
 
 
+def test_numeric_categories_past_first_hundred_and_dimensionless_sheet(monkeypatch):
+    from backend import scatter_coverage
+    from zipfile import ZipFile
+    import re
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Category", "Value"])
+    wb.create_sheet("Empty")
+    for i in range(105):
+        ws.append([i, i + 10000])
+    original, rewritten = io.BytesIO(), io.BytesIO()
+    wb.save(original)
+    with ZipFile(original) as src, ZipFile(rewritten, "w") as dest:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename.startswith("xl/worksheets/sheet"):
+                data = re.sub(rb"<dimension [^>]*/>", b"", data)
+            dest.writestr(item, data)
+
+    def suggest(prompt, provider_id):
+        assert provider_id == "example"
+        assert "10004" not in prompt
+        return {"sheet": ws.title, "header_row": 1, "category_column": "A", "value_column": "B",
+                "series_column": None, "reason": "表头明确", "uncertain": False}
+    monkeypatch.setattr(scatter_coverage, "_model_json", suggest)
+    blob = rewritten.getvalue()
+    empty = next(s for s in scatter_coverage.workbook_preview(blob) if s["sheet"] == "Empty")
+    assert (empty["max_row"], empty["max_column"], empty["preview"]) == (0, 0, [])
+    result = propose_source_mapping(blob, {"points": [{"category": str(i)} for i in range(105)]}, "example")
+    assert result["selected_rows"] == list(range(2, 107))
+    assert extract_source_rows(blob, ws.title, 1, "A", "B", source_rows=[106])[0]["value"] == 10104
+
+
 def test_multiseries_score_counts_missing_and_extra():
     source = [{'category': 'A', 'series': 'control'}, {'category': 'A', 'series': 'treated'}]
     results = [{'category': 'A', 'series': 'control', 'status': '符合'},
@@ -194,7 +228,7 @@ def _proposal_workbook():
 def test_source_proposal_returns_valid_series_column_without_exposing_values(monkeypatch):
     from backend import scatter_coverage
     captured = {}
-    def fake_model_json(prompt):
+    def fake_model_json(prompt, provider_id=None):
         captured['prompt'] = prompt
         return {'sheet': 'Data', 'header_row': 1, 'category_column': 'A',
                 'series_column': 'B', 'value_column': 'C', 'reason': '系列表头', 'uncertain': False}
@@ -212,7 +246,7 @@ def test_source_proposal_returns_valid_series_column_without_exposing_values(mon
 
 def test_source_proposal_without_series_returns_empty_series_column(monkeypatch):
     from backend import scatter_coverage
-    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt: {
+    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt, provider_id=None: {
         'sheet': 'Data', 'header_row': 1, 'category_column': 'A', 'value_column': 'C',
         'series_column': None, 'reason': '单系列', 'uncertain': False})
 
@@ -224,7 +258,7 @@ def test_source_proposal_without_series_returns_empty_series_column(monkeypatch)
 @pytest.mark.parametrize('series_column', ['A', 'D', 'A1'])
 def test_source_proposal_rejects_conflicting_or_out_of_range_series_column(monkeypatch, series_column):
     from backend import scatter_coverage
-    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt: {
+    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt, provider_id=None: {
         'sheet': 'Data', 'header_row': 1, 'category_column': 'A', 'value_column': 'C',
         'series_column': series_column, 'reason': 'test', 'uncertain': False})
 
@@ -244,7 +278,7 @@ def _multiseries_proposal_workbook(duplicate_series_column=False):
 def test_missing_series_column_is_inferred_from_unique_masked_preview_match(monkeypatch):
     from backend import scatter_coverage
     captured = {}
-    def fake_model_json(prompt):
+    def fake_model_json(prompt, provider_id=None):
         captured['prompt'] = prompt
         return {'sheet': 'Data', 'header_row': 1, 'category_column': 'A', 'value_column': 'C',
                 'reason': '图例系列位于 B 列', 'uncertain': False}
@@ -258,7 +292,9 @@ def test_missing_series_column_is_inferred_from_unique_masked_preview_match(monk
     assert result['uncertain'] is False
     assert 'series_column' in captured['prompt'] and '必须包含' in captured['prompt']
     assert '987654' not in captured['prompt'] and '123456' not in captured['prompt']
-    assert 'Control' not in captured['prompt'] and 'Treatment' not in captured['prompt']
+    context = json.loads(captured['prompt'].split('\n')[-1])
+    assert context['series'] == ['Control', 'Treatment']
+    assert 'Control' not in str(context['sheets']) and 'Treatment' not in str(context['sheets'])
     assert '<masked>' in captured['prompt']
 
 
@@ -271,7 +307,7 @@ def test_prompt_redacts_preamble_and_body_text_but_keeps_detected_headers(monkey
     ws.append(['A', 'Treatment', 123456])
     output = io.BytesIO(); wb.save(output)
     captured = {}
-    def fake_model_json(prompt):
+    def fake_model_json(prompt, provider_id=None):
         captured['prompt'] = prompt
         return {'sheet': 'Data', 'header_row': 2, 'category_column': 'A', 'value_column': 'C',
                 'reason': 'test', 'uncertain': False}
@@ -284,7 +320,9 @@ def test_prompt_redacts_preamble_and_body_text_but_keeps_detected_headers(monkey
     assert result['series_column'] == 'B'
     assert 'Category' in captured['prompt'] and 'Series' in captured['prompt']
     assert 'Metadata' not in captured['prompt'] and 'PRIVATE NOTE' not in captured['prompt']
-    assert 'Control' not in captured['prompt'] and 'Treatment' not in captured['prompt']
+    context = json.loads(captured['prompt'].split('\n')[-1])
+    assert context['series'] == ['Control', 'Treatment']
+    assert 'Control' not in str(context['sheets']) and 'Treatment' not in str(context['sheets'])
     assert '987654' not in captured['prompt'] and '123456' not in captured['prompt']
 
 
@@ -294,7 +332,7 @@ def test_prompt_redacts_preamble_and_body_text_but_keeps_detected_headers(monkey
 ])
 def test_missing_series_column_without_unique_match_is_empty_and_uncertain(monkeypatch, duplicate_column, labels):
     from backend import scatter_coverage
-    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt: {
+    monkeypatch.setattr(scatter_coverage, '_model_json', lambda prompt, provider_id=None: {
         'sheet': 'Data', 'header_row': 1, 'category_column': 'A', 'value_column': 'C',
         'reason': '未给出系列列', 'uncertain': False})
     chart = {'points': [{'category': 'A', 'series': label, 'value': i}

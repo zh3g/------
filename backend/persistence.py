@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
+import threading
 import uuid
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request, send_file, url_for
 from . import config
+from .db import local_store
 
 blueprint = Blueprint("persistence", __name__)
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -20,13 +21,15 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 SETTING_KEYS = frozenset({"theme", "language", "providerId", "model", "tolerance", "autoSave", "provider_id", "audit_mode"})
 
 
-def _connect():
-    root = Path(config.DATA_DIR)
-    root.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(root / "persistence.sqlite3"), timeout=30)
-    db.execute("CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, record TEXT NOT NULL, image TEXT, source TEXT)")
-    db.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id=1), value TEXT NOT NULL)")
-    return db
+_write_lock = threading.Lock()
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, record TEXT NOT NULL, image TEXT, source TEXT);
+CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id=1), value TEXT NOT NULL);
+"""
+
+
+def _connect(write=False):
+    return local_store(Path(config.DATA_DIR) / "persistence.sqlite3", _SCHEMA, _write_lock, write=write)
 
 
 def _payload(row):
@@ -57,7 +60,7 @@ def history_record(record_id):
     request.max_form_memory_size = config.MAX_HISTORY_BYTES
     if not _valid_id(record_id):
         return jsonify(error="无效历史记录标识"), 400
-    with _connect() as db:
+    with _connect(write=request.method != "GET") as db:
         if request.method == "GET":
             row = db.execute("SELECT id, record, image, source FROM history WHERE id=?", (record_id,)).fetchone()
             return (jsonify(record=_payload(row)) if row else (jsonify(error="记录不存在"), 404))
@@ -127,7 +130,7 @@ def history_file(record_id, kind):
 
 @blueprint.route("/api/persistence/settings", methods=["GET", "PUT"])
 def settings():
-    with _connect() as db:
+    with _connect(write=request.method == "PUT") as db:
         if request.method == "GET":
             row = db.execute("SELECT value FROM settings WHERE id=1").fetchone()
             return jsonify(settings=json.loads(row[0]) if row else {})

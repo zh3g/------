@@ -225,13 +225,13 @@ def _structural_regions(arr, y_gaps=(), x_gaps=()):
 
 
 def _ocr_letters(arr, rect, y_gaps=()):
-    from .ocr_engine import _engine
+    from .ocr_engine import recognize
     x0, y0, x1, y1 = [int(v) for v in rect]
     sub = arr[max(0, y0):y1, max(0, x0):x1]
     if sub.size < 100:
         return []
     try:
-        results = _engine()(np.ascontiguousarray(sub[:, :, ::-1]))
+        results = recognize(sub[:, :, ::-1])
     except Exception:
         return []
     results = results[0] if isinstance(results, tuple) else results

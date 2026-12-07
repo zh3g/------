@@ -8,16 +8,19 @@ import re
 
 import numpy as np
 import cv2
+from flask import has_request_context, request
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from . import ai, providers
 from .vlm_chart_reader import _safe_image_png
-from .workbook_candidates import _mask_numeric_text
+from .workbook_candidates import _mask_numeric_text, masked_preview_rows, sheet_dimensions
 
 
-def _model_json(prompt, image=None):
-    provider = providers.get_config(providers.BUILTIN_ID)
+def _model_json(prompt, image=None, provider_id=None):
+    if provider_id is None and has_request_context():
+        provider_id = request.form.get('provider_id')
+    provider = providers.get_config(provider_id)
     if not provider:
         raise ValueError('视觉模型尚未配置')
     key = providers.get_api_key(provider['id'])
@@ -33,7 +36,7 @@ def _model_json(prompt, image=None):
     if text.startswith('```'):
         text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE)
     try:
-        data = json.loads(text)
+        data = ai.model_object(text)
     except (ValueError, TypeError):
         raise ValueError('模型返回的规则不是有效 JSON') from None
     if not isinstance(data, dict):
@@ -41,7 +44,7 @@ def _model_json(prompt, image=None):
     return data
 
 
-def propose_image_rules(image_bytes):
+def propose_image_rules(image_bytes, provider_id=None):
     """只向视觉模型提供裁剪图，源表不会用于识图。"""
     prompt = ('仅根据图片识别单张散点图的绘图区和线性坐标轴。'
               '返回严格JSON：{"plot_box":[左,上,右,下],"x_ticks":[{"pixel":像素,"value":数值}],'
@@ -50,7 +53,7 @@ def propose_image_rules(image_bytes):
               'plot_box和pixel均使用输入图片像素坐标，左上角为0,0，右下边界不包含。'
               '每轴至少返回两个清晰可见的刻度及其位置。图像不是线性散点图或刻度不清时返回 {"error":"原因"}。'
               '不要猜测文字或数字，不要使用外部数据。')
-    result = _model_json(prompt, image_bytes)
+    result = _model_json(prompt, image_bytes, provider_id=provider_id)
     if result.get('error'):
         raise ValueError('模型无法确定散点图规则：' + str(result['error'])[:200])
     if result.get('scale') != 'linear':
@@ -106,7 +109,7 @@ def refine_image_rules(image_bytes, rules):
         return found
 
     try:
-        x_ticks = read_ticks(image[y_axis + 2:min(height, y_axis + 35), :], 5, 0, y_axis + 2, 'x')
+        x_ticks = read_ticks(image[y_axis + 2:min(height, y_axis + max(16, round(height * .12))), :], 5, 0, y_axis + 2, 'x')
         y_ticks = read_ticks(image, 2, 0, 0, 'y')
     except Exception:
         return {**rules, 'position_check': '坐标刻度自动核验失败，请核对图上红框和刻度'}
@@ -126,9 +129,10 @@ def workbook_preview(blob):
     sheets = []
     try:
         for sheet in workbook.worksheets[:30]:
+            row_count, column_count = sheet_dimensions(sheet)
             preview = []
-            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(sheet.max_row, 8),
-                                                              max_col=min(sheet.max_column, 60)), start=1):
+            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(row_count, 8),
+                                                              max_col=min(column_count, 60)), start=1):
                 cells = []
                 for cell in row:
                     value = cell.value
@@ -138,34 +142,58 @@ def workbook_preview(blob):
                         shown = '<formula>'
                     elif isinstance(value, (int, float)) and not isinstance(value, bool):
                         shown = '<numeric>'
+                    elif re.fullmatch(r'\s*(?:fig(?:ure)?\.?\s*\d+[a-z]?|\d+(?:\.\d+)?\s*MOI|[*×x]?\s*10\s*\^\s*[-+]?\d+)\s*', str(value), re.I):
+                        # Figure identifiers, group labels and unit multipliers are
+                        # structural metadata, not numerical reference results.
+                        shown = str(value).strip()
                     else:
                         shown = _mask_numeric_text(str(value))
                     cells.append({'cell': cell.coordinate, 'text': shown})
                 if cells:
                     preview.append({'row': row_number, 'cells': cells})
-            sheets.append({'sheet': sheet.title, 'max_row': sheet.max_row,
-                           'max_column': sheet.max_column, 'preview': preview})
+            sheets.append({'sheet': sheet.title, 'max_row': row_count,
+                           'max_column': column_count, 'preview': preview})
     finally:
         workbook.close()
     return sheets
 
 
-def recommend_panel(image_bytes, blob, candidates):
-    context = {'sheets': workbook_preview(blob),
+def _masked_sheets(blob):
+    return [{**s, 'preview': masked_preview_rows(s['preview'])} for s in workbook_preview(blob)]
+
+
+def recommend_panel(image_bytes, blob, candidates, provider_id=None):
+    context = {'sheets': _masked_sheets(blob),
                'panels': [{'id': item['id'], 'label': item.get('label'), 'box': item['box'],
                            'chart_types': item.get('chart_types')} for item in candidates]}
-    prompt = ('参考图片中各子图的标题、坐标轴、标签和遮蔽数值的工作表预览，推荐与Excel最相关的子图。'
-              '只输出JSON {"panel_id":"候选id或null","reason":"简短证据"}。'
-              '不能确认时panel_id为null，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
-    result = _model_json(prompt, image_bytes)
+    prompt = ('参考图片中各子图的标题、坐标轴、标签和遮蔽数值的工作表预览，尽可能列出所有有结构证据的子图与Excel工作表关系。'
+              '只输出JSON {"panel_id":"默认推荐的候选id或null","reason":"总体证据",'
+              '"matches":[{"panel_id":"候选id","sheet":"实际工作表名称","range":"推荐区域或空",'
+              '"reason":"图表和表头依据","confidence":"高或中"}]}。同一子图可有多个候选工作表。'
+              '没有证据的不要猜，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
+    if provider_id is None:
+        result = _model_json(prompt, image_bytes)
+    else:
+        result = _model_json(prompt, image_bytes, provider_id=provider_id)
     valid_ids = {item['id'] for item in candidates}
     if result.get('panel_id') not in valid_ids:
         result['panel_id'] = None
-    return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300]}
+    valid_sheets = {item['sheet'] for item in context['sheets']}
+    matches=[]
+    for item in result.get('matches',[]) if isinstance(result.get('matches'),list) else []:
+        if not isinstance(item,dict) or item.get('panel_id') not in valid_ids or item.get('sheet') not in valid_sheets:
+            continue
+        matches.append({'panel_id':item['panel_id'],'sheet':item['sheet'],
+                        'range':str(item.get('range') or '')[:80], 'reason':str(item.get('reason') or '')[:300],
+                        'confidence':item.get('confidence') if item.get('confidence') in ('高','中','低') else '未评估'})
+        if len(matches)>=100: break
+    if result['panel_id'] is None and matches:
+        result['panel_id']=matches[0]['panel_id']
+    return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300], 'matches':matches}
 
 
-def propose_source_rules(blob, chart_rules):
-    context = {'x_title': chart_rules.get('x_title'), 'y_title': chart_rules.get('y_title'), 'sheets': workbook_preview(blob)}
+def propose_source_rules(blob, chart_rules, provider_id=None):
+    context = {'x_title': chart_rules.get('x_title'), 'y_title': chart_rules.get('y_title'), 'sheets': _masked_sheets(blob)}
     prompt = ('根据图表的坐标轴标题和已遮蔽数值的工作簿预览，推荐最可能的源数据位置。'
               '只返回严格JSON：{"sheet":"工作表名","header_row":1,"start_row":2,'
               '"end_row":100,"name_col":"A","x_col":"C","y_col":"G",'
@@ -173,7 +201,7 @@ def propose_source_rules(blob, chart_rules):
               '如果纵轴明确为-log10(padj)且表中是padj，使用neg_log10；否则仅明确直接数值时使用direct。'
               '列必须是Excel字母，行号是1起始；只能输出结构坐标，不可输出表内数据。'
               '无法可靠判断时返回 {"error":"原因"}。\n' + json.dumps(context, ensure_ascii=False))
-    result = _model_json(prompt)
+    result = _model_json(prompt, provider_id=provider_id)
     if result.get('error'):
         raise ValueError('模型无法确定源表规则：' + str(result['error'])[:200])
     return result
@@ -187,11 +215,12 @@ def extract_source(blob, rule):
         raise ValueError('Excel 无法读取') from None
     try:
         sheet = workbook[rule['sheet']]
+        row_count, column_count = sheet_dimensions(sheet)
         start, end = int(rule['start_row']), int(rule['end_row'])
-        if not (1 <= start <= end <= sheet.max_row and end - start < 100000):
+        if not (1 <= start <= end <= row_count and end - start < 100000):
             raise ValueError('源表行范围无效')
         columns = [column_index_from_string(str(rule[key]).upper()) for key in ('name_col', 'x_col', 'y_col')]
-        if max(columns) > sheet.max_column or min(columns) < 1:
+        if max(columns) > column_count or min(columns) < 1:
             raise ValueError('源表列范围无效')
         transform = rule['y_transform']
         if transform not in ('direct', 'neg_log10'):
@@ -251,9 +280,27 @@ def extract_regions(image, plot_box, axes, box_size, minimum_area=5):
                 raise ValueError('刻度位置与数值不一致，请检查图像规则')
         transforms.append(transform)
     hsv = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    masks = [('蓝色', cv2.inRange(hsv, (90, 70, 45), (135, 255, 255))),
-             ('红色', cv2.inRange(hsv, (0, 80, 60), (10, 255, 255)) |
-              cv2.inRange(hsv, (170, 80, 60), (179, 255, 255)))]
+    # Segment visible ink relative to the dominant plot background. Neutral
+    # strokes need a separate mask because hue is undefined at low saturation.
+    hue, saturation, brightness = cv2.split(hsv)
+    crop = image[y0:y1, x0:x1]
+    background_bgr = np.median(crop[::4, ::4], axis=(0, 1)).astype(int)
+    lower = tuple(map(int, np.maximum(background_bgr - 24, 0)))
+    upper = tuple(map(int, np.minimum(background_bgr + 24, 255)))
+    ink = cv2.inRange(crop, lower, upper) == 0
+    background = float(np.median(brightness))
+    neutral = (saturation < 40) & (np.abs(brightness.astype(float) - background) > 28)
+    neutral = neutral.astype(np.uint8) * 255
+    for kernel in ((max(12, (x1-x0)//4), 1), (1, max(12, (y1-y0)//4))):
+        lines = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kernel))
+        neutral = cv2.subtract(neutral, lines)
+    masks = [('灰黑色', neutral)]
+    for color, lo, hi in [('红色', 0, 10), ('橙色', 11, 22), ('黄色', 23, 37),
+                          ('绿色', 38, 89), ('蓝色', 90, 135), ('紫色', 136, 169)]:
+        selected = (hue >= lo) & (hue <= hi)
+        if color == '红色':
+            selected |= hue >= 170
+        masks.append((color, (selected & ink & (saturation >= 40) & (brightness >= 30)).astype(np.uint8) * 255))
     regions = []
     for color, mask in masks:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)

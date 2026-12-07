@@ -72,8 +72,7 @@ export function kindText(kind) {
     unverified_claim: '正文说法未核对',
     caption_series: '图注与图例',
     axis_unit: '坐标轴单位',
-    chart_source: '图与源表',
-    missing: '漏画检查'
+    chart_source: '图与源表'
   }
   return map[kind] || kind || '核验项'
 }
@@ -189,7 +188,6 @@ const KEY_LABEL = {
   model: '模型',
   computed: '复算结果',
   source: '来自源表',
-  figure: '图上读数',
   text: '正文说法',
   diff: '差异',
   threshold: '允许误差',

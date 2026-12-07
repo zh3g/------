@@ -55,7 +55,8 @@ export async function loadProviders({ silent = false } = {}) {
       name: p.name || '未命名供应商',
       baseUrl: p.base_url || '',
       model: p.model || '',
-      hasKey: !!p.has_key
+      hasKey: !!p.has_key,
+      builtin: !!p.builtin
     }))
     defaultProviderId.value = data?.default_id != null ? String(data.default_id) : ''
     providersState.error = ''
@@ -70,6 +71,12 @@ export async function loadProviders({ silent = false } = {}) {
 
 export async function addProvider(payload) {
   const data = await api.createProvider({ ...payload, adminToken: adminToken.value })
+  await loadProviders({ silent: true })
+  return data?.provider || null
+}
+
+export async function updateProvider(id, payload) {
+  const data = await api.updateProvider(id, { ...payload, adminToken: adminToken.value })
   await loadProviders({ silent: true })
   return data?.provider || null
 }

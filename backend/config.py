@@ -7,7 +7,7 @@ CHARTAUDIT_DATA_DIR       data root (default: <repo>/.runtime)
 CHARTAUDIT_FRONTEND_DIST  built frontend directory (default: <repo>/frontend/dist)
 CHARTAUDIT_ADMIN_TOKEN    admin token for write endpoints
 CHARTAUDIT_AI_KEY         preconfigured ecloud API key
-CHARTAUDIT_HOST/PORT      bind address (default 127.0.0.1:8765)
+CHARTAUDIT_HOST/PORT      bind address (default 127.0.0.1:8872)
 """
 
 from __future__ import annotations
@@ -38,10 +38,10 @@ FRONTEND_DIST = _expand(
 )
 
 HOST = os.environ.get("CHARTAUDIT_HOST", "127.0.0.1")
-PORT = int(os.environ.get("CHARTAUDIT_PORT", "8765"))
+PORT = int(os.environ.get("CHARTAUDIT_PORT", "8872"))
 
-MAX_UPLOAD_BYTES = int(os.environ.get("CHARTAUDIT_MAX_UPLOAD_BYTES", str(128 * 1024 * 1024)))
-MAX_SOURCE_BYTES = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_BYTES", str(100 * 1024 * 1024)))
+MAX_UPLOAD_BYTES = int(os.environ.get("CHARTAUDIT_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
+MAX_SOURCE_BYTES = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_BYTES", str(32 * 1024 * 1024)))
 # History snapshots include the source files plus saved recognition/crop results.
 # Keep a separate, larger cap so ordinary API upload limits do not reject a
 # resumable workflow snapshot after analysis has added its preview data.

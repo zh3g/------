@@ -4,15 +4,15 @@
 
 ## Windows 本地启动
 
-在项目根目录运行下面的命令。需要 Python 3.12 和 Node.js。
+在项目根目录运行下面的命令。需要 Python 3.12 和 Node.js 22+（含 npm）。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt waitress
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 .\start-local.ps1
 ```
 
-浏览器打开 [本地工作台](http://127.0.0.1:8872)。默认只监听本机。需要改端口时可用 `.\start-local.ps1 -Port 8873`。
+浏览器打开 [本地工作台](http://127.0.0.1:8872)。默认只监听本机。使用 `-RebuildFrontend` 可重建前端，`-BackendOnly` 可仅启动后端。需要改端口时可用 `.\start-local.ps1 -Port 8873`。
 
 ## 命令行核验图表与源数据（ChartAudit CLI）
 
@@ -37,55 +37,15 @@ python -m chartaudit demo --out outputs/cli-phase1-acceptance       # 通过/差
 
 `bench` 按 paper_id（并合并 DOI 与源文件前缀）固定划分 dev/heldout，gold 仅由评分器读取；raw chart digitization 与 end-to-end mapping/verification 分开计分，漏读与待复核计入分母，歧义 recipe 单列。评测结果含 `metrics.json`、`scored.json`、`error_cases.json`、`bench_summary.json`。完整进展见 `进展说明.md`。
 
-## 命令行提取 PDF 图表
-
-`extract_figures.py` 是独立的小工具，用程序从论文 PDF 中定位带图注的整图，并尝试把带 A、B、C 等真实面板标记的复合图切成子图。它也会查找带“Table 1”或“表 1”图注的 PDF 表格，导出表格区域 PNG 和单元格 CSV。表格识别使用 PDF 里的文字与线条，不调用 AI，也不接入网页审计流程。扫描 PDF 或结构模糊的表格可能无法还原单元格。
-
-子图切分先读取 PDF 文字和矢量标签，再用 OCR 补齐；边界通过递归留白分析定位，因此可以处理单行、单列、网格和不对称排列。整图始终保留。标签缺失、分界不清或裁剪可能不完整时，清单会标记为 `review_required`。可选的视觉 AI 复核默认关闭；只有显式设置 `FIGURE_AI_FALLBACK_ENABLED=1` 并配置 `FIGURE_AI_FALLBACK_PROVIDER=模块名:函数名` 后才会调用。
-
-需要 Python 3.12。首次使用可在项目根目录安装依赖：
-
-```powershell
-python -m pip install -r backend/requirements.txt
-```
-
-提取整图及可识别的子图：
-
-```powershell
-python extract_figures.py "论文/Rudgalvyte-et-al-eLife-103497.pdf" --output "outputs/pdf-extract-demo"
-```
-
-也可以使用短参数 `-o`，并指定 PNG 清晰度倍率：
-
-```powershell
-python extract_figures.py "论文/我的论文.pdf" -o "outputs/我的论文图表" --zoom 2
-```
-
-输出目录中每个成功定位的整图有一张 PNG；若能可靠识别子图，会另外生成如 `Figure-2_标题-(A).png` 的子图 PNG。找到有明确图注的表格时，会另外输出表格区域 PNG、CSV 和单元格行列数。`manifest.json` 记录图和表的编号、图注、PDF 页码、页面坐标、文件名及处理状态。输入 PDF 只读，不会被修改；遇到同名输出文件时会自动加编号，避免覆盖。
-
-若已有旧版整图清单（例如 v2）而只想补做子图切分，可使用：
-
-```powershell
-python extract_figures.py "论文/我的论文.pdf" -o "outputs/旧提取结果" --enrich-existing
-```
-
-补做时会校验输入 PDF 与清单记录的是同一份文件，并保留原有整图记录及 PNG。不要把另一个 PDF 指向该输出目录。
-
-本项目的 eLife 样例已经放在 `extracted/`。运行以下命令可打开独立的位置核对页；左侧选整图或子图，右侧会跳到 PDF 对应页并显示其框线：
-
-```powershell
-python extracted/serve_viewer.py
-```
-
-浏览器打开 `http://127.0.0.1:8766/extracted/`。该页面只用于检查 JSON 坐标与 PDF 位置，不属于主系统。
-
 ## 视觉模型
 
-默认供应商是中国移动云 ecloud，协议为 OpenAI Chat Completions。模型为 deepseek-v4.1-flash。设置本地模型密钥时运行下面的命令并按提示输入。模型密钥以密文保存，主密钥在独立文件中，应用启动时从后端读取。
+内置的中国移动云 ecloud 使用 OpenAI Chat Completions 协议，预设模型为 deepseek-v4.1-flash。使用这个预设时，运行下面的命令并按提示输入密钥。模型密钥以密文保存，主密钥在独立文件中。
 
 ```powershell
 .\.venv\Scripts\python.exe run_local.py --set-ecloud-key
 ```
+
+启动本地服务或通用图表 CLI 时，如果没有设置 `CHARTAUDIT_AI_KEY` 且没有加密的 ecloud 密钥，可以使用根目录 `.env.local` 中的 `CHARTAUDIT_API_KEY`、`CHARTAUDIT_BASE_URL` 和 `CHARTAUDIT_MODEL`。视觉模型也支持对应的 `CHARTAUDIT_VLM_*` 配置。前端显示所选供应商和模型。需要使用系统代理时，在启动前设置 `$env:CHARTAUDIT_TRUST_ENV_PROXY = '1'`。
 
 要使用其他供应商，可在网页的供应商设置中填写名称、接口地址、模型和密钥。管理令牌由服务端生成，保存在本机的 `.runtime/admin-token`，仅供管理员读取。密钥不随供应商列表返回。生产环境应把主密钥与数据库分开保存，仅对服务账号开放，并通过 HTTPS 访问。首次部署保留实际使用 CodeArts、云资源创建与部署的证据。
 
@@ -113,6 +73,8 @@ python extracted/serve_viewer.py
 完整 PDF + XLSX 核验会独立读取图表与源表，并把需要确认的项目交给 AI 或人工复核。单图读数与通用图表上传入口可用于单独检查读图结果。
 
 **ChartUpload 当前基础阶段：**网页上传一张 PNG/JPEG 柱图；XLSX/XLSM 可选（无工作簿时仍可导出图读 CSV，但不显示准确率或标准 CSV）。需要数据核验时固定复用 ecloud `deepseek-v4.1-flash` provider。AI 仅提出工作表、表头行、数据行范围及类别/系列/数值列坐标；发给 AI 的预览会遮蔽数字/公式单元格、普通文本中的阿拉伯数字和可识别的独立/有上下文中文数词，同时保留普通中文标签。Python 校验坐标后从原文件读取值并导出带 `source_sheet`、`source_cell` 的标准 CSV。存在多个候选或 AI 声明结构疑点时必须人工确认；越界坐标、空单元格、缺少公式缓存、损坏文件、非数值/重复表头或可识别的标题/摘要标记，以及单位/系列证据不足时保留待复核，不推算或补造数值。页面可分别下载标准 CSV 与图读 CSV。综合点匹配率以所选 AI 范围中全部可解析标准点为分母，图上漏读仍计入；未映射图点、重复键或范围/点集不能完整确定时只显示已匹配点一致率并明确降级，任何读数都不构成独立标注的盲测准确率。
+
+ChartUpload 显式保留、展示并可导出 AI 读图中间层 JSON 和源表结构规则 JSON。等待选择时，页面展示候选规则。Python 根据读图记录校验坐标、换算图值，并按确认的规则从源表取数，生成图读 CSV、标准 CSV 与逐项对照结果。
 
 **本阶段实现与自动检查（2026-12-02；等待负责人独立网页验收）：**`python -m pytest backend/tests/test_workbook_candidates.py -q`：19 passed；`python -m compileall -q backend`：通过；`npm.cmd run build`（frontend）：通过。较广回归命令（排除当前缺失 `extract_figures` 模块的两项测试文件）结果为 64 passed、5 skipped、7 failed；这 7 项依赖本地未提供的 eLife/demo PDF/XLSX 或本地注释资源，不是本阶段自动测试通过项。网页人工验收尚未执行。
 

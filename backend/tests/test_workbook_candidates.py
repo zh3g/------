@@ -65,7 +65,7 @@ def fake_readings(labels, values=None, chart_id="test-chart", axis_title="Cell c
 def run_with_ai(blob, candidates, labels=None, values=None, review_reason=None):
     labels = labels if labels is not None else ["A", "B", "C"]
     body = json.dumps({"candidates": candidates, "review_reason": review_reason}, ensure_ascii=False)
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(labels, values, chart_id)), \
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(labels, values, chart_id)), \
          mock.patch.object(wc.providers, "get_config", return_value={
              "id": "ecloud", "model": "deepseek-v4.1-flash"}), \
          mock.patch.object(wc.providers, "get_api_key", return_value="never-return-this"), \
@@ -102,7 +102,7 @@ def test_axis_title_reaches_masked_workbook_prompt_without_source_values(monkeyp
     def fake_chat(provider, key, messages, **kwargs):
         captured["prompt"] = messages[1]["content"]
         return {"ok": True, "content": response}
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image, chart_id="chart-1":
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image, chart_id="chart-1", provider_id=None:
                            fake_readings(["A"], [0.8], chart_id, axis_title="Abundance ratio", unit="")), \
          mock.patch.object(wc.providers, "get_config", return_value={"id": "ecloud", "model": "deepseek-v4.1-flash"}), \
          mock.patch.object(wc.providers, "get_api_key", return_value="mock-key"), \
@@ -121,6 +121,32 @@ def _propose_with_response(blob, response):
          mock.patch.object(wc.providers, "get_api_key", return_value="mock-key"), \
          mock.patch.object(wc.ai, "chat", return_value=response):
         return wc.propose_candidates(blob, ["Target 1"], "cells")
+
+
+def test_prompts_redact_free_text_even_next_to_numeric_data():
+    from backend import general_chart_workflow, csv_candidates
+    raw = [["Category", "Value", "PRIVATE PHRASE"], ["A", 101010, "private body"],
+           ["PRIVATE TEXT", "internal memo", "NOTE 1337"], ["B", 202020, "another note"]]
+    sheets = wc.inspect_workbook(make_xlsx([("Data", raw)]))
+    csv_blob = "\n".join(",".join(map(str, row)) for row in raw).encode()
+    contexts = [wc._prompt(sheets, ["A"], "mg"),
+                str(general_chart_workflow._ai_safe_workbook_preview(sheets)),
+                csv_candidates._prompt(csv_candidates.inspect_csv(csv_blob))]
+    for context in contexts:
+        for private in ("PRIVATE", "private body", "internal memo", "1337", "101010", "202020"):
+            assert private not in context
+        assert "Category" in context and "Value" in context and "<masked>" in context
+
+
+def test_header_beyond_row_twelve_and_column_p():
+    prefix = [[f"note {r}"] for r in range(20)]
+    blob = make_xlsx([("Data", prefix + [[None] * 16 + ["Category", "Value"],
+                                       [None] * 16 + ["A", 513]])])
+    sheets = wc.inspect_workbook(blob)
+    selected = wc.validate_candidate({"sheet": "Data", "header_row": 21, "data_start_row": 22,
+        "data_end_row": 22, "category_col": "Q", "value_col": "R", "unit": "items",
+        "reason": "表头明确"}, sheets)
+    assert selected["headers"]["value"] == "Value"
 
 
 def test_workbook_request_uses_disabled_thinking_and_json_object_mode():
@@ -484,7 +510,7 @@ def test_ai_may_not_return_values_or_unrequested_fields():
 
 def test_provider_quota_error_is_returned_without_secret_material():
     blob = make_xlsx([("Data", [["Category", "Value"], ["A", 10], ["B", 20], ["C", 30]])])
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)), \
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)), \
          mock.patch.object(wc.providers, "get_config", return_value={
              "id": "ecloud", "model": "deepseek-v4.1-flash"}), \
          mock.patch.object(wc.providers, "get_api_key", return_value="private-test-key"), \
@@ -588,7 +614,7 @@ def test_corrupt_workbook_has_clear_error():
 def test_confirm_revalidates_coordinates_without_calling_ai():
     blob = make_xlsx([("Data", [["Category", "Value"], ["A", 10], ["B", 20], ["C", 30]])])
     candidate = proposal()
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)), \
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)), \
          mock.patch.object(wc.ai, "chat", side_effect=AssertionError("AI must not run on confirm")):
         result = chart_upload.analyze_structured(make_png(), blob, "ecloud", candidate)
     assert result["selection_source"] == "用户确认候选"
@@ -601,7 +627,7 @@ def test_http_analyze_and_confirm_contract_validates_uploads_and_coordinates():
     _register_routes(app)
     client = app.test_client()
     blob = make_xlsx([("Data", [["Category", "Value"], ["A", 10], ["B", 20], ["C", 30]])])
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)), \
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)), \
          mock.patch.object(wc.providers, "get_config", return_value={
              "id": "ecloud", "model": "deepseek-v4.1-flash"}), \
          mock.patch.object(wc.providers, "get_api_key", return_value="private-test-key"), \
@@ -619,7 +645,7 @@ def test_http_analyze_and_confirm_contract_validates_uploads_and_coordinates():
     assert payload["comparison"][0]["source_cell"] == "B2"
     assert "private-test-key" not in response.get_data(as_text=True)
 
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)), \
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)), \
          mock.patch.object(wc.ai, "chat", side_effect=AssertionError("AI must not run without XLSX")):
         response = client.post("/api/chart-upload/analyze", data={
             "image": (io.BytesIO(make_png()), "chart.png")})
@@ -631,7 +657,7 @@ def test_http_analyze_and_confirm_contract_validates_uploads_and_coordinates():
     assert image_only["metric"]["state"] == "unavailable"
 
     invalid = {**proposal(), "data_end_row": 999}
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)):
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)):
         response = client.post("/api/chart-upload/confirm", data={
             "image": (io.BytesIO(make_png()), "chart.png"),
             "source": (io.BytesIO(blob), "data.xlsx"),
@@ -639,7 +665,7 @@ def test_http_analyze_and_confirm_contract_validates_uploads_and_coordinates():
     assert response.status_code == 422
     assert "越界" in response.get_json()["error"]
 
-    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1": fake_readings(["A", "B", "C"], chart_id=chart_id)):
+    with mock.patch.object(vlm_chart_reader, "read_chart", side_effect=lambda image_bytes, chart_id="chart-1", provider_id=None: fake_readings(["A", "B", "C"], chart_id=chart_id)):
         response = client.post("/api/chart-upload/analyze", data={
             "image": (io.BytesIO(make_png()), "chart.png"),
             "source": (io.BytesIO(b"broken"), "data.xlsx")})

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
-import { addProvider, adminToken, defaultProviderId, providers, removeProvider } from '../store'
+import { addProvider, updateProvider, adminToken, defaultProviderId, providers, removeProvider } from '../store'
 
 const props = defineProps({
   busy: { type: Boolean, default: false }
@@ -9,6 +9,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'saved'])
 
 const form = ref({ name: '', baseUrl: '', model: '', apiKey: '' })
+const editingId = ref('')
 const submitting = ref(false)
 const removingId = ref('')
 const formError = ref('')
@@ -18,7 +19,7 @@ const firstField = ref(null)
 
 const canSubmit = computed(() => {
   const f = form.value
-  return !!(f.name.trim() && f.baseUrl.trim() && f.model.trim() && tokenDraft.value.trim())
+  return !!(f.name.trim() && f.baseUrl.trim() && f.model.trim() && (f.apiKey.trim() || providers.value.some(p => p.id === editingId.value && p.hasKey)) && tokenDraft.value.trim())
 })
 
 const keyFilled = computed(() => form.value.apiKey.length > 0)
@@ -36,22 +37,22 @@ function saveToken() {
 async function submit() {
   formError.value = ''
   if (!canSubmit.value) {
-    formError.value = '请填写供应商名称、接口地址、模型，并先保存管理员令牌。'
+    formError.value = '请填写供应商名称、接口地址、模型、API 密钥与管理员令牌。'
     return
   }
-  if (!tokenSaved.value) {
-    adminToken.value = tokenDraft.value.trim()
-    tokenSaved.value = true
-  }
+  saveToken()
   submitting.value = true
   try {
-    await addProvider({
+    const payload = {
       name: form.value.name.trim(),
       baseUrl: form.value.baseUrl.trim(),
       model: form.value.model.trim(),
       apiKey: form.value.apiKey
-    })
+    }
+    if (editingId.value) await updateProvider(editingId.value, payload)
+    else await addProvider(payload)
     form.value = { name: '', baseUrl: '', model: '', apiKey: '' }
+    editingId.value = ''
     emit('saved')
   } catch (err) {
     formError.value = err?.message || '保存供应商失败。'
@@ -60,11 +61,24 @@ async function submit() {
   }
 }
 
+function edit(p) {
+  editingId.value = p.id
+  form.value = { name: p.name, baseUrl: p.baseUrl, model: p.model, apiKey: '' }
+  formError.value = ''
+  nextTick(() => firstField.value?.focus())
+}
+
+function cancelEdit() {
+  editingId.value = ''
+  form.value = { name: '', baseUrl: '', model: '', apiKey: '' }
+}
+
 async function remove(id) {
-  if (!adminToken.value) {
+  if (!tokenDraft.value.trim()) {
     formError.value = '请先在上方填写并保存管理员令牌，才能删除供应商。'
     return
   }
+  saveToken()
   removingId.value = id
   formError.value = ''
   try {
@@ -134,7 +148,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
                 </div>
                 <div class="provider-meta mono">{{ p.model || '未填模型' }} · {{ maskUrl(p.baseUrl) }}</div>
               </div>
-              <button
+              <button v-if="p.id !== 'local-env'" class="btn btn-sm" @click="edit(p)">编辑</button>
+              <button v-if="!p.builtin"
                 class="btn btn-sm btn-danger"
                 :disabled="removingId === p.id"
                 @click="remove(p.id)"
@@ -148,8 +163,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
         <section class="block">
           <div class="block-head">
-            <h3>新增供应商</h3>
-            <span class="hint">POST /api/providers</span>
+            <h3>{{ editingId ? '编辑供应商' : '新增供应商' }}</h3>
+            <button v-if="editingId" class="btn btn-sm" @click="cancelEdit">取消编辑</button>
           </div>
 
           <div class="grid2">
@@ -177,7 +192,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
                 v-model="form.apiKey"
                 class="input mono"
                 type="password"
-                placeholder="粘贴密钥（不会回显、不写入本地存储）"
+                :placeholder="editingId ? '留空保留已有密钥；首次配置请填写' : '粘贴密钥（不会回显、不写入本地存储）'"
                 autocomplete="new-password"
                 spellcheck="false"
               />

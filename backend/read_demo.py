@@ -133,9 +133,9 @@ def _tick_label_centers(arr: np.ndarray) -> list[dict]:
     RapidOCR is local and already a project dependency (via backend.ocr_engine).
     If OCR is unavailable the demo fails closed rather than guessing a value.
     """
-    from backend.ocr_engine import _engine
+    from backend.ocr_engine import recognize
 
-    results = _engine()(np.ascontiguousarray(arr[:, :, ::-1]))
+    results = recognize(arr[:, :, ::-1])
     results = results[0] if isinstance(results, tuple) else results
     ticks = []
     x0, x1 = ROI["axis_x0"], ROI["axis_x1"]

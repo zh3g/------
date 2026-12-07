@@ -73,6 +73,54 @@ def _ratio_compare(axis_title, header, source_unit="ratio", chart_unit="ratio"):
     return chart_upload._compare_rows(chart_rows, standard, candidate, True)[0][0]
 
 
+def test_selected_provider_reads_then_confirms_signed_image_snapshot(monkeypatch):
+    from backend import ai, providers
+    calls = []
+    profile = {"id": "p-custom", "model": "local-vision", "base_url": "https://example.invalid/v1"}
+    monkeypatch.setattr(providers, "get_config", lambda pid: profile if pid == profile["id"] else None)
+    monkeypatch.setattr(providers, "get_api_key", lambda pid: "test-token" if pid == profile["id"] else None)
+    candidate = {"sheet": "PrivateAnswers", "header_row": 1, "data_start_row": 2,
+                 "data_end_row": 2, "category_col": "A", "value_col": "B",
+                 "series_col": None, "unit": "items", "reason": "表头匹配"}
+
+    def respond(provider, key, messages, **options):
+        assert provider == profile and key == "test-token"
+        assert "thinking" not in options
+        calls.append(options)
+        if len(calls) == 1:
+            assert "PrivateAnswers" not in str(messages)
+            row = reading(chart_id="panel", series="单系列", value=1, value_source="printed")
+            return {"ok": True, "content": "观察如下\n```json\n" + json.dumps({"readings": [row]}) + "\n```"}
+        assert "867530912345" not in str(messages)
+        if "response_format" in options:
+            return {"ok": False, "error": "unsupported parameter response_format"}
+        return {"ok": True, "content": json.dumps({"candidates": [candidate], "review_reason": "请选择"})}
+
+    monkeypatch.setattr(ai, "chat", respond)
+    args = (png_bytes(), xlsx_bytes(), profile["id"])
+    first = chart_upload.analyze_structured(*args, chart_id="panel")
+    assert first["status"] == "awaiting_selection" and len(calls) == 3
+    image_reading = {"chart": first["chart"], "points": first["chart_rows"]}
+    assert first["intermediate_json"] == {
+        "chart_reading": image_reading, "source_rule": None,
+        "source_rule_candidates": [item["candidate"] for item in first["candidates"]],
+    }
+    assert "867530912345" not in json.dumps(first["intermediate_json"])
+    result = chart_upload.analyze_structured(*args, chart_id="panel", candidate=candidate,
+                                             chart_snapshot=first["chart_snapshot"])
+    assert result["chart_rows"] == first["chart_rows"]
+    assert result["standard_rows"][0]["source_cell"] == "B2"
+    assert result["status"] == "ready"
+    assert result["intermediate_json"] == {
+        "chart_reading": image_reading, "source_rule": result["candidate"], "source_rule_candidates": [],
+    }
+    assert "867530912345" not in json.dumps(result["intermediate_json"])
+    with pytest.raises(chart_upload.ChartUploadError, match="快照"):
+        chart_upload.analyze_structured(*args, chart_id="other-panel", candidate=candidate,
+                                        chart_snapshot=first["chart_snapshot"])
+    assert len(calls) == 3
+
+
 def test_chart_unit_normalization_uses_only_explicit_axis_semantics():
     assert chart_upload._normalized_chart_unit("", "Percentage") == "%"
     assert chart_upload._normalized_chart_unit("", "Abundance ratio") == "ratio"
@@ -130,6 +178,11 @@ def test_python_estimates_only_from_linear_geometry_and_printed_value_wins():
         result = chart_upload.analyze_structured(png_bytes(), None, chart_id="chart-geometry")
 
     first, second = result["chart_rows"]
+    assert result["status"] == "image_only"
+    assert result["intermediate_json"] == {
+        "chart_reading": {"chart": result["chart"], "points": result["chart_rows"]},
+        "source_rule": None, "source_rule_candidates": [],
+    }
     assert first["chart_value"] == 10.0
     assert first["value_source"] == "estimated"
     assert first["status"] == "recognized"
@@ -314,7 +367,7 @@ def test_vlm_gets_only_canonical_image_and_runs_before_workbook_inspection():
     events = []
     captured = {}
 
-    def image_reader(image_data, *, chart_id="chart-1"):
+    def image_reader(image_data, *, chart_id="chart-1", provider_id=None):
         events.append("vlm")
         captured["image"] = image_data
         captured["chart_id"] = chart_id
@@ -356,7 +409,8 @@ def test_vlm_gets_only_canonical_image_and_runs_before_workbook_inspection():
     assert result["chart"]["image_input"]["model_input_sha256"]
 
 
-def test_chart_info_aggregates_distinct_axis_titles_without_dropping_evidence():
+def test_chart_info_aggregates_distinct_axis_titles_without_dropping_evidence(monkeypatch):
+    monkeypatch.setattr("backend.providers.get_config", lambda _: {"id": "test", "model": "test"})
     readings = [
         reading(category="A", value=0.4, value_source="printed", status="recognized", reason=None,
                 value_axis_title="Abundance ratio", unit=""),
@@ -379,7 +433,7 @@ def test_chart_info_aggregates_distinct_axis_titles_without_dropping_evidence():
 def test_default_chart_id_is_stable_for_same_image():
     image = png_bytes()
 
-    def image_reader(image_data, *, chart_id="chart-1"):
+    def image_reader(image_data, *, chart_id="chart-1", provider_id=None):
         return [reading(chart_id=chart_id, chart_type="bar_line", value=1,
                         value_source="printed", status="recognized", reason=None)]
 
@@ -531,7 +585,7 @@ def test_csv_ai_gets_only_masked_structure_then_python_extracts_and_compares():
                     status="recognized", reason=None, unit="items")
     response = json.dumps({"candidates": [_csv_proposal()]})
     with mock.patch.object(vlm_chart_reader, "read_chart", return_value=[chart]), \
-         mock.patch.object(providers, "get_config", return_value={"id": "ecloud", "model": csv_candidates.CHART_AUDIT_MODEL}), \
+         mock.patch.object(providers, "get_config", return_value={"id": "ecloud", "model": "configured-model"}), \
          mock.patch.object(providers, "get_api_key", return_value="test-only-key"), \
          mock.patch.object(ai, "chat", return_value={"ok": True, "content": response}) as ai_chat:
         result = chart_upload.analyze_structured(png_bytes(), source, "ecloud", source_name="study.csv")
@@ -570,7 +624,7 @@ def test_csv_multiple_candidates_wait_and_confirm_route_revalidates_without_ai()
     proposals = [_csv_proposal(2, unit="items"), _csv_proposal(3, unit="ratio")]
     response = json.dumps({"candidates": proposals})
     with mock.patch.object(vlm_chart_reader, "read_chart", return_value=[chart]), \
-         mock.patch.object(providers, "get_config", return_value={"id": "ecloud", "model": csv_candidates.CHART_AUDIT_MODEL}), \
+         mock.patch.object(providers, "get_config", return_value={"id": "ecloud", "model": "configured-model"}), \
          mock.patch.object(providers, "get_api_key", return_value="test-only-key"), \
          mock.patch.object(ai, "chat", return_value={"ok": True, "content": response}):
         pending = client.post("/api/chart-upload/analyze", data={

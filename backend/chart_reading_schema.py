@@ -78,7 +78,7 @@ def _validate_position(value: Any, errors: list[str]):
 def _validate_axis(value: Any, errors: list[str]):
     if value is None:
         return None
-    if not isinstance(value, Mapping) or set(value) != {"value_axis", "scale", "ticks"}:
+    if not isinstance(value, Mapping) or set(value) - {"baseline_value", "bar_layout"} != {"value_axis", "scale", "ticks"}:
         errors.append("axis 必须为 null 或含 value_axis/scale/ticks 的对象")
         return None
     value_axis = value.get("value_axis")
@@ -107,7 +107,13 @@ def _validate_axis(value: Any, errors: list[str]):
     if (not isinstance(value_axis, str) or value_axis not in {"x", "y", "unknown"}
             or not isinstance(scale, str) or scale not in AXIS_SCALES):
         return None
-    return {"value_axis": value_axis, "scale": scale, "ticks": ticks}
+    axis = {"value_axis": value_axis, "scale": scale, "ticks": ticks}
+    if "baseline_value" in value:
+        baseline = value["baseline_value"]
+        axis["baseline_value"] = float(baseline) if _number(baseline) else None
+    if "bar_layout" in value:
+        axis["bar_layout"] = str(value["bar_layout"] or "unknown")
+    return axis
 
 
 def validate_reading(record: Mapping[str, Any]) -> dict[str, Any]:

@@ -11,7 +11,7 @@ import json
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any, Iterable, Iterator
 
 from . import config
@@ -117,6 +117,21 @@ def init_db() -> None:
 def write_tx() -> Iterator[sqlite3.Connection]:
     with _write_lock, connect() as conn:
         yield conn
+
+
+@contextmanager
+def local_store(path, schema, lock, *, write=False):
+    """Open the cache or history database for one request."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30)
+    try:
+        with lock:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(schema)
+        with lock if write else nullcontext(), conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -232,19 +247,19 @@ def get_finding(audit_id: str, finding_id: str) -> dict | None:
 
 
 def update_finding(audit_id: str, finding_id: str, patch: dict) -> dict | None:
-    with connect() as conn:
+    with write_tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT seq, data_json FROM findings WHERE audit_id = ? AND id = ?",
             (audit_id, finding_id),
         ).fetchone()
-    if row is None:
-        return None
-    try:
-        data = json.loads(row["data_json"])
-    except json.JSONDecodeError:
-        return None
-    data.update(to_jsonable(patch))
-    with write_tx() as conn:
+        if row is None:
+            return None
+        try:
+            data = json.loads(row["data_json"])
+        except json.JSONDecodeError:
+            return None
+        data.update(to_jsonable(patch))
         conn.execute(
             "UPDATE findings SET data_json = ? WHERE audit_id = ? AND id = ?",
             (json.dumps(data, ensure_ascii=False), audit_id, finding_id),

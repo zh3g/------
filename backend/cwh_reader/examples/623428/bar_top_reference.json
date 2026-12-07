@@ -1,0 +1,10 @@
+{
+  "coordinate_system": "Original 298 by 368 panel pixels, y measured from the top. Visual center of the horizontal top outline, excluding overlaid dots and error bars.",
+  "ticks": {"main": [[300.5, 0], [254.5, 25], [208, 50], [162, 75], [115.5, 100]]},
+  "points": [
+    {"category": "Control", "series": "Uninf", "y": 174, "axis": "main"},
+    {"category": "Control", "series": "INF", "y": 149, "axis": "main"},
+    {"category": "Ahcy-RNAi", "series": "Uninf", "y": 212, "axis": "main"},
+    {"category": "Ahcy-RNAi", "series": "INF", "y": 153, "axis": "main"}
+  ]
+}

@@ -95,6 +95,31 @@ def test_extract_regions_maps_inclusive_pixels_with_reversed_axis():
     assert slopes == pytest.approx([0.1, 0.1])
 
 
+@pytest.mark.parametrize("color", [(0, 0, 0), (100, 100, 100), (0, 180, 0),
+                                   (0, 140, 255), (180, 40, 160)])
+def test_foreground_colors_leave_axis_lines_out(color):
+    from backend.scatter_coverage import extract_regions
+    image = np.full((100, 100, 3), 255, dtype=np.uint8)
+    image[10:90, 10] = 0
+    image[30:33, 20:23] = color
+    axis = [{"pixel": 0, "value": 0}, {"pixel": 100, "value": 100}]
+    boxes, _ = extract_regions(image, [10, 10, 90, 90], [axis, axis], 10)
+    assert [row["pixel_box"] for row in boxes] == [[20, 30, 22, 32]]
+
+
+def test_som_uses_selected_backend_transport(monkeypatch):
+    from backend import ai
+    from backend.cwh_reader import ai_client
+    from backend.cwh_reader.config import AIConfig
+    cfg = AIConfig("vlm", "test", "https://example.invalid/v1", "my-vision", "p-custom")
+    def chat(provider, key, messages, **kwargs):
+        assert provider["id"] == cfg.provider_id and provider["model"] == cfg.model
+        assert key == cfg.api_key and kwargs["compact"]
+        return {"ok": True, "content": '结果 {"matches": []}'}
+    monkeypatch.setattr(ai, "chat", chat)
+    assert ai_client.chat_json(cfg, [], required_keys=("matches",))["parsed"] == {"matches": []}
+
+
 def test_extract_regions_rejects_inconsistent_linear_ticks():
     from backend.scatter_coverage import extract_regions
     image = np.full((100, 100, 3), 255, dtype=np.uint8)

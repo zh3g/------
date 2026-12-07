@@ -72,7 +72,10 @@ async function migrateLegacy() {
     try {
       await writeRemote(record, true)
     } catch (error) {
-      if (error.status === 409) throw new Error(`旧历史 ${record.id} 与服务端记录冲突；旧数据仍保存在浏览器中，请勿清理浏览器数据。`)
+      if (error.status === 409) {
+        console.warn('旧历史与服务端记录冲突，已保留浏览器副本', record.id)
+        continue
+      }
       throw error
     }
     await legacyAction('readwrite', (store) => store.delete(record.id))
@@ -93,6 +96,7 @@ function enqueue(id, action) {
 }
 
 export function saveHistoryRecord(record) {
+  if (deleted.has(record.id)) return Promise.resolve()
   return enqueue(record.id, async () => {
     await ensureMigration()
     if (deleted.has(record.id)) return
@@ -127,9 +131,9 @@ export function deleteHistoryRecord(id) {
     try {
       await ensureMigration()
       await checkedFetch(endpoint(id), { method: 'DELETE' })
-    } catch (error) {
+      uploadedFiles.delete(id)
+    } finally {
       deleted.delete(id)
-      throw error
     }
   })
 }
