@@ -420,14 +420,18 @@ def _column_index(value, field):
         raise WorkbookCandidateError("候选的 %s 列坐标无效" % field) from exc
 
 
+def _alias_key(label):
+    return " ".join(label.split())
+
+
 def _aliases(mapping, field):
     if (not isinstance(mapping, dict) or not 1 <= len(mapping) <= 512
             or any(not isinstance(v, str) or not v.strip() or len(v) > 160
                    for pair in mapping.items() for v in pair)):
         raise WorkbookCandidateError(f"{field} 必须是显式的非空文本标签映射")
     result = {a.strip(): b.strip() for a, b in mapping.items()}
-    if (len({k.casefold() for k in result}) != len(mapping)
-            or len({v.casefold() for v in result.values()}) != len(mapping)):
+    if (len({_alias_key(k).casefold() for k in result}) != len(mapping)
+            or len({_alias_key(v).casefold() for v in result.values()}) != len(mapping)):
         raise WorkbookCandidateError(f"{field} 必须一对一，不能有重复或歧义的标签")
     return result
 
@@ -633,7 +637,8 @@ def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
         raise WorkbookCandidateError("候选表头缺少可核实的列名")
     if cat_header == "<numeric>" or any(name == "<numeric>" for name in value_headers.values()):
         raise WorkbookCandidateError("候选类别/数值表头不可信")
-    aliases = {k: _aliases(candidate[k], k) for k in ("category_aliases", "series_aliases") if k in candidate}
+    aliases = {k: _aliases(candidate[k], k) for k in ("category_aliases", "series_aliases")
+               if candidate.get(k) not in (None, {})}
     if aliases and (("series_aliases" in aliases and not ser_col) or wide):
         raise WorkbookCandidateError("显式长表映射需要类别、系列及单一数值列")
     if "header_rows" in candidate:
@@ -737,8 +742,8 @@ def extract_standard_rows(blob, candidate, sheets):
         vws = values[candidate["sheet"]]
         if candidate.get("mode") == "aggregate":
             return _aggregate_rows(vws, candidate)
-        categories = {v: k for k, v in candidate.get("category_aliases", {}).items()}
-        series_names = {v: k for k, v in candidate.get("series_aliases", {}).items()}
+        categories = {_alias_key(v): k for k, v in candidate.get("category_aliases", {}).items()}
+        series_names = {_alias_key(v): k for k, v in candidate.get("series_aliases", {}).items()}
         found_categories, found_series = set(), set()
         cat_col = column_index_from_string(candidate["category_col"])
         value_cols = ([column_index_from_string(c) for c in candidate["value_cols"]]
@@ -763,11 +768,14 @@ def extract_standard_rows(blob, candidate, sheets):
             category = _display(cat_value)
             if isinstance(cat_cell.value, str) and cat_cell.value.startswith("=") and cat_value is None:
                 category = ""
-            series_long = _display(at(vrow, ser_col).value) if ser_col else ""
-            if (categories and category not in categories) or (series_names and series_long not in series_names):
+            series_value = at(vrow, ser_col).value if ser_col else None
+            series_long = _display(series_value)
+            category_key = _alias_key(category)
+            series_key = _alias_key(series_long)
+            if (categories and category_key not in categories) or (series_names and series_key not in series_names):
                 continue
-            found_categories.add(category)
-            found_series.add(series_long)
+            found_categories.add(category_key)
+            found_series.add(series_key)
             for value_col in value_cols:
                 value_cell = at(frow, value_col)
                 raw_value = at(vrow, value_col).value
@@ -795,9 +803,10 @@ def extract_standard_rows(blob, candidate, sheets):
                 if ser_col is not None and not series:
                     reason = reason or "系列为空"
                 complete = complete and not reason
-                rows.append({"category": categories.get(category, category),
-                             "series": series_names.get(series, series), "value": value,
-                             "source_category": category, "source_series": series,
+                rows.append({"category": categories.get(category_key, category),
+                             "series": series_names.get(series_key, series), "value": value,
+                             "source_category": cat_value if isinstance(cat_value, str) else category,
+                             "source_series": series_value if isinstance(series_value, str) else series,
                              "unit": candidate["unit"], "source_sheet": candidate["sheet"],
                              "source_cell": "%s%d" % (get_column_letter(value_col), row_idx),
                              "category_cell": "%s%d" % (get_column_letter(cat_col), row_idx),

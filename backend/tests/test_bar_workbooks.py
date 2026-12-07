@@ -69,20 +69,46 @@ def test_aggregate_missing_cached_observation_is_never_averaged_away():
 
 
 def test_long_aliases_filter_and_keep_original_cells():
-    blob = book([["Name", "Condition", "Proportion"], ["Other region", "low", .02],
-                 ["Target region", "low", .04], ["Target region", "high", .09]])
+    blob = book([["Name", "Condition", "Proportion"], ["Other region", "low dose", .02],
+                 ["Target region", "low\xa0  dose", .04], ["Target region", "high", .09]])
     cand = {"sheet": "Data", "header_row": 1, "data_start_row": 2, "data_end_row": 4,
             "category_col": "A", "series_col": "B", "value_col": "C", "unit": "ratio", "reason": "",
-            "category_aliases": {"TR": "Target region"}, "series_aliases": {"L": "low"}}
+            "category_aliases": {"TR": "Target region"}, "series_aliases": {"L": "low dose"}}
     sheets = wc.inspect_workbook(blob)
     _, rows, complete = wc.extract_standard_rows(blob, cand, sheets)
     assert complete and len(rows) == 1
     row = next(csv.DictReader(io.StringIO(wc.standard_csv(rows))))
     assert (row["category"], row["series"], row["source_category"], row["source_series"],
-            row["source_cell"], row["value"]) == ("TR", "L", "Target region", "low", "C3", "0.04")
+            row["source_cell"], row["value"]) == ("TR", "L", "Target region", "low\xa0  dose", "C3", "0.04")
     for aliases in ({"TR": "Target", "OT": "Other region"}, {"TR": "Target region", "X": "Target region"}):
         with pytest.raises(wc.WorkbookCandidateError):
             wc.extract_standard_rows(blob, dict(cand, category_aliases=aliases), sheets)
+
+
+@pytest.mark.parametrize("empty_aliases", [None, {}])
+def test_single_series_optional_aliases_and_original_excel_label(empty_aliases):
+    original = "E76K\xa0E139A"
+    blob = book([["Variant", "Activity"], [original, 42]])
+    rule = dict(sheet="Data", header_row=1, data_start_row=2, data_end_row=2,
+                category_col="A", value_col="B", reason="", series_aliases=empty_aliases)
+    sheets = wc.inspect_workbook(blob)
+    checked = wc.validate_candidate(dict(rule, category_aliases=empty_aliases), sheets)
+    assert "category_aliases" not in checked and "series_aliases" not in checked
+    _, [row], complete = wc.extract_standard_rows(
+        blob, dict(rule, category_aliases={"double mutant": "E76K E139A"}), sheets)
+    assert complete
+    assert (row["category"], row["source_category"], row["source_cell"], row["value"]) == (
+        "double mutant", original, "B2", 42)
+
+
+@pytest.mark.parametrize("aliases", [{"": "x"}, {"x": "   "}, [], "invalid", {"x": "a" * 161},
+                                     {"x": "Low Dose", "y": "Low\xa0  Dose"}])
+def test_invalid_series_aliases_are_rejected(aliases):
+    blob = book([["Variant", "Condition", "Activity"], ["WT", "Low Dose", 42]])
+    rule = dict(sheet="Data", header_row=1, data_start_row=2, data_end_row=2,
+                category_col="A", series_col="B", value_col="C", reason="", series_aliases=aliases)
+    with pytest.raises(wc.WorkbookCandidateError, match="series_aliases"):
+        wc.validate_candidate(rule, wc.inspect_workbook(blob))
 
 
 def test_composite_columns_allow_header_names_at_different_depths():
