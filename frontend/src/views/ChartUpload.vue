@@ -31,12 +31,16 @@ function snapshotPanel() {
     generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
   }
-  panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, [mode]: state } }
+  if (mode === 'line') state = { lineResult: lineResult.value }
+  panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
 }
 
-function restorePanel(key, mode = panelCache.value[key]?.activeMode || 'structured') {
-  panelMode.value = mode
+function restorePanel(key, mode) {
   const record = panelCache.value[key] || {}
+  mode = mode || record.activeMode || (record.lineResult && record.chartType === 'line' ? 'line'
+    : record.result ? 'structured' : record.generalResult ? 'general'
+    : record.scatterRules || record.scatterResult ? 'scatter' : record.lineResult ? 'line' : 'structured')
+  panelMode.value = mode
   const saved = record[mode] || record
   const general = mode === 'general' ? saved : {}
   const scatter = mode === 'scatter' ? saved : {}
@@ -55,6 +59,13 @@ function restorePanel(key, mode = panelCache.value[key]?.activeMode || 'structur
   generalExpected.value = general.generalExpected || ''; generalConfirmUnits.value = Boolean(general.generalConfirmUnits)
   generalSourceRows.value = general.generalSourceRows || ''; generalAllRows.value = Boolean(general.generalAllRows)
   generalMappingConfirmed.value = Boolean(general.generalMappingConfirmed)
+  lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
+  lineSheet.value = record.lineSheet || ''
+  const detectedTypes = selectedChartRegion.value?.candidate.chart_types || []
+  chartType.value = record.chartType || (mode === 'line' ? 'line' :
+    detectedTypes.map(type => type === 'grouped_bar' ? 'bar' : type)
+      .find(type => ['bar', 'line', 'pie', 'scatter'].includes(type)) || 'scatter')
+  lineError.value = ''
   scatterPage.value = 0
   scatterRegionPage.value = 0
   generalError.value = ''
@@ -135,6 +146,14 @@ const regionError = ref('')
 const regionLoading = ref(false)
 const selectedRegion = ref(null)
 const selectedChartRegion = ref(null)
+const lineResult = ref(null)
+const lineBusy = ref(false)
+const lineError = ref('')
+const lineSheet = ref('')
+const lineSheets = ref([])
+const lineSheetError = ref('')
+let lineRequestId = 0
+let sheetRequestId = 0
 const cropPathCopyState = ref({})
 const chartType = ref('scatter')
 const scatterRules = ref(null)
@@ -163,7 +182,7 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
+watch([lineResult, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
   generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
@@ -206,9 +225,23 @@ const providerId = computed(() => {
 })
 const provider = computed(() => providers.value.find(p => p.id === providerId.value))
 const workbookSelected = computed(() => /\.(xlsx|xlsm)$/i.test(source.value?.name || ''))
-const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value)
+const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value)
 const validGeneralNumbers = computed(() => Number.isInteger(generalHeader.value) && generalHeader.value > 0
   && Number.isFinite(generalTolerance.value) && generalTolerance.value >= 0)
+
+const recommendedMatches = computed(() => regionResult.value?.source_recommendation?.matches || [])
+const selectedMatches = computed(() => recommendedMatches.value.filter(m => m.panel_id === selectedChartRegion.value?.candidate?.id))
+
+watch(source, async (file) => {
+  const id = ++sheetRequestId
+  lineSheets.value = []; lineSheetError.value = ''
+  if (!file || !/\.(xlsx|xlsm)$/i.test(file.name)) return
+  try {
+    const form = new FormData(); form.append('source', file)
+    const data = await postForm('/line/sheets', form)
+    if (id === sheetRequestId) lineSheets.value = data.sheets || []
+  } catch (e) { if (id === sheetRequestId) lineSheetError.value = e.message || '工作表读取失败' }
+})
 
 function selectCandidate(candidate, page) {
   if (selectedRegion.value === regionKey(candidate, page)) {
@@ -217,7 +250,6 @@ function selectCandidate(candidate, page) {
   }
   scatterRequestId++
   selectPanel(candidate, page)
-  chartType.value = candidate.chart_types?.map(t => t === 'grouped_bar' ? 'bar' : t).find(t => ['bar','line','pie','scatter'].includes(t)) || 'scatter'
   persistHistory()
 }
 
@@ -247,9 +279,10 @@ onMounted(async () => {
     if (selectedRegion.value) {
       const key = selectedRegion.value
       const cached = panelCache.value[key] || {}
-      if (result.value && (!cached.activeMode || cached.activeMode === 'structured')) snapshotPanel()
-      const mode = cached.activeMode || (result.value ? 'structured' : cached.generalResult ? 'general' : cached.scatterRules ? 'scatter' : 'structured')
-      restorePanel(key, mode)
+      if (result.value && !cached.structured) {
+        panelCache.value[key] = { ...cached, result: result.value, structured: { result: result.value } }
+      }
+      restorePanel(key)
     }
     if (!selectedChartRegion.value && regionResult.value) selectRecommended(regionResult.value)
     pendingOperation.value = ''
@@ -277,6 +310,7 @@ function pick(e, key) {
   restorePanel(null)
   recoveryNotice.value = ''; interruptedRequest.value = false
   scatterRequestId++; scatterBusy.value = false
+  lineRequestId++; lineBusy.value = false; lineResult.value = null; lineError.value = ''; lineSheet.value = ''
   scatterRules.value = null; scatterResult.value = null; scatterError.value = ''
   panelCache.value = {}
   if (key === 'image') {
@@ -307,6 +341,7 @@ async function findRegions() {
   restorePanel(null)
   recoveryNotice.value = ''; interruptedRequest.value = false
   panelCache.value = {}
+  lineRequestId++; lineBusy.value = false; lineResult.value = null; lineError.value = ''
   regionLoading.value = true; regionError.value = ''; regionResult.value = null
   scatterRequestId++; scatterBusy.value = false
   scatterRules.value = null; scatterResult.value = null; scatterError.value = ''
@@ -355,6 +390,7 @@ async function run() {
   recoveryNotice.value = ''; interruptedRequest.value = false
   panelCache.value = {}
   scatterRequestId++; scatterBusy.value = false
+  lineRequestId++; lineBusy.value = false; lineResult.value = null; lineError.value = ''
   scatterRules.value = null; scatterResult.value = null; scatterError.value = ''
   loading.value = true; error.value = ''; regionError.value = ''; result.value = null
   regionResult.value = null; selectedRegion.value = null; selectedChartRegion.value = null
@@ -624,6 +660,32 @@ function downloadCurrentSourceMapping() {
   downloadJson(currentSourceMapping.value, 'source_mapping.json')
 }
 
+async function runLine() {
+  const { candidate, page } = selectedChartRegion.value
+  selectPanel(candidate, page, 'line')
+  const requestId = ++lineRequestId
+  lineBusy.value = true; lineError.value = ''; lineResult.value = null
+  pendingOperation.value = '折线图自动识图和核验'
+  const controller = new AbortController()
+  runController = controller
+  emit('running-change', true)
+  try {
+    await persistHistory()
+    const form = scatterForm()
+    if (lineSheet.value) form.append('sheet', lineSheet.value)
+    const response = await postForm('/line/run', form, controller.signal)
+    if (requestId !== lineRequestId) return
+    lineResult.value = response
+    snapshotPanel()
+  } catch (e) {
+    if (requestId === lineRequestId) lineError.value = e.name === 'AbortError' ? '已停止折线图核验。' : (e.message || '折线图核验失败')
+  } finally {
+    if (runController === controller) runController = null
+    if (requestId === lineRequestId) { lineBusy.value = false; pendingOperation.value = ''; persistHistory() }
+    emit('running-change', false)
+  }
+}
+
 async function proposeScatterRules(candidate, page) {
   const refresh = panelMode.value === 'scatter' && Boolean(scatterRules.value || scatterResult.value)
   const requestId = ++scatterRequestId
@@ -794,7 +856,7 @@ function geometryText(position, axis) {
               @click="selectCandidate(candidate, page)">
               <img v-if="candidate.preview_data_url" :src="candidate.preview_data_url" :alt="`${candidate.id} 子图`" />
               <span><strong>{{ candidate.label ? `子图 ${candidate.label}` : candidate.id }}</strong>
-                <small>{{ candidate.id }}<template v-if="regionResult.source_recommendation?.panel_id === candidate.id"> · AI 推荐</template></small>
+                <small>{{ candidate.id }}<template v-if="regionResult.source_recommendation?.panel_id === candidate.id || recommendedMatches.some(m => m.panel_id === candidate.id)"> · AI 推荐</template></small>
               </span>
             </button>
           </template>
@@ -804,6 +866,13 @@ function geometryText(position, axis) {
             <strong>AI 推荐结果</strong>
             <p v-if="regionResult.source_recommendation?.panel_id">推荐关联源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
             <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
+            <div v-if="recommendedMatches.length && selectedChartRegion" class="match-list">
+              <p v-if="!selectedMatches.length">当前子图没有找到明确的表格推荐，可以手动选择工作表。</p>
+              <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
+                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
+                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet">选择此表</button>
+              </div>
+            </div>
           </div>
           <template v-if="selectedChartRegion">
             <div class="detail-head"><div><h3>当前选择：{{ selectedChartRegion.candidate.label ? `子图 ${selectedChartRegion.candidate.label}` : selectedChartRegion.candidate.id }}</h3><p class="sub">{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · AI 识别类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template></p></div></div>
@@ -811,10 +880,15 @@ function geometryText(position, axis) {
             <label class="chart-type">图表类型
               <select v-model="chartType" :disabled="busy"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
+            <label v-if="chartType === 'line'" class="chart-type">对应 Excel 工作表
+              <select v-model="lineSheet" :disabled="lineBusy"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
+            </label>
+            <p v-if="chartType === 'line' && lineSheetError" class="err">{{ lineSheetError }}</p>
             <p v-if="chartType === 'bar'" class="sub">按柱顶和坐标轴读图；附上工作簿可逐柱核对。</p>
-            <p v-else-if="chartType !== 'scatter'" class="sub">三尺寸比较目前支持散点图，请选择散点图继续。</p>
-            <p v-else-if="!source" class="sub">请先上传 XLSX 源表。</p>
+            <p v-else-if="chartType === 'pie'" class="sub">饼图可使用通用读图。</p>
+            <p v-else-if="!workbookSelected" class="sub">请先上传 XLSX 或 XLSM 源表。</p>
             <button v-if="chartType === 'bar'" class="primary start-view" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, Boolean(result))">{{ result ? '重新读取柱状图' : '读取柱状图' }}</button>
+            <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '识图中…' : (lineResult ? '重新读取折线图' : '读取折线图') }}</button>
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
             <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
@@ -885,8 +959,29 @@ function geometryText(position, axis) {
         <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>图读值</th><th>源表值</th><th>单元格</th><th>差值</th><th>结果</th></tr></thead><tbody><tr v-for="(r, i) in generalComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.series || '—' }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_cell || '—' }}</td><td>{{ fmt(r.difference) }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody></table></div></div>
     </section>
 
-    <div v-if="scatterError" class="err">{{ scatterError }}</div>
-    <section v-if="scatterRules" class="card">
+    <div v-if="lineError && chartType === 'line'" class="err" role="alert">{{ lineError }}</div>
+    <section v-if="lineResult && chartType === 'line'" class="card line-result">
+      <h3>折线图自动核验结果</h3>
+      <p class="sub">Python 在所选子图中按像素寻找圆形标记；图像找点与源表数值分开处理。结果表示本次读数一致情况，不是独立盲测准确率。</p>
+      <p><strong>{{ lineResult.metric?.name }}：{{ lineResult.metric?.display }}</strong></p>
+      <p class="sub">{{ lineResult.metric?.note }}</p>
+      <div v-if="lineResult.crop_preview_data_url && lineResult.crop_size" class="scatter-overlay line-overlay">
+        <img :src="lineResult.crop_preview_data_url" alt="折线图裁剪及自动识别点" />
+        <svg :viewBox="`0 0 ${lineResult.crop_size[0]} ${lineResult.crop_size[1]}`" preserveAspectRatio="none" aria-label="Python 自动找到的数据点">
+          <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ i + 1 }}</text></g>
+        </svg>
+      </div>
+      <p class="sub">红圈标出 Python 自动找到的点；没有找到或存在多个候选的点不会被猜测。</p>
+      <div class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
+      <p class="sub">源表：{{ lineResult.source_rule?.sheet }}；{{ lineResult.source_rule?.reason }}</p>
+      <div class="table-wrap"><table><thead><tr><th>横轴</th><th>系列</th><th>图像读数</th><th>源表均值</th><th>相对误差</th><th>结果</th><th>源表单元格</th></tr></thead><tbody>
+        <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}</td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>
+      </tbody></table></div>
+      <details><summary>查看识别规则</summary><pre class="line-rule">{{ JSON.stringify({ 图片规则: lineResult.image_rule, 源表规则: lineResult.source_rule }, null, 2) }}</pre></details>
+    </section>
+
+    <div v-if="scatterError && chartType === 'scatter'" class="err">{{ scatterError }}</div>
+    <section v-if="scatterRules && chartType === 'scatter'" class="card">
       <h3>散点图识别规则</h3>
       <p class="sub">请检查模型给出的绘图区、刻度和源表列。像素坐标以所选裁剪图左上角为原点，可直接修改后比较。</p>
       <p class="sub">红框应覆盖绘图区，红线应落在对应刻度上。模型的坐标可能偏移，请先核对。</p>
@@ -904,7 +999,7 @@ function geometryText(position, axis) {
       </div>
       <button class="ghost" :disabled="busy || !workbookSelected" @click="compareScatter">{{ scatterBusy ? '比较中…' : '确认规则并比较' }}</button>
     </section>
-    <section v-if="scatterResult" class="card">
+    <section v-if="scatterResult && chartType === 'scatter'" class="card">
       <h3>散点图三尺寸比较</h3>
       <p>加权源表位置覆盖率 {{ percent(scatterResult.weighted.source_coverage) }} · 加权图表区域候选匹配率 {{ percent(scatterResult.weighted.region_match_rate) }}</p>
       <p class="sub">当前按绘图区内的前景色块提取，基准 6/4/2 按绘图区缩放为实际像素大小，按大、中、小框以 4:3:3 加权。位置候选表示坐标接近，密集色块分块不代表独立点，不能作为逐点准确率。</p>
@@ -1117,6 +1212,12 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .region-copy h2,.region-page h3 { margin: 0 0 4px; font-size: 13px; }
 .region-copy p,.region-results > .sub { margin: 0 0 8px; }
 .region-page { border-top: 1px solid var(--border); padding: 12px 0; }
+.match-list { display:flex; flex-direction:column; gap:8px; margin-top:10px; }
+.match-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px; background:white; border-radius:7px; font-size:12px; }
+.line-result { display: flex; flex-direction: column; gap: 12px; }
+.line-result .line-overlay { max-width: 720px; }
+.line-difference { background: #fff1f0; color: #aa2821; }
+.line-rule { overflow: auto; max-height: 300px; white-space: pre-wrap; font-size: 12px; }
 .region-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .region-candidate { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; color: var(--muted); min-width: 0; }
 .region-candidate.selected { border: 2px solid var(--primary); background: var(--surface-2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent); }

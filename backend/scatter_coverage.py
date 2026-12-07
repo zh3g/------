@@ -8,6 +8,7 @@ import re
 
 import numpy as np
 import cv2
+from flask import has_request_context, request
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -17,6 +18,8 @@ from .workbook_candidates import _mask_numeric_text, masked_preview_rows, sheet_
 
 
 def _model_json(prompt, image=None, provider_id=None):
+    if provider_id is None and has_request_context():
+        provider_id = request.form.get('provider_id')
     provider = providers.get_config(provider_id)
     if not provider:
         raise ValueError('视觉模型尚未配置')
@@ -139,6 +142,10 @@ def workbook_preview(blob):
                         shown = '<formula>'
                     elif isinstance(value, (int, float)) and not isinstance(value, bool):
                         shown = '<numeric>'
+                    elif re.fullmatch(r'\s*(?:fig(?:ure)?\.?\s*\d+[a-z]?|\d+(?:\.\d+)?\s*MOI|[*×x]?\s*10\s*\^\s*[-+]?\d+)\s*', str(value), re.I):
+                        # Figure identifiers, group labels and unit multipliers are
+                        # structural metadata, not numerical reference results.
+                        shown = str(value).strip()
                     else:
                         shown = _mask_numeric_text(str(value))
                     cells.append({'cell': cell.coordinate, 'text': shown})
@@ -159,14 +166,30 @@ def recommend_panel(image_bytes, blob, candidates, provider_id=None):
     context = {'sheets': _masked_sheets(blob),
                'panels': [{'id': item['id'], 'label': item.get('label'), 'box': item['box'],
                            'chart_types': item.get('chart_types')} for item in candidates]}
-    prompt = ('参考图片中各子图的标题、坐标轴、标签和遮蔽数值的工作表预览，推荐与Excel最相关的子图。'
-              '只输出JSON {"panel_id":"候选id或null","reason":"简短证据"}。'
-              '不能确认时panel_id为null，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
-    result = _model_json(prompt, image_bytes, provider_id=provider_id)
+    prompt = ('参考图片中各子图的标题、坐标轴、标签和遮蔽数值的工作表预览，尽可能列出所有有结构证据的子图与Excel工作表关系。'
+              '只输出JSON {"panel_id":"默认推荐的候选id或null","reason":"总体证据",'
+              '"matches":[{"panel_id":"候选id","sheet":"实际工作表名称","range":"推荐区域或空",'
+              '"reason":"图表和表头依据","confidence":"高或中"}]}。同一子图可有多个候选工作表。'
+              '没有证据的不要猜，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
+    if provider_id is None:
+        result = _model_json(prompt, image_bytes)
+    else:
+        result = _model_json(prompt, image_bytes, provider_id=provider_id)
     valid_ids = {item['id'] for item in candidates}
     if result.get('panel_id') not in valid_ids:
         result['panel_id'] = None
-    return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300]}
+    valid_sheets = {item['sheet'] for item in context['sheets']}
+    matches=[]
+    for item in result.get('matches',[]) if isinstance(result.get('matches'),list) else []:
+        if not isinstance(item,dict) or item.get('panel_id') not in valid_ids or item.get('sheet') not in valid_sheets:
+            continue
+        matches.append({'panel_id':item['panel_id'],'sheet':item['sheet'],
+                        'range':str(item.get('range') or '')[:80], 'reason':str(item.get('reason') or '')[:300],
+                        'confidence':item.get('confidence') if item.get('confidence') in ('高','中','低') else '未评估'})
+        if len(matches)>=100: break
+    if result['panel_id'] is None and matches:
+        result['panel_id']=matches[0]['panel_id']
+    return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300], 'matches':matches}
 
 
 def propose_source_rules(blob, chart_rules, provider_id=None):

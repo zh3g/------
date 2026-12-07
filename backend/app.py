@@ -1241,6 +1241,53 @@ def _register_routes(app):
             app.logger.exception('general source comparison failed')
             return _error('源表比较失败，请检查工作表和列', 422)
 
+    @app.post("/api/chart-upload/line/sheets")
+    def chart_line_sheets():
+        from io import BytesIO
+        from openpyxl import load_workbook
+        try:
+            source = request.files.get('source')
+            if not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                return _error('请选择 XLSX 源表', 400)
+            data = source.read(config.MAX_SOURCE_BYTES + 1)
+            if len(data) > config.MAX_SOURCE_BYTES:
+                return _error('源表文件过大', 413)
+            book = load_workbook(BytesIO(data), read_only=True, data_only=False)
+            try:
+                return jsonify({'sheets':book.sheetnames[:100]})
+            finally:
+                book.close()
+        except Exception:
+            app.logger.exception('line workbook listing failed')
+            return _error('无法读取 XLSX 工作表', 422)
+
+    @app.post("/api/chart-upload/line/run")
+    def chart_line_run():
+        from . import line_chart
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source or not source.filename.lower().endswith(('.xlsx','.xlsm')):
+                return _error('请上传图片及对应的 XLSX 源表', 400)
+            image_bytes=uploaded.read(config.MAX_UPLOAD_BYTES+1)
+            source_bytes=source.read(config.MAX_SOURCE_BYTES+1)
+            if len(image_bytes)>config.MAX_UPLOAD_BYTES or len(source_bytes)>config.MAX_SOURCE_BYTES:
+                return _error('输入文件过大', 413)
+            candidate=json.loads(request.form.get('candidate') or 'null')
+            crop,provenance=_crop_chart_candidate(image_bytes,_safe_name(uploaded.filename,'figure.png'),candidate)
+            # Image inference is completed before workbook structure is inspected.
+            image_rule=line_chart.image_rules(crop)
+            selected_sheet=(request.form.get('sheet') or '').strip()
+            table_rule=line_chart.source_rules(source_bytes,image_rule,selected_sheet)
+            result=line_chart.run(crop,source_bytes,image_rule,table_rule,candidate['id'])
+            result.update({'crop_size':provenance['crop_size'],'crop_preview_data_url':provenance['crop_preview_data_url'],
+                           'crop_artifact':provenance['crop_artifact']})
+            return jsonify(result)
+        except (ValueError,KeyError,TypeError,json.JSONDecodeError) as exc:
+            return _error('折线图核验失败：'+str(exc),422)
+        except Exception:
+            app.logger.exception('line chart analysis failed')
+            return _error('折线图核验失败，请检查图片、源表及模型配置',422)
+
     @app.post("/api/chart-upload/scatter/rules")
     def chart_scatter_rules():
         from .scatter_coverage import propose_image_rules, propose_source_rules
