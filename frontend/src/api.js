@@ -87,6 +87,13 @@ export const api = {
       json: { name, base_url: baseUrl, model, api_key: apiKey }
     }),
 
+  updateProvider: (id, { adminToken, name, baseUrl, model, apiKey }) =>
+    request(`/api/providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'X-Admin-Token': adminToken || '' },
+      json: { name, base_url: baseUrl, model, api_key: apiKey }
+    }),
+
   deleteProvider: (id, adminToken) =>
     request(`/api/providers/${encodeURIComponent(id)}`, {
       method: 'DELETE',

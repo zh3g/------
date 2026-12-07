@@ -1108,131 +1108,6 @@ def _register_routes(app):
                 return _error("图像校验/保存或候选区域生成失败：%s" % type(exc).__name__, 422)
             return _error("候选区域生成失败：%s" % type(exc).__name__, 422)
 
-    @app.post("/api/chart-upload/general/read")
-    def chart_general_read():
-        from .general_chart_reader import read_chart_direct, chart_points_csv
-        from .vlm_chart_reader import VLMChartReaderError
-        try:
-            uploaded = request.files.get('file')
-            if not uploaded or not uploaded.filename:
-                return _error('请上传图表图片', 400)
-            candidate = json.loads(request.form.get('candidate') or 'null')
-            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
-            enhanced, enhancement, _ = _enhance_crop_artifacts(crop, provenance['crop_artifact'])
-            data = read_chart_direct(enhanced, chart_id=str(candidate.get('id', 'chart')))
-            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data), 'crop_size': provenance['crop_size'], 'enhancement': enhancement})
-        except VLMChartReaderError as exc:
-            return jsonify({'error': str(exc), 'code': exc.code}), 422
-        except (ValueError, TypeError, KeyError) as exc:
-            return _error(str(exc), 422)
-        except Exception:
-            app.logger.exception('general chart reading failed')
-            return _error('图表读取失败，请检查图片和模型配置', 422)
-
-    @app.post("/api/chart-upload/general/source-proposal")
-    def chart_general_source_proposal():
-        from .general_chart_workflow import propose_source_mapping
-        try:
-            source = request.files.get('source')
-            if not source:
-                return _error('请上传 XLSX 源表', 400)
-            chart = json.loads(request.form.get('chart') or '{}')
-            return jsonify(propose_source_mapping(source.read(), chart))
-        except (ValueError, TypeError, KeyError) as exc:
-            return _error(str(exc), 422)
-        except Exception:
-            app.logger.exception('general source recommendation failed')
-            return _error('源表推荐失败，请检查工作簿和模型配置', 422)
-
-    @app.post("/api/chart-upload/general/compare")
-    def chart_general_compare():
-        import csv
-        import io
-        from .general_chart_workflow import extract_source_rows, score_expected_categories
-        try:
-            source = request.files.get('source')
-            if not source:
-                return _error('请上传 XLSX 源表', 400)
-            chart = json.loads(request.form.get('chart') or '{}')
-            points = chart.get('points')
-            if not isinstance(points, list) or len(points) > 5000:
-                raise ValueError('图读数据无效')
-            sheet = request.form.get('sheet', '').strip()
-            header = int(request.form.get('header_row', '1'))
-            cat_col = request.form.get('category_column', '').strip()
-            val_col = request.form.get('value_column', '').strip()
-            series_col = request.form.get('series_column', '').strip()
-            tolerance = float(request.form.get('tolerance', '0.1'))
-            if not 0 <= tolerance <= 1e9:
-                raise ValueError('误差范围无效')
-            source_rows_text = request.form.get('source_rows')
-            source_rows = None
-            if source_rows_text:
-                try:
-                    source_rows = json.loads(source_rows_text)
-                except (ValueError, TypeError):
-                    raise ValueError('指定源数据行必须是 JSON 整数数组') from None
-            rows = extract_source_rows(source.read(), sheet, header, cat_col, val_col,
-                                       series_col or None, source_rows=source_rows)
-            lookup = {}
-            for row in rows:
-                key = (row['category'].strip().casefold(), row.get('series', '').strip().casefold())
-                lookup.setdefault(key, []).append(row)
-            results = []
-            chart_counts = {}
-            for point in points:
-                if not isinstance(point, dict):
-                    raise ValueError('图读数据点格式无效')
-                key = (str(point.get('category', '')).strip().casefold(), str(point.get('series', '')).strip().casefold())
-                if key:
-                    chart_counts[key] = chart_counts.get(key, 0) + 1
-            for point in points:
-                key = (str(point.get('category', '')).strip().casefold(), str(point.get('series', '')).strip().casefold())
-                choices = lookup.get(key, [])
-                value = point.get('value')
-                valid = (bool(key[0]) and chart_counts.get(key) == 1 and (not key[1] or bool(series_col))
-                    and len(choices) == 1 and choices[0]['status'] == 'ready'
-                    and (point.get('status') in (None, 'recognized'))
-                    and choices[0]['value'] is not None
-                    and isinstance(value, (int, float)) and not isinstance(value, bool)
-                    and __import__('math').isfinite(value))
-                delta = value - choices[0]['value'] if valid else None
-                chosen = choices[0] if len(choices) == 1 else None
-                results.append({'category': point.get('category', ''), 'series': point.get('series', ''), 'image_value': value,
-                    'source_value': chosen['value'] if chosen else None,
-                    'source_sheet': chosen['sheet'] if chosen else None,
-                    'category_cell': chosen['category_cell'] if chosen else None,
-                    'series_cell': chosen.get('series_cell') if chosen else None,
-                    'source_cell': chosen['value_cell'] if chosen else None,
-                    'difference': delta, 'status': ('符合' if abs(delta) <= tolerance else '差异') if valid else '待确认'})
-            output = io.StringIO(newline='')
-            fields = ['category', 'value', 'sheet', 'category_cell', 'value_cell', 'status'] + (['series', 'series_cell'] if series_col else [])
-            writer = csv.DictWriter(output, fieldnames=fields, lineterminator='\n')
-            writer.writeheader(); writer.writerows(rows)
-            comparison_output = io.StringIO(newline='')
-            comparison_fields = ['category', 'series', 'image_value', 'source_value', 'source_sheet',
-                                 'category_cell', 'series_cell', 'source_cell', 'difference', 'status']
-            comparison_writer = csv.DictWriter(comparison_output, fieldnames=comparison_fields,
-                                               lineterminator='\n')
-            comparison_writer.writeheader()
-            comparison_writer.writerows(results)
-            expected_text = request.form.get('expected_categories', '').strip()
-            score = None
-            if expected_text:
-                if request.form.get('confirm_single_series_units') != '1':
-                    raise ValueError('计算准确率前请确认清单完整、系列和单位一致')
-                if not series_col and any(str(p.get('series', '')).strip() for p in points):
-                    raise ValueError('多系列图表必须指定源表系列列')
-                score = score_expected_categories(results, expected_text.splitlines(), rows, multi_series=bool(series_col))
-            return jsonify({'source_csv': output.getvalue(), 'comparison_csv': comparison_output.getvalue(),
-                'rows': results, 'sheet': sheet, 'tolerance': tolerance,
-                'score': score, 'message': '逐项结果按类别及系列比较数值，单位须人工核对；完整准确率须提供人工核对的全部预期类别。'})
-        except (ValueError, TypeError, KeyError) as exc:
-            return _error(str(exc), 422)
-        except Exception:
-            app.logger.exception('general source comparison failed')
-            return _error('源表比较失败，请检查工作表和列', 422)
-
     @app.post("/api/chart-upload/scatter/rules")
     def chart_scatter_rules():
         from .scatter_coverage import propose_image_rules, propose_source_rules
@@ -1547,6 +1422,19 @@ def _register_routes(app):
         except providers.ProviderError as exc:
             return _error(str(exc), 400)
         return jsonify({"provider": provider}), 201
+
+    @app.put("/api/providers/<provider_id>")
+    def update_provider(provider_id):
+        denied = _require_admin()
+        if denied:
+            return denied
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return _error("需要 JSON 请求体")
+        try:
+            return jsonify({"provider": providers.update_provider(provider_id, payload)})
+        except providers.ProviderError as exc:
+            return _error(str(exc), 400)
 
     @app.delete("/api/providers/<provider_id>")
     def remove_provider(provider_id):

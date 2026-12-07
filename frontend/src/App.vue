@@ -69,15 +69,12 @@ function openAudit({ id, status }) {
 }
 
 function openImageUpload(files) {
-  historyRecord.value = null
   imageUpload.value = files
   imageRunId.value++
 }
 
 function goHome() {
   try { sessionStorage.removeItem('chartaudit.activeImage') } catch { /* storage unavailable */ }
-  historyRecord.value = null
-  imageUpload.value = null
   navigate('#/')
 }
 
@@ -135,10 +132,7 @@ async function openHistoryRecord(record) {
   try {
     historyRecord.value = await getHistoryRecord(record.id)
     if (!historyRecord.value?.imageBlob) throw new Error('原图文件缺失或浏览器已清理此记录')
-    imageUpload.value = null
-    imageRunId.value++
-    sessionStorage.setItem('chartaudit.activeImage', record.id)
-    navigate('#/')
+    navigate('#/chart-upload?history=' + encodeURIComponent(record.id))
   } catch (e) {
     historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}`
   }
@@ -156,11 +150,7 @@ onMounted(() => {
   parseHash()
   try {
     const active = sessionStorage.getItem('chartaudit.activeImage')
-    if (active && route.name === 'home') {
-      getHistoryRecord(active).then(record => {
-        if (record?.imageBlob && route.name === 'home' && !imageUpload.value) historyRecord.value = record
-      }).catch(e => { historyError.value = `无法恢复图片记录：${e.message || '历史数据不可用'}` })
-    }
+    if (active && route.name === 'home') navigate('#/chart-upload?history=' + encodeURIComponent(active))
   } catch { /* storage unavailable */ }
   restoreRecent()
   refreshHistory()
@@ -285,7 +275,7 @@ watch(() => route.historyId, async (id) => {
           </div>
         </section>
 
-        <ChartUpload v-if="imageUpload || historyRecord" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" :history-record="historyRecord" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
+        <ChartUpload v-if="imageUpload" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
 
 
         <section v-if="recent.length" class="recent">

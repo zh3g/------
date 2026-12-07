@@ -17,10 +17,6 @@ function snapshotPanel() {
   panelCache.value = { ...panelCache.value, [selectedRegion.value]: {
     result: result.value, scatterRules: scatterRules.value, scatterResult: scatterResult.value,
     scatterCropSize: scatterCropSize.value, scatterTab: scatterTab.value, scatterOnlyIssues: scatterOnlyIssues.value,
-    generalResult: generalResult.value, generalComparison: generalComparison.value, generalProposal: generalProposal.value,
-    generalSheet: generalSheet.value, generalHeader: generalHeader.value, generalCategoryColumn: generalCategoryColumn.value,
-    generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
-    generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
   } }
 }
 
@@ -32,14 +28,6 @@ function restorePanel(key) {
   scatterCropSize.value = saved.scatterCropSize || null
   scatterTab.value = saved.scatterTab || 0
   scatterOnlyIssues.value = Boolean(saved.scatterOnlyIssues)
-  generalResult.value = saved.generalResult || null; generalComparison.value = saved.generalComparison || null
-  generalProposal.value = saved.generalProposal || null; generalSheet.value = saved.generalSheet || ''
-  generalHeader.value = saved.generalHeader || 2; generalCategoryColumn.value = saved.generalCategoryColumn || ''
-  generalValueColumn.value = saved.generalValueColumn || ''; generalTolerance.value = saved.generalTolerance ?? 0.1
-  generalSeriesColumn.value = saved.generalSeriesColumn || ''
-  generalExpected.value = saved.generalExpected || ''; generalConfirmUnits.value = Boolean(saved.generalConfirmUnits)
-  generalSourceRows.value = saved.generalSourceRows || ''; generalAllRows.value = Boolean(saved.generalAllRows)
-  generalMappingConfirmed.value = Boolean(saved.generalMappingConfirmed)
   scatterPage.value = 0
   scatterError.value = ''
 }
@@ -89,24 +77,9 @@ const regionError = ref('')
 const regionLoading = ref(false)
 const selectedRegion = ref(null)
 const selectedChartRegion = ref(null)
+const chartType = ref('scatter')
 const cropPathCopyState = ref({})
 const scatterRules = ref(null)
-const generalResult = ref(null)
-const generalComparison = ref(null)
-const generalSheet = ref('')
-const generalHeader = ref(2)
-const generalCategoryColumn = ref('')
-const generalValueColumn = ref('')
-const generalSeriesColumn = ref('')
-const generalTolerance = ref(0.1)
-const generalBusy = ref(false)
-const generalError = ref('')
-const generalProposal = ref(null)
-const generalExpected = ref('')
-const generalConfirmUnits = ref(false)
-const generalSourceRows = ref('')
-const generalAllRows = ref(false)
-const generalMappingConfirmed = ref(false)
 const scatterResult = ref(null)
 const scatterBusy = ref(false)
 let scatterRequestId = 0
@@ -116,8 +89,7 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
-  generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed], () => {
+watch([scatterRules, scatterResult, scatterTab, scatterOnlyIssues], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
   saveOptionsTimer = setTimeout(() => { snapshotPanel(); persistHistory() }, 700)
@@ -149,6 +121,30 @@ const scatterSourceRows = computed(() => scatterOnlyIssues.value ? scatterAllSou
 const API = '/api/chart-upload'
 const ecloud = computed(() => providers.value.find((p) => p.id === 'ecloud'))
 
+function selectCandidate(candidate, page) {
+  const key = regionKey(candidate, page)
+  if (selectedRegion.value !== key) {
+    snapshotPanel()
+    scatterRequestId++
+    selectedRegion.value = key
+    selectedChartRegion.value = { candidate, page }
+    restorePanel(key)
+    chartType.value = 'scatter'
+    persistHistory()
+  } else {
+    selectedChartRegion.value = { candidate, page }
+  }
+}
+
+function selectRecommended(detection) {
+  const pages = detection?.pages || []
+  const recommendedId = detection?.source_recommendation?.panel_id
+  const recommendedPage = recommendedId && pages.find(p => p.candidates?.some(c => c.id === recommendedId))
+  const page = recommendedPage || pages.find(p => p.candidates?.length)
+  const candidate = page?.candidates?.find(c => c.id === recommendedId) || page?.candidates?.[0]
+  if (candidate) selectCandidate(candidate, page)
+}
+
 onMounted(() => {
   if (!providers.value.length) loadProviders({ silent: true })
   if (props.historyRecord?.type === 'image') {
@@ -164,6 +160,7 @@ onMounted(() => {
     // Migrate old single-result records without discarding their recognized data.
     if (selectedRegion.value && !panelCache.value[selectedRegion.value] && result.value) snapshotPanel()
     if (selectedRegion.value) restorePanel(selectedRegion.value)
+    if (!selectedChartRegion.value && regionResult.value) selectRecommended(regionResult.value)
     pendingOperation.value = ''
     if (saved.pendingOperation) {
       interruptedRequest.value = true
@@ -220,6 +217,7 @@ async function findRegions() {
     form.append('provider_id', 'ecloud')
     const detection = await postForm('/regions', form)
     regionResult.value = detection
+    selectRecommended(detection)
     await continueSingleImageCandidate(detection, readRegion)
   } catch (e) {
     regionError.value = e.message || '候选区域生成失败'
@@ -263,6 +261,7 @@ async function run() {
     form.append('provider_id', 'ecloud')
     const detection = await postForm('/regions', form, controller.signal)
     regionResult.value = detection
+    selectRecommended(detection)
     const continuation = continueSingleImageCandidate(detection, (candidate, page) => readRegion(candidate, page, controller.signal))
     if (continuation) await continuation
   } catch (e) {
@@ -427,82 +426,6 @@ function scatterForm() {
   return form
 }
 
-async function readGeneral(candidate, page, force = false) {
-  if (selectedRegion.value && selectedRegion.value !== regionKey(candidate, page)) snapshotPanel()
-  selectedRegion.value = regionKey(candidate, page)
-  selectedChartRegion.value = { candidate, page }
-  if (!force && panelCache.value[selectedRegion.value]?.generalResult) {
-    restorePanel(selectedRegion.value)
-    generalError.value = ''
-    return
-  }
-  generalBusy.value = true; generalError.value = ''; generalResult.value = null; generalComparison.value = null; generalProposal.value = null; generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false
-  try {
-    const form = new FormData()
-    form.append('file', regionFile.value)
-    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
-      sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
-    generalResult.value = await postForm('/general/read', form)
-  } catch (e) { generalError.value = e.message || '读图失败' }
-  finally { generalBusy.value = false }
-}
-
-async function suggestGeneralSource() {
-  generalBusy.value = true; generalError.value = ''; generalProposal.value = null; generalComparison.value = null; generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false
-  try {
-    const form = new FormData()
-    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
-    const p = await postForm('/general/source-proposal', form)
-    generalProposal.value = p
-    generalSheet.value = p.sheet; generalHeader.value = p.header_row
-    generalCategoryColumn.value = p.category_column; generalValueColumn.value = p.value_column
-    generalSeriesColumn.value = p.series_column || ''
-    generalSourceRows.value = (p.selected_rows || []).join(', '); generalAllRows.value = false
-  } catch (e) { generalError.value = e.message || '源表推荐失败' }
-  finally { generalBusy.value = false }
-}
-
-async function compareGeneral() {
-  generalBusy.value = true; generalError.value = ''; generalComparison.value = null
-  try {
-    let sourceRows = null
-    if (!generalAllRows.value) {
-      const parts = generalSourceRows.value.split(/[，,\s]+/).filter(Boolean)
-      if (!parts.length || parts.some(part => !/^[1-9]\d*$/.test(part))) throw new Error('请填写要提取的 Excel 行号，使用逗号分隔')
-      sourceRows = parts.map(Number)
-      if (new Set(sourceRows).size !== sourceRows.length) throw new Error('源表行号不能重复')
-    }
-    const form = new FormData()
-    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
-    form.append('sheet', generalSheet.value); form.append('header_row', String(generalHeader.value))
-    form.append('category_column', generalCategoryColumn.value); form.append('value_column', generalValueColumn.value)
-    form.append('series_column', generalSeriesColumn.value)
-    if (sourceRows) form.append('source_rows', JSON.stringify(sourceRows))
-    form.append('tolerance', String(generalTolerance.value))
-    form.append('expected_categories', generalExpected.value)
-    form.append('confirm_single_series_units', generalConfirmUnits.value ? '1' : '0')
-    generalComparison.value = await postForm('/general/compare', form)
-  } catch (e) { generalError.value = e.message || '源表比较失败' }
-  finally { generalBusy.value = false }
-}
-
-function clearGeneralSourceRows() {
-  generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false; generalComparison.value = null
-}
-
-function downloadCurrentSourceMapping() {
-  const parts = generalSourceRows.value.split(/[，,\s]+/).filter(Boolean)
-  if (!generalAllRows.value && (!parts.length || parts.some(part => !/^[1-9]\d*$/.test(part)))) {
-    generalError.value = '请先填写有效的源表行号'; return
-  }
-  downloadJson({ sheet: generalSheet.value, header_row: generalHeader.value,
-    category_column: generalCategoryColumn.value, value_column: generalValueColumn.value,
-    series_column: generalSeriesColumn.value || null,
-    source_rows: generalAllRows.value ? null : parts.map(Number),
-    selection: generalAllRows.value ? 'all' : 'selected',
-    note: '当前填写的源表位置；请核对图片和源表的对应关系。' }, 'source_mapping.json')
-}
-
 async function proposeScatterRules(candidate, page) {
   const requestId = ++scatterRequestId
   selectedRegion.value = regionKey(candidate, page)
@@ -540,14 +463,6 @@ function percent(value) {
 function downloadCsv(text, name) {
   if (!text) return
   const blob = new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url; a.download = name; a.click()
-  URL.revokeObjectURL(url)
-}
-
-function downloadJson(value, name) {
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = name; a.click()
@@ -654,68 +569,47 @@ function geometryText(position, axis) {
       <h2>{{ regionResult.detection_method === 'vlm' ? '视觉大模型整图判断与候选框' : '几何候选框（非视觉大模型）' }}</h2>
       <p v-if="regionResult.detection_method === 'vlm'" class="sub">AI 判断：{{ regionResult.kind === 'pdf' ? (regionResult.is_composite ? 'PDF 页面中包含复合图子图' : 'PDF 页面按页检查') : (regionResult.is_composite ? '复合图（多个子图）' : '单图（一个完整图表）') }}。{{ regionResult.reason }}<template v-if="regionResult.is_composite">候选框坐标为相对整页/整图比例 [x0, y0, x1, y1]；预览供用户选取。</template><template v-else>完整页面/图像框将保留原始裁剪、生成增强图并供后续读图。</template></p>
       <p v-else class="sub">{{ regionResult.reason }} 坐标为相对于 PDF 原页的归一化 [x0, y0, x1, y1]。这些是几何启发式候选，不是 AI 判断。</p>
-      <p v-if="selectedRegion" class="selected-note">当前选中框：{{ selectedRegion }}。裁剪预览显示在对应候选卡片中。</p>
-      <p v-if="regionResult.truncated" class="sub">文档共 {{ regionResult.page_count }} 页，本次仅处理前 {{ regionResult.processed_page_count }} 页。</p>
-      <article v-for="page in regionResult.pages" :key="page.page" class="region-page">
-        <h3>{{ regionResult.kind === 'pdf' ? `PDF 第 ${page.page} 页` : '图片' }} · {{ page.candidates.length }} 个候选</h3>
-        <div class="region-grid">
-          <div v-for="candidate in page.candidates" :key="candidate.id" class="region-candidate" :class="{ selected: selectedRegion === regionKey(candidate, page) }">
-            <strong>{{ candidate.id }}<template v-if="candidate.label"> · 标签 {{ candidate.label }}</template><template v-if="candidate.confidence !== undefined"> · 置信度 {{ candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === candidate.id"> · AI 推荐关联源表</template></strong>
-            <small v-if="regionResult.source_recommendation?.panel_id === candidate.id">{{ regionResult.source_recommendation.reason }}</small>
-            <div class="enhancement-preview-pair">
-              <figure><img v-if="candidate.preview_data_url" :src="candidate.preview_data_url" :alt="`${candidate.id} 原始裁剪图`" /><figcaption>原始裁剪（保留）</figcaption></figure>
-              <figure v-if="candidate.enhancement?.status === 'enhanced'"><img :src="candidate.enhanced_preview_data_url" :alt="`${candidate.id} 增强裁剪图`" /><figcaption>算法增强图 · {{ candidate.enhancement.output_size?.join(' × ') }}</figcaption></figure>
-              <figure v-else><figcaption>增强{{ candidate.enhancement?.status === 'disabled' ? '已关闭' : '失败，已回退' }}；后续读图使用原始裁剪</figcaption></figure>
-            </div>
-            <code>整图归一化框: {{ candidate.box.join(', ') }}</code>
-            <small v-if="regionResult.detection_method === 'vlm'">{{ candidate.shared_axes_group ? `共用坐标轴组：${candidate.shared_axes_group}` : '未标记共用坐标轴' }}</small>
-            <small v-if="candidate.chart_types?.length">图表类型：{{ candidate.chart_types.join(' + ') }}</small>
-            <small>{{ candidate.source }}<template v-if="candidate.review_required"> · 边界待确认</template><template v-if="candidate.review_flags?.length"> · 模型标记：{{ candidate.review_flags.join('、') }}</template><template v-else-if="regionResult.detection_method === 'vlm'"> · 无模型复核标记</template></small>
-            <small v-if="candidate.box[0] === 0 && candidate.box[1] === 0 && candidate.box[2] === 1 && candidate.box[3] === 1" class="whole-warning">{{ regionResult.is_composite ? '全图候选：后续按此框裁剪；当前框仍需用户选取。' : '单图完整框：已保留原始裁剪并生成增强图，供后续读图。' }}</small>
-             <small v-if="candidate.crop_margin_clamped">留白超出原图边界，裁剪已安全夹紧；这是留白说明，不代表子图内容被截断。</small>
-             <small v-if="candidate.crop_review_flags?.length">裁剪检查标记：{{ candidate.crop_review_flags.join('、') }}</small>
-            <small v-if="candidate.crop_artifact">子图裁剪和预览已保存。</small>
-             <button v-if="candidate.crop_artifact" class="ghost path-copy" @click.stop="copyCropAbsolutePath(candidate.crop_artifact.crop_absolute_path, `candidate:${regionKey(candidate, page)}`)">{{ cropPathCopyState[`candidate:${regionKey(candidate, page)}`]?.copied ? '已复制绝对路径' : '复制子图绝对路径' }}</button>
-             <small v-if="cropPathCopyState[`candidate:${regionKey(candidate, page)}`]?.message" role="status">{{ cropPathCopyState[`candidate:${regionKey(candidate, page)}`].message }}</small>
-             <button class="ghost read-region" :disabled="loading" @click="readRegion(candidate, page)">{{ loading && selectedRegion === regionKey(candidate, page) ? '读取中…' : '读取此候选' }}</button>
-             <button class="ghost read-region" :disabled="loading" @click="readRegion(candidate, page, undefined, true)">重新识图</button>
-             <button class="ghost" :disabled="generalBusy" @click="readGeneral(candidate, page)">AI 通用读图并生成 CSV</button>
-             <button class="ghost" :disabled="generalBusy" @click="readGeneral(candidate, page, true)">重新通用读图</button>
-             <button class="ghost" :disabled="scatterBusy || !source" @click="proposeScatterRules(candidate, page)">{{ scatterBusy && selectedRegion === regionKey(candidate, page) ? '生成规则中…' : '散点图三尺寸比较' }}</button>
+      <div class="candidate-layout">
+        <aside class="candidate-sidebar" aria-label="子图列表">
+          <h3>子图列表</h3>
+          <template v-for="page in regionResult.pages" :key="page.page">
+            <p v-if="regionResult.kind === 'pdf'" class="sub">第 {{ page.page }} 页</p>
+            <button v-for="candidate in page.candidates" :key="candidate.id" type="button"
+              class="candidate-choice" :class="{ selected: selectedRegion === regionKey(candidate, page) }"
+              :disabled="scatterBusy || loading" :aria-pressed="selectedRegion === regionKey(candidate, page)"
+              @click="selectCandidate(candidate, page)">
+              <img v-if="candidate.preview_data_url" :src="candidate.preview_data_url" :alt="`${candidate.id} 子图`" />
+              <span><strong>{{ candidate.label ? `子图 ${candidate.label}` : candidate.id }}</strong>
+                <small>{{ candidate.id }}<template v-if="regionResult.source_recommendation?.panel_id === candidate.id"> · AI 推荐</template></small>
+              </span>
+            </button>
+          </template>
+        </aside>
+        <div class="candidate-detail">
+          <div class="recommendation">
+            <strong>AI 推荐结果</strong>
+            <p v-if="regionResult.source_recommendation?.panel_id">推荐关联源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
+            <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
           </div>
+          <template v-if="selectedChartRegion">
+            <div class="detail-head"><div><h3>当前选择：{{ selectedChartRegion.candidate.label ? `子图 ${selectedChartRegion.candidate.label}` : selectedChartRegion.candidate.id }}</h3><p class="sub">{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · AI 识别类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template></p></div></div>
+            <div class="detail-preview"><img v-if="selectedChartRegion.candidate.preview_data_url" :src="selectedChartRegion.candidate.preview_data_url" alt="所选子图原始裁剪" /></div>
+            <label class="chart-type">图表类型
+              <select v-model="chartType" :disabled="scatterBusy"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
+            </label>
+            <p v-if="chartType !== 'scatter'" class="sub">三尺寸比较目前支持散点图，请选择散点图继续。</p>
+            <p v-else-if="!source" class="sub">请先上传 XLSX 源表。</p>
+            <button class="primary start-view" :disabled="scatterBusy || loading || !source || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
+            <details class="candidate-more"><summary>更多子图操作与信息</summary>
+              <p class="sub">{{ selectedChartRegion.candidate.source }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · 图表类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template><template v-if="selectedChartRegion.candidate.review_required"> · 边界待确认</template></p>
+              <p v-if="selectedChartRegion.candidate.crop_review_flags?.length" class="sub">裁剪检查：{{ selectedChartRegion.candidate.crop_review_flags.join('、') }}</p>
+              <div class="candidate-actions"><button class="ghost" :disabled="loading || scatterBusy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page)">读取此候选</button><button class="ghost" :disabled="loading || scatterBusy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, true)">重新读取候选</button><button v-if="selectedChartRegion.candidate.crop_artifact" class="ghost" @click="copyCropAbsolutePath(selectedChartRegion.candidate.crop_artifact.crop_absolute_path, `candidate:${selectedRegion}`)">复制子图路径</button></div>
+              <p v-if="cropPathCopyState[`candidate:${selectedRegion}`]?.message" class="sub">{{ cropPathCopyState[`candidate:${selectedRegion}`].message }}</p>
+            </details>
+          </template>
+          <p v-else class="sub">尚未发现可选子图。</p>
         </div>
-      </article>
-    </section>
-
-    <div v-if="generalError" class="err">{{ generalError }}</div>
-    <section v-if="generalResult" class="card">
-      <h3>AI 通用读图结果</h3>
-      <p>估计值由模型直接读图得到，应与源表核对。</p>
-      <button class="ghost" @click="downloadCsv(generalResult.chart_csv, 'chart_readings.csv')">下载图表 CSV</button>
-      <button class="ghost" @click="downloadJson(generalResult.chart, 'chart_readings.json')">下载 AI 读图 JSON</button>
-      <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr></thead><tbody><tr v-for="(p, i) in generalResult.chart.points" :key="i"><td>{{ p.category }}</td><td>{{ p.series }}</td><td>{{ p.value ?? '未知' }}</td><td>{{ p.unit }}</td><td>{{ p.value_source }}</td></tr></tbody></table></div>
-      <div v-if="source"><p>让 AI 推荐源表位置，或手动填写：</p>
-        <button class="ghost" :disabled="generalBusy" @click="suggestGeneralSource">AI 推荐源表位置</button>
-        <p v-if="generalProposal"><strong>AI 初步建议：</strong>{{ generalProposal.reason }}{{ generalProposal.uncertain ? '（需要确认；相似工作表：' + (generalProposal.similar_sheets?.join('、') || '请查看源表') + '）' : '' }}</p>
-        <p v-if="generalSheet && generalCategoryColumn && generalValueColumn" class="general-source-current">当前实际取数位置：{{ generalSheet }}，表头第 {{ generalHeader }} 行，类别 {{ generalCategoryColumn.toUpperCase() }} 列，数值 {{ generalValueColumn.toUpperCase() }} 列，{{ generalSeriesColumn ? '系列 ' + generalSeriesColumn.toUpperCase() + ' 列' : '单系列（无系列列）' }}。</p>
-        <label>工作表 <input v-model="generalSheet" @input="clearGeneralSourceRows" /></label>
-        <label>表头行 <input v-model.number="generalHeader" type="number" min="1" @input="clearGeneralSourceRows" /></label>
-        <label>类别列 <input v-model="generalCategoryColumn" placeholder="例如 B" @input="clearGeneralSourceRows" /></label>
-        <label>数值列 <input v-model="generalValueColumn" placeholder="例如 F" @input="clearGeneralSourceRows" /></label>
-        <label>系列列（可选） <input v-model="generalSeriesColumn" placeholder="例如 C" @input="clearGeneralSourceRows" /></label>
-        <div class="general-row-selection"><strong>从源表提取哪些行？</strong><p>AI 建议工作表和列后，程序按图中类别找出对应行；请核对，漏掉的行可手动补上。</p>
-          <label><input v-model="generalAllRows" type="checkbox" @change="generalComparison = null; generalMappingConfirmed = false" /> 表中数据全部对应图片，提取表头后的全部行</label>
-          <label v-if="!generalAllRows">指定行号 <input v-model="generalSourceRows" placeholder="例如 3, 4, 186, 191" @input="generalComparison = null; generalMappingConfirmed = false" /></label>
-          <p v-if="generalProposal?.unresolved_categories?.length" class="general-review">未能唯一匹配：{{ generalProposal.unresolved_categories.map(x => x.category + '（' + x.reason + '）').join('、') }}。请检查工作表或补充行号。</p>
-          <button class="ghost" :disabled="!generalSheet || !generalCategoryColumn || !generalValueColumn || (!generalAllRows && !generalSourceRows.trim())" @click="downloadCurrentSourceMapping">下载当前源表位置 JSON</button>
-          <label><input v-model="generalMappingConfirmed" type="checkbox" @change="generalComparison = null" /> 已核对工作表、列和提取行与图片对应</label>
-        </div>
-        <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="generalComparison = null" /></label>
-        <details><summary>计算准确率（可选）</summary><p>人工填写图中全部应读数据，每行一项。单系列填写类别；多系列填写“类别 | 系列”。漏读计入分母。</p><textarea v-model="generalExpected" rows="5" placeholder="每行一个完整类别" @input="generalComparison = null" /><label><input v-model="generalConfirmUnits" type="checkbox" @change="generalComparison = null" /> 已确认清单完整、系列对应且两边单位一致</label></details>
-        <button class="ghost" :disabled="generalBusy || !generalMappingConfirmed || !generalSheet || !generalCategoryColumn || !generalValueColumn || (!generalAllRows && !generalSourceRows.trim())" @click="compareGeneral">提取源表并比较</button>
       </div>
-      <div v-if="generalComparison" class="general-comparison"><h4>图表与源表比较</h4><p>{{ generalComparison.message }}</p><div v-if="generalComparison.score" class="general-score"><strong>{{ percent(generalComparison.score.accuracy) }}</strong><span>符合 {{ generalComparison.score.correct }} / {{ generalComparison.score.total }} 项 · 漏读 {{ generalComparison.score.missing }} · 多读 {{ generalComparison.score.extra_count }}</span><small>{{ generalComparison.score.note }}</small></div><button class="ghost" @click="downloadCsv(generalComparison.source_csv, 'source.csv')">下载标准 CSV</button><button v-if="generalComparison.comparison_csv" class="ghost" @click="downloadCsv(generalComparison.comparison_csv, 'comparison.csv')">下载比较明细 CSV</button>
-        <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>图读值</th><th>源表值</th><th>单元格</th><th>差值</th><th>结果</th></tr></thead><tbody><tr v-for="(r, i) in generalComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.series || '—' }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_cell }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody></table></div></div>
     </section>
 
     <div v-if="scatterError" class="err">{{ scatterError }}</div>
@@ -910,15 +804,6 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .candidate-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .candidate p,.sub,small { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .candidate-summary { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--muted); }
-.general-source-current { margin: 6px 0 10px; padding: 8px 10px; border-left: 3px solid var(--primary); border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: 11px; line-height: 1.5; }
-.general-row-selection { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
-.general-row-selection label { display: block; margin: 6px 0; }
-.general-comparison { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
-.general-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 12px; margin: 12px 0; background: var(--surface-2); border-radius: 8px; }
-.general-score strong { font-size: 24px; color: var(--primary); }
-.general-score small { flex-basis: 100%; }
-.general-ok { color: #168047; font-weight: 600; }
-.general-review { color: #bd3c2c; font-weight: 600; }
 .region-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .region-form > label { min-width: 0; max-width: 100%; }
 .region-form input { max-width: 100%; min-width: 0; }
@@ -926,6 +811,25 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .region-copy h2,.region-page h3 { margin: 0 0 4px; font-size: 13px; }
 .region-copy p,.region-results > .sub { margin: 0 0 8px; }
 .region-page { border-top: 1px solid var(--border); padding: 12px 0; }
+.candidate-layout { display: grid; grid-template-columns: minmax(190px, 260px) minmax(0, 1fr); gap: 20px; margin-top: 18px; align-items: start; }
+.candidate-sidebar { display: flex; flex-direction: column; gap: 8px; max-height: 660px; overflow: auto; padding-right: 4px; }
+.candidate-sidebar h3 { margin: 0 0 4px; font-size: 14px; }
+.candidate-choice { display: flex; align-items: center; text-align: left; gap: 10px; width: 100%; padding: 8px; background: white; border: 1px solid var(--border); border-radius: 9px; color: var(--text); cursor: pointer; }
+.candidate-choice.selected { border-color: var(--primary); background: var(--surface-2); box-shadow: 0 0 0 1px var(--primary); }
+.candidate-choice img { width: 72px; height: 62px; object-fit: contain; border: 1px solid var(--border); background: white; flex: none; }
+.candidate-choice span { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.candidate-choice small { color: var(--muted); }
+.candidate-detail { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.recommendation { background: #eef5ff; border: 1px solid #d0e0fa; border-radius: 10px; padding: 13px 15px; color: #244a81; }
+.recommendation p { margin: 6px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.detail-head h3 { margin: 0 0 4px; }
+.detail-preview { display: flex; justify-content: center; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.detail-preview img { max-width: 100%; max-height: 360px; object-fit: contain; }
+.chart-type { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-weight: 600; }
+.chart-type select { min-width: 180px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: white; color: var(--text); }
+.start-view { align-self: flex-start; min-width: 140px; }
+.candidate-more summary { cursor: pointer; color: var(--primary); }
+.candidate-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .region-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .region-candidate { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; color: var(--muted); min-width: 0; }
 .region-candidate.selected { border: 2px solid var(--primary); background: var(--surface-2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent); }
@@ -950,6 +854,8 @@ tr.different { background: var(--fail-soft); }
 .mono { font-family: var(--mono); }
 .reason { white-space: normal; min-width: 220px; color: var(--muted); }
 @media(max-width:700px) {
+  .candidate-layout { grid-template-columns: minmax(0, 1fr); }
+  .candidate-sidebar { max-height: 260px; }
   .metric { align-items:flex-start; flex-direction:column; }
   .upload-page { padding:16px 12px 30px; }
   .head { align-items:flex-start; }

@@ -40,8 +40,8 @@ FRONTEND_DIST = _expand(
 HOST = os.environ.get("CHARTAUDIT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CHARTAUDIT_PORT", "8765"))
 
-MAX_UPLOAD_BYTES = int(os.environ.get("CHARTAUDIT_MAX_UPLOAD_BYTES", str(128 * 1024 * 1024)))
-MAX_SOURCE_BYTES = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_BYTES", str(100 * 1024 * 1024)))
+MAX_UPLOAD_BYTES = int(os.environ.get("CHARTAUDIT_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
+MAX_SOURCE_BYTES = int(os.environ.get("CHARTAUDIT_MAX_SOURCE_BYTES", str(32 * 1024 * 1024)))
 # History snapshots include the source files plus saved recognition/crop results.
 # Keep a separate, larger cap so ordinary API upload limits do not reject a
 # resumable workflow snapshot after analysis has added its preview data.
