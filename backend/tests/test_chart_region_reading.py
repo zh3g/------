@@ -87,6 +87,7 @@ def test_failed_automatic_source_selection_keeps_completed_image_csv(monkeypatch
     assert data["status"] == "awaiting_selection" and data["chart_snapshot"]
     assert data["chart_rows"][0]["chart_value"] == 12 and "Aster" in data["chart_csv"]
     assert data["candidate_ranges"] == [{"sheet": "Sheet", "range": "B2:B2"}]
+    assert data["metric"]["name"] == "待复核"
 
 
 def test_single_series_regions_to_dual_csv_with_late_inline_headers(monkeypatch):

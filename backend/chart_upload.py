@@ -573,35 +573,56 @@ def _candidate_preview(blob, candidate, sheets):
             "range_note": "已由 Python 从原工作簿读取；公式缓存缺失/空值会保留为待复核"}
 
 
-def _single_series_alignment_evidence(chart_rows, standard_rows, candidate):
+def _signed_label(text):
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff+-]", "", str(text or "").lower().replace("−", "-"))
+
+
+def _comparison_key_text(declared, ready):
+    """Only distinguish signs when two source keys would otherwise collapse."""
+    if declared:
+        return lambda text: str(text or "").strip()
+    seen = {}
+    for row in ready:
+        category, series = row["category"], row["series"]
+        key = (_norm(category), _norm(series))
+        signed = (_signed_label(category), _signed_label(series))
+        if seen.setdefault(key, signed) != signed:
+            return _signed_label
+    return _norm
+
+
+def _single_series_alignment_evidence(chart_rows, standard_rows, candidate, key_text=_norm):
     """Return auditable evidence for a structural one-series fallback, else None."""
     if not chart_rows or not standard_rows:
         return None
     if any(row.get("series") != "单系列" for row in chart_rows):
         return None
-    chart_categories = [_norm(row.get("category")) for row in chart_rows]
-    source_categories = [_norm(row.get("category")) for row in standard_rows]
+    chart_categories = [key_text(row.get("category")) for row in chart_rows]
     if (not all(chart_categories) or len(set(chart_categories)) != len(chart_categories)
-            or not all(source_categories) or len(set(source_categories)) != len(source_categories)):
+            or not all(key_text(row.get("category")) for row in standard_rows)):
         return None
 
-    source_series = {_norm(row.get("series")) for row in standard_rows if _norm(row.get("series"))}
-    if candidate.get("series_col"):
-        if len(source_series) != 1 or any(not _norm(row.get("series")) for row in standard_rows):
+    source_series = {key_text(row.get("series")) for row in standard_rows}
+    if candidate.get("groups"):
+        if not source_series <= {"", "单系列"} or candidate.get("series_aliases"):
+            return None
+        structure = "聚合候选无多系列（单系列结构）"
+    elif candidate.get("series_col"):
+        if len(source_series) != 1 or "" in source_series:
             return None
         structure = "series_col=%s，范围内唯一系列=%s" % (
             candidate["series_col"], next(iter(source_series)))
     elif candidate.get("value_cols"):
-        if len(candidate["value_cols"]) != 1 or len(source_series) > 1:
+        if len(candidate["value_cols"]) != 1 or len(source_series - {""}) > 1:
             return None
         structure = "value_cols 仅含一列（%s）" % candidate["value_cols"][0]
     else:
-        if len(source_series) > 1 or any(_norm(row.get("series")) for row in standard_rows):
+        if source_series != {""}:
             return None
         structure = "标准候选无 series_col/value_cols（单值列结构）"
     return {
         "basis": "single_series_structure",
-        "evidence": "图像模型明确标记单系列；%s；图/标准类别各自唯一" % structure,
+        "evidence": "图像模型明确标记单系列；%s；图中类别唯一，源表按行检查重复键" % structure,
     }
 
 
@@ -628,8 +649,8 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                   review_reason=None, selection_source="AI唯一候选"):
     # Declarative rules have already mapped both labels. Preserve signs such as CyA + / CyA -.
     declared = bool(candidate.get("groups") or candidate.get("category_aliases") or candidate.get("series_aliases"))
-    key_text = (lambda value: str(value or "").strip()) if declared else _norm
     ready = [r for r in standard_rows if r["status"] == "ready"]
+    key_text = _comparison_key_text(declared, ready)
     keys = [(key_text(r["category"]), key_text(r["series"])) for r in ready]
     key_counts = Counter(keys)
     unique_keys = all(count == 1 for count in key_counts.values())
@@ -640,7 +661,10 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
     # Unknown series cannot be assigned to multiple explicit source series.
     series_ambiguous = bool((candidate.get("series_col") or candidate.get("value_cols"))
                             and len(source_series) > 1 and not chart_series)
-    single_series_evidence = None if declared else _single_series_alignment_evidence(chart_rows, standard_rows, candidate)
+    single_series_evidence = None
+    if not candidate.get("series_aliases"):
+        single_series_evidence = _single_series_alignment_evidence(chart_rows, standard_rows, candidate, key_text)
+    single_category_counts = Counter(category for category, _ in keys) if single_series_evidence else {}
     chart_index = {}
     scatter_numeric_index = {}
     single_series_index = {}
@@ -679,14 +703,15 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                "series_match_evidence": None}
         if src["status"] == "ready":
             source_key = (key_text(src["category"]), key_text(src["series"]))
-            if key_counts.get(source_key, 0) > 1:
+            if key_counts.get(source_key, 0) > 1 or single_category_counts.get(source_key[0], 0) > 1:
+                metric_complete = False
                 row["comparison_status"] = "review"
                 row["comparison_reason"] = "标准表类别/系列键重复，无法唯一对齐"
                 comparison.append(row)
                 continue
             is_scatter = any(r.get("chart_type") == "scatter" for r in chart_rows)
             numeric_category = _numeric_category_key(src["category"]) if is_scatter else None
-            numeric_key = ((numeric_category, _norm(src["series"]))
+            numeric_key = ((numeric_category, key_text(src["series"]))
                            if numeric_category is not None else None)
             if numeric_key is not None and numeric_source_key_counts.get(numeric_key, 0) > 1:
                 row["comparison_reason"] = "散点图数值 x 类别重复，无法唯一对齐"
@@ -698,7 +723,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
             if not matches and numeric_key is not None:
                 matches = scatter_numeric_index.get(numeric_key, [])
             if not matches and single_series_evidence:
-                matches = single_series_index.get(_norm(src["category"]), [])
+                matches = single_series_index.get(key_text(src["category"]), [])
                 if not matches and numeric_category is not None:
                     matches = scatter_single_series_index.get(numeric_category, [])
                 if matches:
@@ -1130,7 +1155,7 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
                 "standard_rows": [], "standard_csv": None, "excel_csv": None,
                 "candidates": [], "candidate_count": 0, "candidate_ranges": ranges,
                 "comparison": [], "diagnostics": diagnose(chart_info, chart_rows, []),
-                "metric": {"state": "review", "value": None, "numerator": 0, "denominator": 0,
+                "metric": {"state": "review", "name": "待复核", "value": None, "numerator": 0, "denominator": 0,
                            "display": "请选择工作表和区间", "note": str(exc)}, "selection_source": None}
 
 

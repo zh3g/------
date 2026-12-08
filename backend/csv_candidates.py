@@ -237,7 +237,7 @@ def propose_candidates(blob, chart_labels=None, chart_unit=None, source_name="so
     if not provider:
         raise CsvCandidateError("所选供应商模型配置不可用")
     key = providers.get_api_key(provider["id"])
-    if not key:
+    if not key and provider["id"] != "codex-session":
         raise CsvCandidateError("AI CSV 判断不可用：所选供应商尚未配置 API Key")
     response = ai.structure_chat(provider, key, [{"role": "system", "content": "你只定位 CSV 结构，不输出或推断数值。"},
                                       {"role": "user", "content": _prompt(info, chart_labels, chart_unit)}], max_tokens=1400)

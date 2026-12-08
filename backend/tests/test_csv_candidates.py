@@ -48,6 +48,19 @@ def test_utf8_bom_and_comma_delimiter_numeric_preview_is_masked_before_mock_ai()
     assert candidates[0]["headers"] == {"category": "Group", "series": None, "value": "Count"}
 
 
+def test_codex_session_csv_candidate_without_api_key(monkeypatch):
+    monkeypatch.setenv("CHARTAUDIT_CODEX_CLI", "codex")
+    blob = csv_bytes([["Group", "Count"], ["Mouse", 12], ["Zebrafish", 9]])
+    response = {"ok": True, "content": json.dumps({"candidates": [proposal()]})}
+    with mock.patch.object(cc.providers, "get_api_key", return_value=None), \
+         mock.patch.object(cc.ai, "structure_chat", return_value=response) as chat:
+        info, candidates, review = cc.propose_candidates(blob, provider_id="codex-session")
+    chat.assert_called_once()
+    provider, key, _ = chat.call_args.args
+    assert provider["id"] == "codex-session" and key is None
+    assert candidates == [cc.validate_candidate(proposal(), info)] and review is None
+
+
 @pytest.mark.parametrize("delimiter,encoding", [("\t", "utf-8"), (";", "gb18030")])
 def test_supported_delimiters_and_legacy_encoding(delimiter, encoding):
     blob = csv_bytes([["组别", "均值"], ["甲", "12.50"], ["乙", "3"]], delimiter, encoding)

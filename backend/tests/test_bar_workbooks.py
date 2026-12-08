@@ -47,6 +47,19 @@ def test_aggregate_operations_and_provenance(operation, expected):
     assert (rows[0]["source_category"], rows[0]["source_series"]) == ("A", "WT")
 
 
+@pytest.mark.parametrize("series", ["", None])
+def test_single_series_single_cell_aggregate(series):
+    blob = book([["Species", "Age", "Replicate", "Value"], ["Killifish", "06w", "A", 13.5]])
+    rule = {"mode": "aggregate", "sheet": "Data", "header_rows": [1], "unit": "items", "reason": "物种和周龄",
+            "groups": [{"category": "Killifish (06w)", "series": series, "range": "D2:D2",
+                        "count": 1, "operation": "mean"}]}
+    checked, rows, complete = wc.extract_standard_rows(blob, rule, wc.inspect_workbook(blob))
+    assert complete and checked["groups"][0]["series"] == ""
+    row, = rows
+    assert (row["category"], row["series"], row["value"]) == ("Killifish (06w)", "", 13.5)
+    assert row["source_cell"] == "Data!D2:D2 (mean, n=1)"
+
+
 def test_aggregate_rejects_unsafe_wrong_bound_or_partial_ranges():
     blob = book([["sample size", "n=3"], ["group", "WT"], ["A", 2], ["A", 3], ["A", 7]])
     sheets = wc.inspect_workbook(blob)

@@ -385,6 +385,10 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
         "列坐标和行号均为原工作簿的 1-based 坐标。单行列名用 header_row；分层列名可改用递增的 header_rows 数组。"
         "data_start_row/data_end_row 应只覆盖这张图对应的数据行，排除标题、注释、空行和其他图表。"
         "类别列应包含横轴标签；长表可用系列列+单个 value_col；宽表可将各系列数值列放入 value_cols，列标题作为系列名，series_col 置空。"
+        "若同组有多行样本（如标签以 _1、_2、_3 结尾），而图画的是均值柱，应选 mode:'aggregate'、operation:'mean'，"
+        "逐柱覆盖该组的连续观测区间（如 B3:B6），不要用普通 value_cols 导出未聚合行。"
+        "若图中类别需组合源表两列（如物种和周龄），或源表一列拼接了类别和系列（如 AON/LV SCoR2+/+），"
+        "可在 aggregate 中按图上每根柱的 (category,series) 显式指定单格，如 range:'D2:D2',count:1,operation:'mean'。单系列的 series 可填空字符串。"
         "当数值轴标题包含 Abundance ratio 等 ratio 证据时，应优先匹配表头/单位明确含 ratio 的数值列（如 ratio_mean），并将 unit 设为 ratio；不得把 ratio 当作所有数值列的通用兼容单位。"
         "不得查看或推断被遮蔽的数值；若图轴或源表任一侧缺少明确 ratio 证据，候选映射必须说明待复核而不能宣称单位已匹配。"
         "若长表只画了部分行，必须用 category_aliases 与 series_aliases 显式指定图标签→原表完整标签的一对一字典。"
@@ -452,9 +456,13 @@ def _check_aggregate(candidate, sheet):
         fields = {"category", "series", "range", "operation", "count", "category_cell", "series_cell"}
         if not isinstance(group, dict) or set(group) - fields:
             raise WorkbookCandidateError("聚合组含非结构化字段")
-        if not all(isinstance(group.get(k), str) and 0 < len(group[k].strip()) <= 160
-                   for k in ("category", "series")):
+        category, series = group.get("category"), group.get("series")
+        if (not isinstance(category, str) or not 0 < len(category.strip()) <= 160
+                or "series" not in group or (series is not None and not isinstance(series, str))):
             raise WorkbookCandidateError("聚合组缺少类别或系列标签")
+        category, series = category.strip(), (series or "").strip()
+        if len(series) > 160:
+            raise WorkbookCandidateError("聚合组系列标签过长")
         address = group.get("range")
         if not isinstance(address, str) or not re.fullmatch(r"[A-Za-z]{1,3}[1-9]\d{0,4}:[A-Za-z]{1,3}[1-9]\d{0,4}", address):
             raise WorkbookCandidateError("聚合 range 必须为原表内的单列 A1:A9 区间")
@@ -467,12 +475,12 @@ def _check_aggregate(candidate, sheet):
             raise _AggregateBoundsError("聚合样本数与区间长度不符")
         if group.get("operation") not in ("mean", "sum", "median", "count"):
             raise WorkbookCandidateError("聚合操作仅允许 mean、median、sum 或 count")
-        key = tuple(group[k].strip().casefold() for k in ("category", "series"))
+        key = (category.casefold(), series.casefold())
         if key in keys or any(lo <= bottom and hi >= top for lo, hi in intervals.get(left, [])):
             raise WorkbookCandidateError("聚合组重复或重复使用同一观测区间")
         keys.add(key)
         intervals.setdefault(left, []).append((top, bottom))
-        clean = dict(group, category=group["category"].strip(), series=group["series"].strip(),
+        clean = dict(group, category=category, series=series,
                      range=address.upper(), count=count)
         for field in ("category_cell", "series_cell"):
             if field not in group:
