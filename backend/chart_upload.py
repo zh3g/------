@@ -627,6 +627,27 @@ def _reading_tolerance(chart, source):
     return bar_tolerance.tolerance(source, method, calibration)
 
 
+def _combined_bar_index(chart_rows, source_keys):
+    """Choose one concatenation order for the whole source column; keep collisions visible."""
+    source_labels = {category for category, _ in source_keys}
+    if (not source_labels or "" in source_labels or len(source_labels) != len(source_keys)
+            or any(series for _, series in source_keys)):
+        return {}
+    for row in chart_rows:
+        if (row.get("chart_type") not in {"bar", "grouped_bar"}
+                or bar_tolerance.label_key(row.get("category")) in {"", "未知", "unknown"}
+                or bar_tolerance.label_key(row.get("series")) in {"", "未知", "unknown", "单系列"}):
+            return {}
+    for first, second in (("category", "series"), ("series", "category")):
+        index = defaultdict(list)
+        for row in chart_rows:
+            combined = bar_tolerance.label_key(f"{row[first]} {row[second]}")
+            index[combined].append(row)
+        if not source_labels.isdisjoint(index):
+            return index
+    return {}
+
+
 def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                   review_reason=None, selection_source="AI唯一候选"):
     # Declarative rules have already mapped both labels. Preserve signs such as CyA + / CyA -.
@@ -634,6 +655,9 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
     ready = [r for r in standard_rows if r["status"] == "ready"]
     key_text = (lambda label: str(label or "").strip()) if declared else bar_tolerance.label_key
     keys = [(key_text(r["category"]), key_text(r["series"])) for r in ready]
+    combined_index = {}
+    if not declared and not candidate.get("series_col") and not candidate.get("value_cols"):
+        combined_index = _combined_bar_index(chart_rows, keys)
     key_counts = Counter(keys)
     unique_keys = all(count == 1 for count in key_counts.values())
     source_series = list(dict.fromkeys(r["series"] for r in ready))
@@ -711,10 +735,15 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                 if matches:
                     series_match_basis = single_series_evidence["basis"]
                     series_match_evidence = single_series_evidence["evidence"]
+            if not matches and source_key[0] in combined_index:
+                matches = combined_index[source_key[0]]
+                series_match_basis = "combined_category_series"
+                series_match_evidence = "源表未单独分系列列，按图上类别与系列拼接后的规范化标签严格 1 对 1 对齐（保留 +/- 等语义符号）"
             if len(matches) == 1:
                 chart = matches[0]
                 mapped_chart_ids.add(id(chart))
                 row["chart_id"] = chart.get("chart_id")
+                row["chart_category"] = chart.get("category")
                 row["chart_series"] = chart.get("series")
                 row["chart_series_original"] = chart.get("series")
                 row["series_match_basis"] = series_match_basis
@@ -850,7 +879,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                      "已校准柱使用相对误差或像素下限，印刷值使用严格相对容差。"
                      "范围由 AI 提出，非独立标注盲测，因此不是盲测准确率。" +
                       ("其中 %d 点按明确单系列结构对齐（不是系列字符串等价），详见 comparison 的 series_match_basis。" % structural_series_matches
-                       if structural_series_matches else "系列均按规范化标签全等对齐。"))
+                       if structural_series_matches else "逐项对齐依据见 comparison 的 series_match_basis。"))
         }
     else:
         partial_hits = sum(1 for r in comparison if r["comparison_status"] == "matched")

@@ -390,10 +390,26 @@ def _detect_axes_and_ticks(gray: np.ndarray) -> dict[str, Any]:
     }
 
 
+def _linear_tick_mapping(candidates, height):
+    """Validate tick pairs ordered by decreasing value, before mutating model ticks."""
+    if len(candidates) < 2:
+        return False
+    values = np.array([tick[1] for tick in candidates], dtype=float)
+    pixels = np.array([tick[3] for tick in candidates], dtype=float)
+    if np.any(np.diff(pixels) <= 2) or np.ptp(values) <= 0 or np.ptp(pixels) < 1e-4 * height:
+        return False
+    if len(values) == 2:
+        return True
+    slope, intercept = np.polyfit(pixels, values, 1)
+    return np.max(np.abs(slope * pixels + intercept - values)) <= .03 * np.ptp(values)
+
+
 def _refine_ticks_with_cv(
     y_axis: dict[str, Any],
     axes_info: dict[str, Any],
     height: int,
+    *,
+    allow_spine_affine: bool = True,
 ) -> int:
     """Snap VLM y_axis ticks to CV-detected tick marks when consistent. Returns refined count."""
     ticks = y_axis.get("ticks") or []
@@ -470,41 +486,42 @@ def _refine_ticks_with_cv(
                 candidates = [(*item, y) for item, y in zip(sorted_parsed, found)]
 
     if not candidates:
-        # Match each VLM tick to nearest CV tick within 5% of image height
-        tol_px = 0.05 * height
-        for t_dict, val, old_ratio in sorted_parsed:
-            target_y = old_ratio * height
-            if abs(val) < 1e-9 and abs(y_baseline - target_y) <= tol_px:
+        # Match each VLM tick to its nearest mark within 5% of image height.
+        tol_px = .05 * height
+        for tick, val, ratio in sorted_parsed:
+            target = ratio * height
+            if abs(val) < 1e-9 and abs(y_baseline - target) <= tol_px:
                 best_y = y_baseline
             else:
-                best_y = min(sorted_tick_ys, key=lambda ty: abs(ty - target_y))
-            if abs(best_y - target_y) > tol_px:
-                return 0
-            candidates.append((t_dict, val, old_ratio, best_y))
+                best_y = min(sorted_tick_ys, key=lambda y: abs(y - target))
+            if abs(best_y - target) > tol_px:
+                candidates.clear()
+                break
+            candidates.append((tick, val, ratio, best_y))
 
-    # Ensure strictly monotonic mapping: higher value -> smaller y_px
-    sorted_by_val = sorted(candidates, key=lambda item: item[1], reverse=True)
-    for i in range(len(sorted_by_val) - 1):
-        if sorted_by_val[i][3] >= sorted_by_val[i + 1][3] - 2.0:
-            return 0
+    # A padded bar crop can shift the model's entire coordinate frame. Require
+    # both physical endpoints and one positive affine transform for all hints.
+    if not _linear_tick_mapping(candidates, height):
+        candidates = []
+    if (not candidates and allow_spine_affine and axes_info.get("y_top_spine") is not None
+            and len(sorted_tick_ys) == len(sorted_parsed) == len(ticks) and len(ticks) >= 3):
+        anchor_limit = max(5.0, .015 * height)
+        old = np.array([ratio for _, _, ratio in sorted_parsed])
+        physical = np.array(sorted_tick_ys)
+        if (abs(physical[0] - axes_info["y_top_spine"]) <= anchor_limit
+                and abs(physical[-1] - y_baseline) <= anchor_limit
+                and np.all(np.diff(physical) > 0) and np.all(np.diff(old) > 0)
+                and all(a[1] > b[1] for a, b in zip(sorted_parsed, sorted_parsed[1:]))):
+            slope, intercept = np.polyfit(old, physical, 1)
+            if (.35 <= slope / height <= 2.5
+                    and np.max(np.abs(slope * old + intercept - physical)) <= .04 * height
+                    and _linear_tick_mapping(paired, height)):
+                candidates = paired
 
-    # Check linearity residual of CV ticks before committing
-    vals = np.array([c[1] for c in sorted_by_val], dtype=float)
-    ys = np.array([c[3] / float(height) for c in sorted_by_val], dtype=float)
-    if np.ptp(vals) <= 0 or np.ptp(ys) < 1e-4:
-        return 0
-    if len(sorted_by_val) >= 3:
-        slope, intercept = np.polyfit(ys, vals, 1)
-        max_rel = float(np.max(np.abs(slope * ys + intercept - vals)) / np.ptp(vals))
-        if max_rel > 0.03:
-            return 0
-
-    refined = 0
-    for t_dict, _val, old_ratio, best_y in sorted_by_val:
+    for t_dict, _val, old_ratio, best_y in candidates:
         t_dict["vlm_y_ratio"] = round(old_ratio, 4)
         t_dict["y_ratio"] = round(float(best_y) / float(height), 7)
-        refined += 1
-    return refined
+    return len(candidates)
 
 
 def _bar_axes(gray):
@@ -650,6 +667,11 @@ def _align_bar_columns(img, detected, centers, points):
 
 
 def _detect_bar_top_y(img, x_px, y_baseline, vlm_y_px):
+    detected = _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px)
+    return detected[0] if detected is not None else None
+
+
+def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
     """Locate the anti-aliased horizontal top, anchored to two persistent bar walls."""
     h, w = img.shape[:2]
     base = min(h-1, int(round(y_baseline)))
@@ -749,8 +771,8 @@ def _detect_bar_top_y(img, x_px, y_baseline, vlm_y_px):
             score = (min(wall_support) + .65 * max(wall_onsets, default=0)
                      - .18*abs(top-vlm_y_px)/radius - .25*abs(x_px-(left+right)/2)/width)
             if best is None or score > best[0]:
-                best = (score, float(top))
-    return best[1] if best is not None else None
+                best = (score, float(top), (left + right) / 2.0)
+    return best[1:] if best is not None else None
 
 
 def _named_axes(payload):
@@ -844,10 +866,11 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
             yr = float(np.polyval(transforms[key], yr))
             if abs(yr - pt["vlm_position_y_ratio"]) > .02:
                 pt["position_y_ratio"] = yr
-        y = _detect_bar_top_y(img, x, bindings[key]["y_baseline"], round(yr*h))
-        if y is None:
+        detected_bar = _detect_bar_top_and_center(img, x, bindings[key]["y_baseline"], round(yr*h))
+        if detected_bar is None:
             skipped += 1
             continue
+        y, center_x = detected_bar
         ratio = round(y/h, 7)
         if abs(ratio-yr) > .08:
             pt["review_status"] = "review"
@@ -855,6 +878,11 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
             continue
         pt["cv_position_y_ratio"] = ratio
         pt["position_y_ratio"] = ratio
+        original_x = parse_ratio(pt["position_x_ratio"])
+        left, right = bindings[key]["x_plot_span"]
+        if left <= center_x <= right and abs(center_x / w - original_x) <= .08:
+            pt["vlm_position_x_ratio"] = original_x
+            pt["position_x_ratio"] = round(center_x / w, 7)
         pt["note"] = "; ".join(filter(None, [pt.get("note"), f"CV 精修柱顶比例 {yr:.4f}->{ratio:.4f}"]))
         points_refined += 1
     first = detected[0]
@@ -1103,7 +1131,7 @@ def refine_scatter_with_cv_and_som(
         chart_data["cv_refinement"] = info
         return info
 
-    y_ticks_refined = _refine_ticks_with_cv(y_axis, axes, h)
+    y_ticks_refined = _refine_ticks_with_cv(y_axis, axes, h, allow_spine_affine=False)
     x_axis = chart_data.get("x_axis")
     x_ticks_refined = 0
     if isinstance(x_axis, dict) and str(x_axis.get("scale") or "").strip().lower() == "linear":

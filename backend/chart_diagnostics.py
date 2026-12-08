@@ -18,6 +18,12 @@ def _explicit(label):
     return bool(label and str(label).strip().casefold() not in {"未知", "单系列", "unknown"})
 
 
+def _logical_labels(row):
+    if row.get("series_match_basis") == "combined_category_series":
+        return {**row, "category": row["chart_category"], "series": row["chart_series_original"]}
+    return row
+
+
 def _score_with_reading_tolerances(scored, aligned):
     """Use the source value of each hypothesis and the pixel floor of its assigned reading."""
     if not scored["evidence"]:
@@ -59,6 +65,7 @@ def _group_swap(chart_rows, comparison):
     names = sorted({r["series"].strip() for r in chart_rows if _explicit(r.get("series"))})
     if len(names) < 2 or not comparison:
         return {"status": "review", "pairs": [], "reason": "需要两个明确的系列及已选定的标准数据。"}
+    comparison = [_logical_labels(r) for r in comparison]
     pairs = []
     for pair in combinations(names, 2):
         # Use only unique, existing step-8 alignments. Preserve chart series
@@ -109,7 +116,7 @@ def _axis_diagnostic(chart, rows, comparison):
     if any(a.get("bar_layout") not in {None, "ordinary", "grouped"} for a in axes):
         return _axis_review("柱形结构不明，需确认这些柱是否共用底边。")
     excluded = [r for r in comparison if not _usable(r)]
-    comparison = [r for r in comparison if _usable(r)]
+    comparison = [_logical_labels(r) for r in comparison if _usable(r)]
     if not comparison:
         return _axis_review("需取得可逐点对齐的源表数值、图读数值及相符单位。")
     if not axes or any(a.get("value_axis") != "y" or a.get("scale") != "linear" for a in axes):
