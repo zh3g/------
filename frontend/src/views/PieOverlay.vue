@@ -23,7 +23,7 @@ const hasComparison = computed(() => Boolean(props.comparison?.rows?.length))
 const statusByLabel = computed(() => {
   const map = {}
   for (const row of props.comparison?.rows || []) {
-    map[String(row.category || '').trim().casefold()] = row.status
+    map[String(row.category || '').trim().toLowerCase()] = row.status
   }
   return map
 })
@@ -51,7 +51,7 @@ const slices = computed(() => {
     const a0 = point.slice?.start_angle
     const a1 = point.slice?.end_angle
     if (a0 == null || a1 == null) return null
-    const status = statusByLabel.value[String(point.category || '').trim().casefold()]
+    const status = statusByLabel.value[String(point.category || '').trim().toLowerCase()]
     const color = hasComparison.value ? STATUS_COLOR[status] || '#ca8a04' : '#e11d48'
     const mid = (a0 + a1) / 2
     const numberAt = polar(cx, cy, r * 0.6, mid)

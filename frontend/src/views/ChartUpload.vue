@@ -700,10 +700,10 @@ function applyPieImageRule() {
     pieImageRuleError.value = '图片规则缺少有效的 geometry（圆心/半径/顺时针）'; return
   }
   const angleByLabel = {}
-  for (const s of rule.slices || []) angleByLabel[String(s.label || '').casefold()] = s
+  for (const s of rule.slices || []) angleByLabel[String(s.label || '').toLowerCase()] = s
   let matched = 0
   const newPoints = chart.points.map(p => {
-    const s = angleByLabel[String(p.category).casefold()]
+    const s = angleByLabel[String(p.category).toLowerCase()]
     if (!s || !isFinite(s.start_angle) || !isFinite(s.end_angle)) return p
     matched += 1
     return { ...p, slice: { start_angle: Number(s.start_angle), end_angle: Number(s.end_angle) } }
