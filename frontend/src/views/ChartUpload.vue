@@ -32,7 +32,7 @@ function snapshotPanel() {
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
     pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieComparison: pieComparison.value, pieError: pieError.value,
   }
-  if (mode === 'line') state = { lineResult: lineResult.value }
+  if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value }
   panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
 }
 
@@ -63,6 +63,8 @@ function restorePanel(key, mode) {
   pieProposal.value = general.pieProposal || null; pieRuleText.value = general.pieRuleText || ''
   pieComparison.value = general.pieComparison || null; pieError.value = general.pieError || ''
   lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
+  lineRules.value = record.line?.lineRules || null
+  lineConfirmed.value = Boolean(record.line?.lineConfirmed)
   lineSheet.value = record.lineSheet || ''
   const detectedTypes = selectedChartRegion.value?.candidate.chart_types || []
   chartType.value = record.chartType || (mode === 'line' ? 'line' :
@@ -150,6 +152,8 @@ const regionLoading = ref(false)
 const selectedRegion = ref(null)
 const selectedChartRegion = ref(null)
 const lineResult = ref(null)
+const lineRules = ref(null)
+const lineConfirmed = ref(false)
 const lineBusy = ref(false)
 const lineError = ref('')
 const lineSheet = ref('')
@@ -190,7 +194,7 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([lineResult, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
+watch([lineResult, lineRules, lineConfirmed, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
   generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
@@ -583,7 +587,7 @@ function scatterForm() {
   form.append('file', regionFile.value)
   form.append('source', source.value)
   form.append('candidate', JSON.stringify({
-    id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+    id: candidate.id, label: candidate.label, box: candidate.box, page: candidate.page ?? page.page,
     review_flags: candidate.review_flags || [], review_required: Boolean(candidate.review_required),
     sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })),
   }))
@@ -700,8 +704,8 @@ async function runLine() {
   const { candidate, page } = selectedChartRegion.value
   selectPanel(candidate, page, 'line')
   const requestId = ++lineRequestId
-  lineBusy.value = true; lineError.value = ''; lineResult.value = null
-  pendingOperation.value = '折线图自动识图和核验'
+  lineBusy.value = true; lineError.value = ''; lineResult.value = null; lineRules.value = null; lineConfirmed.value = false
+  pendingOperation.value = 'AI 生成折线图与源表规则'
   const controller = new AbortController()
   runController = controller
   emit('running-change', true)
@@ -709,9 +713,9 @@ async function runLine() {
     await persistHistory()
     const form = scatterForm()
     if (lineSheet.value) form.append('sheet', lineSheet.value)
-    const response = await postForm('/line/run', form, controller.signal)
+    const response = await postForm('/line/rules', form, controller.signal)
     if (requestId !== lineRequestId) return
-    lineResult.value = response
+    lineRules.value = { image: JSON.stringify(response.image_rule, null, 2), source: JSON.stringify(response.source_rule, null, 2) }
     snapshotPanel()
   } catch (e) {
     if (requestId === lineRequestId) lineError.value = e.name === 'AbortError' ? '已停止折线图核验。' : (e.message || '折线图核验失败')
@@ -720,6 +724,22 @@ async function runLine() {
     if (requestId === lineRequestId) { lineBusy.value = false; pendingOperation.value = ''; persistHistory() }
     emit('running-change', false)
   }
+}
+
+async function previewLine() {
+  const requestId = ++lineRequestId
+  lineBusy.value = true; lineError.value = ''; lineResult.value = null; lineConfirmed.value = false
+  pendingOperation.value = 'Python 读取图片与源表'
+  try {
+    const form = scatterForm()
+    form.append('image_rule', JSON.stringify(JSON.parse(lineRules.value.image)))
+    form.append('source_rule', JSON.stringify(JSON.parse(lineRules.value.source)))
+    const response = await postForm('/line/compare', form)
+    if (requestId !== lineRequestId) return
+    lineResult.value = response
+    snapshotPanel()
+  } catch (e) { if (requestId === lineRequestId) lineError.value = e.message || '预演失败，请检查规则' }
+  finally { if (requestId === lineRequestId) { lineBusy.value = false; pendingOperation.value = ''; persistHistory() } }
 }
 
 async function proposeScatterRules(candidate, page) {
@@ -906,7 +926,7 @@ function geometryText(position, axis) {
               <p v-if="!selectedMatches.length">当前子图没有找到明确的表格推荐，可以手动选择工作表。</p>
               <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
                 <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
-                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet">选择此表</button>
+                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; lineRules = null; lineResult = null; lineConfirmed = false">选择此表</button>
               </div>
             </div>
           </div>
@@ -917,14 +937,14 @@ function geometryText(position, axis) {
               <select v-model="chartType" :disabled="busy"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
             <label v-if="chartType === 'line'" class="chart-type">对应 Excel 工作表
-              <select v-model="lineSheet" :disabled="lineBusy"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
+              <select v-model="lineSheet" :disabled="lineBusy" @change="lineRules = null; lineResult = null; lineConfirmed = false"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
             </label>
             <p v-if="chartType === 'line' && lineSheetError" class="err">{{ lineSheetError }}</p>
             <p v-if="chartType === 'bar'" class="sub">按柱顶和坐标轴读图；附上工作簿可逐柱核对。</p>
             <p v-else-if="chartType === 'pie'" class="sub">饼图可使用通用读图。</p>
             <p v-else-if="!workbookSelected" class="sub">请先上传 XLSX 或 XLSM 源表。</p>
             <button v-if="chartType === 'bar'" class="primary start-view" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, Boolean(result))">{{ result ? '重新读取柱状图' : '读取柱状图' }}</button>
-            <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '识图中…' : (lineResult ? '重新读取折线图' : '读取折线图') }}</button>
+            <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '处理中…' : (lineRules ? '重新生成规则' : '开始识图') }}</button>
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
             <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
@@ -1021,6 +1041,12 @@ function geometryText(position, axis) {
     </section>
 
     <div v-if="lineError && chartType === 'line'" class="err" role="alert">{{ lineError }}</div>
+    <section v-if="lineRules && chartType === 'line'" class="card">
+      <h3>折线图识别规则</h3>
+      <p class="sub">AI 分别生成图片与源表规则。可修改后预演，Python 根据规则找点并读取源表。</p>
+      <div class="scatter-rules"><label>图片规则 JSON<textarea v-model="lineRules.image" rows="12" @input="lineResult = null; lineConfirmed = false" /></label><label>源表规则 JSON<textarea v-model="lineRules.source" rows="12" @input="lineResult = null; lineConfirmed = false" /></label></div>
+      <button class="ghost" :disabled="busy" @click="previewLine">{{ lineBusy ? '预演中…' : '预演找点和源表' }}</button>
+    </section>
     <section v-if="lineResult && chartType === 'line'" class="card line-result">
       <h3>折线图自动核验结果</h3>
       <p class="sub">Python 在所选子图中按像素寻找圆形标记；图像找点与源表数值分开处理。结果表示本次读数一致情况，不是独立盲测准确率。</p>
@@ -1033,7 +1059,8 @@ function geometryText(position, axis) {
         </svg>
       </div>
       <p class="sub">红圈标出 Python 自动找到的点；没有找到或存在多个候选的点不会被猜测。</p>
-      <div class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
+      <button v-if="!lineConfirmed" class="primary" @click="lineConfirmed = true; snapshotPanel()">确认预演并生成 CSV</button>
+      <div v-if="lineConfirmed" class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
       <p class="sub">源表：{{ lineResult.source_rule?.sheet }}；{{ lineResult.source_rule?.reason }}</p>
       <div class="table-wrap"><table><thead><tr><th>横轴</th><th>系列</th><th>图像读数</th><th>源表均值</th><th>相对误差</th><th>结果</th><th>源表单元格</th></tr></thead><tbody>
         <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}</td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>

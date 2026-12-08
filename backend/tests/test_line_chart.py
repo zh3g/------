@@ -51,7 +51,7 @@ def test_rules_do_not_allow_similar_or_unidentifiable_colors():
 
 
 def test_matching_uses_chart_and_workbook_separately_and_keeps_missing():
-    rule={'x_unit':'h','y_unit':'u','x_title':'time'}
+    rule={'x_unit':'h','y_unit':'u','x_title':'time','series':[{'name':'blue'}]}
     source={'sheet':'实验','x_column':'A','rows':[2],'x_unit':'h','y_unit':'u',
             'series':[{'name':'blue','value_columns':['B','C'],'aggregate':'mean'}]}
     def chart(blob, provided_rule, panel):
@@ -70,6 +70,25 @@ def test_matching_uses_chart_and_workbook_separately_and_keeps_missing():
     with patch.object(line_chart,'detect_points',side_effect=chart):
         missing=line_chart.run(b'image-only',workbook(9),rule,source,'C')
     assert missing['metric']['state']=='review' and missing['metric']['denominator']==2
+
+
+def test_source_rules_retries_when_a_series_is_missing(monkeypatch):
+    calls=[]
+    def model(prompt):
+        calls.append(prompt)
+        series=[{'name':'2 MOI'}]
+        if len(calls)>1: series.append({'name':'20 MOI'})
+        return {'sheet':'实验','series':series}
+    monkeypatch.setattr(line_chart, '_model_json', model)
+    result=line_chart.source_rules(workbook(), {'series':[{'name':'2 MOI'},{'name':'20 MOI'}]}, '实验', 'C')
+    assert len(result['series'])==2 and len(calls)==2
+    assert 'panel_label' in calls[0] and '遗漏' in calls[1]
+
+
+def test_line_rejects_missing_series():
+    with pytest.raises(ValueError, match='全部系列'):
+        line_chart.run(b'', b'', {'x_unit':'hr','series':[{'name':'2 MOI'},{'name':'20 MOI'}]},
+                       {'x_unit':'h','series':[{'name':'2 MOI'}]}, 'C')
 
 
 def test_real_user_image_calibrates_ticks_and_detects_six_points(tmp_path,monkeypatch):
@@ -105,3 +124,29 @@ def test_http_line_route_uses_selected_workbook_and_image_before_source(tmp_path
         response=app.test_client().post('/api/chart-upload/line/run',data={'file':(io.BytesIO(b'raw'),'figure.png'),'source':(io.BytesIO(workbook_bytes),'data.xlsx'),'candidate':json.dumps({'id':'C','box':[0,0,1,1]}),'sheet':'实验'},content_type='multipart/form-data')
     assert response.status_code==200
     assert sequence==[('image',b'cropped'),('source',workbook_bytes)]
+
+
+def test_real_user_files_line_preview_api(tmp_path, monkeypatch):
+    root=Path(__file__).resolve().parents[2]/'流程模拟'/'折线图'/'1用户输入'
+    image=root/'673995v2_fig1.png'; xlsx=root/'673995_file07.xlsx'
+    if not image.exists() or not xlsx.exists(): pytest.skip('user-provided files unavailable')
+    monkeypatch.setattr(config, 'DATA_DIR', tmp_path)
+    app=Flask(__name__); app.testing=True; _register_routes(app)
+    image_rule={'plot_box':[167,127,425,390], 'x_title':'time post-CHPV infection','x_unit':'hr',
+        'y_title':'progeny virus','y_unit':'10^6 pfu/mL','y_scale':'linear','x_discontinuous':True,
+        'x_ticks':[{'value':str(v),'pixel':p} for v,p in [(12,211.5),(24,316.5),(36,421)]],
+        'y_ticks':[{'value':v,'pixel':p} for v,p in [(50,128.5),(40,180.5),(30,233),(20,285),(10,337.5),(0,389.5)]],
+        'series':[{'name':'2 MOI','color_rgb':[0,0,255],'marker':'hollow_circle'},
+                  {'name':'20 MOI','color_rgb':[0,128,0],'marker':'hollow_circle'}]}
+    source_rule={'sheet':'Experimental replicates','x_column':'H','rows':[6,7,8],'x_unit':'h',
+        'y_unit':'10^6 pfu/mL','series':[{'name':'2 MOI','value_columns':['I','J','K'],'aggregate':'mean'},
+        {'name':'20 MOI','value_columns':['L','M','N'],'aggregate':'mean'}]}
+    result=app.test_client().post('/api/chart-upload/line/compare',data={
+        'file':(io.BytesIO(image.read_bytes()),image.name),'source':(io.BytesIO(xlsx.read_bytes()),xlsx.name),
+        'candidate':json.dumps({'id':'panel-c','label':'C','box':[.5,.19,1,.49]}),
+        'image_rule':json.dumps(image_rule),'source_rule':json.dumps(source_rule)},content_type='multipart/form-data')
+    assert result.status_code == 200, result.get_json()
+    data=result.get_json()
+    assert len(data['markings'])==6 and len(data['standard_rows'])==6
+    assert data['metric']['denominator']==6
+    assert data['chart_csv'].splitlines()[0]==data['standard_csv'].splitlines()[0]

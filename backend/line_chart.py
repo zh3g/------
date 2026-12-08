@@ -186,14 +186,14 @@ def workbook_structure(blob, selected_sheet=''):
         targets=[workbook[selected_sheet]] if selected_sheet else workbook.worksheets[:30]
         for sh in targets:
             preview=[]
-            for row in sh.iter_rows(min_row=1,max_row=min(sh.max_row,12),max_col=min(sh.max_column,60)):
+            for row in sh.iter_rows(min_row=1,max_row=min(sh.max_row,50),max_col=min(sh.max_column,60)):
                 cells=[]
                 for c in row:
                     v=c.value
                     if v is None: continue
                     if isinstance(v,(int,float)) and not isinstance(v,bool): text='<numeric>'
                     elif isinstance(v,str) and v.startswith('='): text='<formula>'
-                    elif re.fullmatch(r'\s*\d+(?:\.\d+)?\s*MOI\s*',str(v),re.I): text=str(v).strip()
+                    elif re.fullmatch(r'\s*(?:fig(?:ure)?\.?\s*\d+\s*[a-z]|\d+(?:\.\d+)?\s*MOI)\s*',str(v),re.I): text=str(v).strip()
                     elif re.fullmatch(r'\s*[*×x]?\s*10\s*\^\s*[-+]?\d+\s*',str(v),re.I): text=str(v).strip()
                     else: text=_mask_numeric_text(str(v))
                     cells.append({'cell':c.coordinate,'text':text})
@@ -204,9 +204,16 @@ def workbook_structure(blob, selected_sheet=''):
         workbook.close()
 
 
-def source_rules(blob, image_rule, selected_sheet=''):
+def source_rules(blob, image_rule, selected_sheet='', panel_label=''):
     structure=workbook_structure(blob,selected_sheet)
-    context={'sheets':structure,'chart':{'x_title':image_rule.get('x_title'),'x_unit':image_rule.get('x_unit'),
+    label = re.sub(r'^panel[-_ ]*', '', str(panel_label), flags=re.I).strip()
+    if not selected_sheet and re.fullmatch(r'[a-z]', label, re.I):
+        matches = [sheet for sheet in structure if any(
+            re.fullmatch(r'\s*fig(?:ure)?\.?\s*\d+\s*' + re.escape(label) + r'\s*', cell['text'], re.I)
+            for row in sheet['preview'] for cell in row)]
+        if len(matches) == 1:
+            structure = matches
+    context={'sheets':structure,'chart':{'panel_label':panel_label,'x_title':image_rule.get('x_title'),'x_unit':image_rule.get('x_unit'),
              'y_title':image_rule.get('y_title'),'y_unit':image_rule.get('y_unit'),
              'series':[s['name'] for s in image_rule['series']]}}
     prompt=('仅根据图表标题、图例与遮蔽数值的工作簿结构，定位对应Excel数据区域。'
@@ -214,13 +221,23 @@ def source_rules(blob, image_rule, selected_sheet=''):
       '{"sheet":"工作表名","x_column":"H","rows":[6,7,8],"x_unit":"h",'
       '"y_unit":"10^6 pfu/mL","series":[{"name":"2 MOI","value_columns":["I","J","K"],"aggregate":"mean"}],"reason":"依据"}。'
       '系列名称必须和图中一致；value_columns为同一系列的重复值列；只在结构明确有重复时使用mean。'
+      '子图标签应与 Fig 编号字母对应；如果只提供一张候选表，请在该表内寻找对应区域。'
       '数值单位及倍率必须有表头依据；无明确单位填空字符串。不能可靠判断时返回 {"error":"原因"}。\n'+json.dumps(context,ensure_ascii=False))
-    rule=_model_json(prompt)
-    if rule.get('error'):
-        raise ValueError('AI无法确定源表规则：'+str(rule['error'])[:200])
-    if selected_sheet and rule.get('sheet') != selected_sheet:
-        raise ValueError('AI推荐的工作表与用户选择不一致')
-    return rule
+    expected = {str(s['name']).strip().casefold() for s in image_rule['series']}
+    feedback = ''
+    for _ in range(2):
+        rule = _model_json(prompt + feedback)
+        if rule.get('error'):
+            raise ValueError('AI无法确定源表规则：' + str(rule['error'])[:200])
+        if selected_sheet and rule.get('sheet') != selected_sheet:
+            raise ValueError('AI推荐的工作表与用户选择不一致')
+        if rule.get('sheet') not in {sheet['sheet'] for sheet in structure}:
+            raise ValueError('AI推荐的工作表不在候选范围内')
+        actual = {str(s.get('name','')).strip().casefold() for s in rule.get('series',[])}
+        if expected == actual:
+            return rule
+        feedback = '\n上次结果遗漏或增加了系列。必须覆盖图片中的所有系列：' + ', '.join(sorted(expected)) + '，请重新检查表头并返回完整规则。'
+    raise ValueError('源表规则没有覆盖图中全部系列，请检查或重新选择工作表')
 
 
 def _mask_hue(hsv, rgb):
@@ -316,8 +333,15 @@ def _csv(rows,kind,rule,panel):
 
 
 def run(blob, workbook_blob, image_rule, source_rule, panel):
-    if str(image_rule.get('x_unit','')).strip().casefold()!=str(source_rule.get('x_unit','')).strip().casefold():
+    def time_unit(value):
+        value = str(value or '').strip().casefold()
+        return 'h' if value in ('h', 'hr', 'hrs', 'hour', 'hours') else value
+    if time_unit(image_rule.get('x_unit')) != time_unit(source_rule.get('x_unit')):
         raise ValueError('图表与源表横轴单位不同')
+    expected = {str(s['name']).strip().casefold() for s in image_rule.get('series', [])}
+    actual = {str(s.get('name', '')).strip().casefold() for s in source_rule.get('series', [])}
+    if expected != actual:
+        raise ValueError('源表规则没有覆盖图中全部系列，请检查规则')
     charts, markings=detect_points(blob,image_rule,panel)
     standards=extract_table(workbook_blob,source_rule)
     comparison,metric=_compare_rows(charts,standards,{'unit':source_rule['y_unit']},range_complete=True,selection_source='用户选择')

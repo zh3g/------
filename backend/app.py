@@ -1308,6 +1308,53 @@ def _register_routes(app):
             app.logger.exception('line workbook listing failed')
             return _error('无法读取 XLSX 工作表', 422)
 
+    @app.post("/api/chart-upload/line/rules")
+    def chart_line_rules():
+        from . import line_chart
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source:
+                return _error('请上传图片及 XLSX 源表', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            image = uploaded.read(config.MAX_UPLOAD_BYTES + 1)
+            workbook = source.read(config.MAX_SOURCE_BYTES + 1)
+            if len(image) > config.MAX_UPLOAD_BYTES or len(workbook) > config.MAX_SOURCE_BYTES:
+                return _error('输入文件过大', 413)
+            crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            image_rule = line_chart.image_rules(crop)
+            label = candidate.get('label') or candidate.get('id', '')
+            source_rule = line_chart.source_rules(workbook, image_rule, (request.form.get('sheet') or '').strip(), label)
+            return jsonify({'image_rule': image_rule, 'source_rule': source_rule, 'crop_size': provenance['crop_size']})
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            return _error('折线图规则生成失败：' + str(exc), 422)
+        except Exception:
+            app.logger.exception('line rules failed')
+            return _error('折线图规则生成失败，请检查图片、源表及模型配置', 422)
+
+    @app.post("/api/chart-upload/line/compare")
+    def chart_line_compare():
+        from . import line_chart
+        try:
+            uploaded, source = request.files.get('file'), request.files.get('source')
+            if not uploaded or not source:
+                return _error('请上传图片及 XLSX 源表', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            image = uploaded.read(config.MAX_UPLOAD_BYTES + 1)
+            workbook = source.read(config.MAX_SOURCE_BYTES + 1)
+            if len(image) > config.MAX_UPLOAD_BYTES or len(workbook) > config.MAX_SOURCE_BYTES:
+                return _error('输入文件过大', 413)
+            crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            image_rule = json.loads(request.form.get('image_rule') or '{}')
+            source_rule = json.loads(request.form.get('source_rule') or '{}')
+            result = line_chart.run(crop, workbook, image_rule, source_rule, candidate['id'])
+            result.update({'crop_size': provenance['crop_size'], 'crop_preview_data_url': provenance['crop_preview_data_url'], 'crop_artifact': provenance['crop_artifact']})
+            return jsonify(result)
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            return _error('折线图核验失败：' + str(exc), 422)
+        except Exception:
+            app.logger.exception('line comparison failed')
+            return _error('折线图核验失败，请检查图片和规则', 422)
+
     @app.post("/api/chart-upload/line/run")
     def chart_line_run():
         from . import line_chart
