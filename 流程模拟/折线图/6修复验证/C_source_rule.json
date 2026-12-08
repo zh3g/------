@@ -1,0 +1,38 @@
+{
+  "sheet": "Experimental replicates",
+  "x_column": "H",
+  "rows": [
+    6,
+    7,
+    8
+  ],
+  "x_unit": "h",
+  "y_unit": "pfu/mL",
+  "value_scale": 1,
+  "unit_evidence": "Fig 1c 面板标题位于 H2，H5 为 Time points，H6:H8 为时间；I3 为 2 MOI、L3 为 20 MOI，I4/L4 表头为 *10^6，图轴 y 标题为 progeny virus (pfu/mL)，源表未出现比例/proportion/fraction 说明，故 value_scale=1。",
+  "series": [
+    {
+      "name": "2 MOI",
+      "row_start": 6,
+      "row_end": 8,
+      "value_columns": [
+        "I",
+        "J",
+        "K"
+      ],
+      "aggregate": "mean"
+    },
+    {
+      "name": "20 MOI",
+      "row_start": 6,
+      "row_end": 8,
+      "value_columns": [
+        "L",
+        "M",
+        "N"
+      ],
+      "aggregate": "mean"
+    }
+  ],
+  "reason": "图表标题/图例对应 Fig 1c，H2 为 Fig 1c，I2 为 WT，I3 为 2 MOI，L3 为 20 MOI；H5 为 Time points，H6:H8 为 x 值；I/J/K 与 L/M/N 分别为 2 MOI 和 20 MOI 的重复数值列，occupied_rows 显示这些列在 6-8 行有数据。"
+}

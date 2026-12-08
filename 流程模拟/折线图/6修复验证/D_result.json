@@ -1,0 +1,2814 @@
+{
+  "chart_rows": [
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "0",
+      "series": "0.2 MOI",
+      "chart_value": 2.44140625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 336.0,
+        "y": 314.0,
+        "radius": 6.0,
+        "score": 0.686
+      },
+      "candidates": [
+        {
+          "x": 336.0,
+          "y": 314.0,
+          "radius": 6.0,
+          "score": 0.686
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": false,
+      "search_window": [
+        315,
+        303,
+        358,
+        324
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "6",
+      "series": "0.2 MOI",
+      "chart_value": 26.85546875,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 371.0,
+        "y": 289.0,
+        "radius": 6.0,
+        "score": 0.766,
+        "reference_ring_evidence": {
+          "ring_fraction": 1.0,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 371.0,
+          "y": 289.0,
+          "radius": 6.0,
+          "score": 0.766,
+          "reference_ring_evidence": {
+            "ring_fraction": 1.0,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        350,
+        255,
+        393,
+        275
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "12",
+      "series": "0.2 MOI",
+      "chart_value": 33.69140625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 406.0,
+        "y": 282.0,
+        "radius": 6.0,
+        "score": 0.734,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.936,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 406.0,
+          "y": 282.0,
+          "radius": 6.0,
+          "score": 0.734,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.936,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        384,
+        245,
+        427,
+        265
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "24",
+      "series": "0.2 MOI",
+      "chart_value": 36.62109375,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 475.0,
+        "y": 279.0,
+        "radius": 5.0,
+        "score": 0.702,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.82,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 475.0,
+          "y": 279.0,
+          "radius": 5.0,
+          "score": 0.702,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.82,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        454,
+        245,
+        497,
+        265
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "36",
+      "series": "0.2 MOI",
+      "chart_value": 56.15234375,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 545.0,
+        "y": 259.0,
+        "radius": 6.0,
+        "score": 0.748,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.943,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 545.0,
+          "y": 259.0,
+          "radius": 6.0,
+          "score": 0.748,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.943,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        524,
+        225,
+        567,
+        246
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "48",
+      "series": "0.2 MOI",
+      "chart_value": 62.98828125,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 615.0,
+        "y": 252.0,
+        "radius": 5.0,
+        "score": 0.689,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.81,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 615.0,
+          "y": 252.0,
+          "radius": 5.0,
+          "score": 0.689,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.81,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        593,
+        216,
+        636,
+        236
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "60",
+      "series": "0.2 MOI",
+      "chart_value": 62.98828125,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 684.0,
+        "y": 252.0,
+        "radius": 6.0,
+        "score": 0.718,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.893,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 684.0,
+          "y": 252.0,
+          "radius": 6.0,
+          "score": 0.718,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.893,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        663,
+        216,
+        706,
+        236
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "72",
+      "series": "0.2 MOI",
+      "chart_value": 37.59765625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 754.0,
+        "y": 278.0,
+        "radius": 5.0,
+        "score": 0.736,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.87,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 754.0,
+          "y": 278.0,
+          "radius": 5.0,
+          "score": 0.736,
+          "reference_ring_evidence": {
+            "ring_fraction": 0.87,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "shape_template",
+      "range_fallback": true,
+      "search_window": [
+        732,
+        255,
+        775,
+        275
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "0",
+      "series": "2 MOI",
+      "chart_value": null,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "review",
+      "reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）",
+      "value_source": "python_pixel_marker",
+      "position": null,
+      "candidates": [],
+      "threshold": "component",
+      "range_fallback": false,
+      "search_window": [
+        315,
+        303,
+        358,
+        324
+      ],
+      "shared_visible_point": {
+        "series": "0.2 MOI",
+        "x": 336.0,
+        "y": 314.0,
+        "note": "共用可见点仅作方向提示，不复制为本系列读数或数值"
+      }
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "6",
+      "series": "2 MOI",
+      "chart_value": 49.8046875,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 371.5,
+        "y": 265.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.684,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.684,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 371.5,
+          "y": 265.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.684,
+            "hole_fraction": 1.0
+          },
+          "reference_ring_evidence": {
+            "ring_fraction": 0.684,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "component",
+      "range_fallback": true,
+      "search_window": [
+        350,
+        245,
+        393,
+        265
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "12",
+      "series": "2 MOI",
+      "chart_value": 133.7890625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 405.5,
+        "y": 179.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.618,
+          "hole_fraction": 0.96
+        }
+      },
+      "candidates": [
+        {
+          "x": 405.5,
+          "y": 179.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.618,
+            "hole_fraction": 0.96
+          }
+        }
+      ],
+      "threshold": "hough",
+      "range_fallback": false,
+      "search_window": [
+        384,
+        167,
+        427,
+        188
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "24",
+      "series": "2 MOI",
+      "chart_value": 152.34375,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 475.5,
+        "y": 160.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.417,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 475.5,
+          "y": 160.5,
+          "radius": 3.3499999046325684,
+          "ring_evidence": {
+            "ring_fraction": 0.417,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "hough",
+      "range_fallback": false,
+      "search_window": [
+        454,
+        148,
+        497,
+        168
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "36",
+      "series": "2 MOI",
+      "chart_value": 180.6640625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 544.5,
+        "y": 131.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.645,
+          "hole_fraction": 0.92
+        }
+      },
+      "candidates": [
+        {
+          "x": 544.5,
+          "y": 131.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.645,
+            "hole_fraction": 0.92
+          }
+        }
+      ],
+      "threshold": "hough",
+      "range_fallback": false,
+      "search_window": [
+        524,
+        118,
+        567,
+        139
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "48",
+      "series": "2 MOI",
+      "chart_value": 149.4140625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 614.5,
+        "y": 163.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.375,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 614.5,
+          "y": 163.5,
+          "radius": 3.3499999046325684,
+          "ring_evidence": {
+            "ring_fraction": 0.375,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "hough",
+      "range_fallback": false,
+      "search_window": [
+        593,
+        148,
+        636,
+        168
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "0",
+      "series": "20 MOI",
+      "chart_value": null,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "review",
+      "reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）",
+      "value_source": "python_pixel_marker",
+      "position": null,
+      "candidates": [],
+      "threshold": "component",
+      "range_fallback": false,
+      "search_window": [
+        315,
+        303,
+        358,
+        324
+      ],
+      "shared_visible_point": {
+        "series": "0.2 MOI",
+        "x": 336.0,
+        "y": 314.0,
+        "note": "共用可见点仅作方向提示，不复制为本系列读数或数值"
+      }
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "6",
+      "series": "20 MOI",
+      "chart_value": 169.921875,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 371.5,
+        "y": 142.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.654,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.654,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 371.5,
+          "y": 142.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.654,
+            "hole_fraction": 1.0
+          },
+          "reference_ring_evidence": {
+            "ring_fraction": 0.654,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "component",
+      "range_fallback": true,
+      "search_window": [
+        350,
+        148,
+        393,
+        168
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "12",
+      "series": "20 MOI",
+      "chart_value": 209.9609375,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 405.5,
+        "y": 101.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.623,
+          "hole_fraction": 0.96
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.623,
+          "hole_fraction": 0.96
+        }
+      },
+      "candidates": [
+        {
+          "x": 405.5,
+          "y": 101.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.623,
+            "hole_fraction": 0.96
+          },
+          "reference_ring_evidence": {
+            "ring_fraction": 0.623,
+            "hole_fraction": 0.96
+          }
+        }
+      ],
+      "threshold": "hough+component",
+      "range_fallback": true,
+      "search_window": [
+        384,
+        79,
+        427,
+        100
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "18",
+      "series": "20 MOI",
+      "chart_value": 204.1015625,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 440.5,
+        "y": 107.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.375,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 440.5,
+          "y": 107.5,
+          "radius": 3.3499999046325684,
+          "ring_evidence": {
+            "ring_fraction": 0.375,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "hough",
+      "range_fallback": false,
+      "search_window": [
+        419,
+        89,
+        462,
+        110
+      ]
+    },
+    {
+      "chart_id": "D",
+      "chart_type": "line",
+      "category": "24",
+      "series": "20 MOI",
+      "chart_value": 167.96875,
+      "unit": "pg/mL",
+      "image_unit": "pg/mL",
+      "value_axis_title": "IFN-β",
+      "status": "recognized",
+      "reason": "",
+      "value_source": "python_pixel_marker",
+      "position": {
+        "x": 475.5,
+        "y": 144.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.596,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.596,
+          "hole_fraction": 1.0
+        }
+      },
+      "candidates": [
+        {
+          "x": 475.5,
+          "y": 144.5,
+          "radius": 7.400000095367432,
+          "ring_evidence": {
+            "ring_fraction": 0.596,
+            "hole_fraction": 1.0
+          },
+          "reference_ring_evidence": {
+            "ring_fraction": 0.596,
+            "hole_fraction": 1.0
+          }
+        }
+      ],
+      "threshold": "hough+component",
+      "range_fallback": true,
+      "search_window": [
+        454,
+        138,
+        497,
+        158
+      ]
+    }
+  ],
+  "standard_rows": [
+    {
+      "category": "0",
+      "series": "0.2 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q4,R4,S4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "6",
+      "series": "0.2 MOI",
+      "value": 26.49358974,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q5,R5,S5",
+      "x_cell": "P5",
+      "replicates": [
+        26.75,
+        20.36538462,
+        32.3653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "12",
+      "series": "0.2 MOI",
+      "value": 33.08333332666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q6,R6,S6",
+      "x_cell": "P6",
+      "replicates": [
+        28.71153846,
+        39.86538462,
+        30.6730769
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "24",
+      "series": "0.2 MOI",
+      "value": 36.08333334333334,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q8,R8,S8",
+      "x_cell": "P8",
+      "replicates": [
+        37.25,
+        24.48076923,
+        46.5192308
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "36",
+      "series": "0.2 MOI",
+      "value": 56.4423077,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q10,R10,S10",
+      "x_cell": "P10",
+      "replicates": [
+        62.78846154,
+        50.21153846,
+        56.3269231
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "48",
+      "series": "0.2 MOI",
+      "value": 62.980769226666666,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q12,R12,S12",
+      "x_cell": "P12",
+      "replicates": [
+        54.51923077,
+        65.55769231,
+        68.8653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "60",
+      "series": "0.2 MOI",
+      "value": 62.044871783333335,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q14,R14,S14",
+      "x_cell": "P14",
+      "replicates": [
+        68.40384615,
+        62.25,
+        55.4807692
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "72",
+      "series": "0.2 MOI",
+      "value": 37.77564102,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q16,R16,S16",
+      "x_cell": "P16",
+      "replicates": [
+        48.01923077,
+        37.94230769,
+        27.3653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "0",
+      "series": "2 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T4,U4,V4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "6",
+      "series": "2 MOI",
+      "value": 49.64743588333334,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T5,U5,V5",
+      "x_cell": "P5",
+      "replicates": [
+        40.5961538,
+        50.32692308,
+        58.01923077
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "12",
+      "series": "2 MOI",
+      "value": 134.07051266666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T6,U6,V6",
+      "x_cell": "P6",
+      "replicates": [
+        115.211538,
+        149.75,
+        137.25
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "24",
+      "series": "2 MOI",
+      "value": 152.24999996666668,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T8,U8,V8",
+      "x_cell": "P8",
+      "replicates": [
+        150.326923,
+        157.2884615,
+        149.1346154
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "36",
+      "series": "2 MOI",
+      "value": 181.07051266666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T10,U10,V10",
+      "x_cell": "P10",
+      "replicates": [
+        205.711538,
+        155.4423077,
+        182.0576923
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "48",
+      "series": "2 MOI",
+      "value": 149.1346154,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T12,U12,V12",
+      "x_cell": "P12",
+      "replicates": [
+        166.75,
+        146.25,
+        134.4038462
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "0",
+      "series": "20 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W4,X4,Y4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "6",
+      "series": "20 MOI",
+      "value": 170.3525641,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W5,X5,Y5",
+      "x_cell": "P5",
+      "replicates": [
+        152.75,
+        171.0192308,
+        187.2884615
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "12",
+      "series": "20 MOI",
+      "value": 209.8397436,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W6,X6,Y6",
+      "x_cell": "P6",
+      "replicates": [
+        195.2115385,
+        225.0961538,
+        209.2115385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "18",
+      "series": "20 MOI",
+      "value": 204.4423076,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W7,X7,Y7",
+      "x_cell": "P7",
+      "replicates": [
+        191.8269231,
+        200.9423077,
+        220.557692
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    },
+    {
+      "category": "24",
+      "series": "20 MOI",
+      "value": 168.50641013333333,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W8,X8,Y8",
+      "x_cell": "P8",
+      "replicates": [
+        145.634615,
+        190.5576923,
+        169.3269231
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。"
+    }
+  ],
+  "comparison": [
+    {
+      "category": "0",
+      "series": "0.2 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q4,R4,S4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 2.44140625,
+      "absolute_error": 0.1914,
+      "relative_error": 0.085069,
+      "comparison_status": "different",
+      "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 336.0,
+        "y": 314.0,
+        "radius": 6.0,
+        "score": 0.686
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q4,R4,S4",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 0.18,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "6",
+      "series": "0.2 MOI",
+      "value": 26.49358974,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q5,R5,S5",
+      "x_cell": "P5",
+      "replicates": [
+        26.75,
+        20.36538462,
+        32.3653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 26.85546875,
+      "absolute_error": 0.3619,
+      "relative_error": 0.013659,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 371.0,
+        "y": 289.0,
+        "radius": 6.0,
+        "score": 0.766,
+        "reference_ring_evidence": {
+          "ring_fraction": 1.0,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q5,R5,S5",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 2.1194871792,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "12",
+      "series": "0.2 MOI",
+      "value": 33.08333332666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q6,R6,S6",
+      "x_cell": "P6",
+      "replicates": [
+        28.71153846,
+        39.86538462,
+        30.6730769
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 33.69140625,
+      "absolute_error": 0.6081,
+      "relative_error": 0.01838,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 406.0,
+        "y": 282.0,
+        "radius": 6.0,
+        "score": 0.734,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.936,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q6,R6,S6",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 2.6466666661333336,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "24",
+      "series": "0.2 MOI",
+      "value": 36.08333334333334,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q8,R8,S8",
+      "x_cell": "P8",
+      "replicates": [
+        37.25,
+        24.48076923,
+        46.5192308
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 36.62109375,
+      "absolute_error": 0.5378,
+      "relative_error": 0.014903,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 475.0,
+        "y": 279.0,
+        "radius": 5.0,
+        "score": 0.702,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.82,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q8,R8,S8",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 2.886666667466667,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "36",
+      "series": "0.2 MOI",
+      "value": 56.4423077,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q10,R10,S10",
+      "x_cell": "P10",
+      "replicates": [
+        62.78846154,
+        50.21153846,
+        56.3269231
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 56.15234375,
+      "absolute_error": 0.29,
+      "relative_error": 0.005137,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 545.0,
+        "y": 259.0,
+        "radius": 6.0,
+        "score": 0.748,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.943,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q10,R10,S10",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 4.515384616,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "48",
+      "series": "0.2 MOI",
+      "value": 62.980769226666666,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q12,R12,S12",
+      "x_cell": "P12",
+      "replicates": [
+        54.51923077,
+        65.55769231,
+        68.8653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 62.98828125,
+      "absolute_error": 0.0075,
+      "relative_error": 0.000119,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 615.0,
+        "y": 252.0,
+        "radius": 5.0,
+        "score": 0.689,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.81,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q12,R12,S12",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 5.038461538133333,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "60",
+      "series": "0.2 MOI",
+      "value": 62.044871783333335,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q14,R14,S14",
+      "x_cell": "P14",
+      "replicates": [
+        68.40384615,
+        62.25,
+        55.4807692
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 62.98828125,
+      "absolute_error": 0.9434,
+      "relative_error": 0.015205,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 684.0,
+        "y": 252.0,
+        "radius": 6.0,
+        "score": 0.718,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.893,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q14,R14,S14",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 4.963589742666667,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "72",
+      "series": "0.2 MOI",
+      "value": 37.77564102,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "Q16,R16,S16",
+      "x_cell": "P16",
+      "replicates": [
+        48.01923077,
+        37.94230769,
+        27.3653846
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 37.59765625,
+      "absolute_error": 0.178,
+      "relative_error": 0.004712,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "0.2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "0.2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 754.0,
+        "y": 278.0,
+        "radius": 5.0,
+        "score": 0.736,
+        "reference_ring_evidence": {
+          "ring_fraction": 0.87,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Q16,R16,S16",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 3.0220512816,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "0",
+      "series": "2 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T4,U4,V4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": null,
+      "absolute_error": null,
+      "relative_error": null,
+      "comparison_status": "review",
+      "comparison_reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": null,
+      "chart_axis": null,
+      "chart_read_status": "review",
+      "chart_read_reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+    },
+    {
+      "category": "6",
+      "series": "2 MOI",
+      "value": 49.64743588333334,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T5,U5,V5",
+      "x_cell": "P5",
+      "replicates": [
+        40.5961538,
+        50.32692308,
+        58.01923077
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 49.8046875,
+      "absolute_error": 0.1573,
+      "relative_error": 0.003167,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 371.5,
+        "y": 265.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.684,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.684,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "T5,U5,V5",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 3.9717948706666673,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "12",
+      "series": "2 MOI",
+      "value": 134.07051266666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T6,U6,V6",
+      "x_cell": "P6",
+      "replicates": [
+        115.211538,
+        149.75,
+        137.25
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 133.7890625,
+      "absolute_error": 0.2815,
+      "relative_error": 0.002099,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 405.5,
+        "y": 179.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.618,
+          "hole_fraction": 0.96
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "T6,U6,V6",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 10.725641013333334,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "24",
+      "series": "2 MOI",
+      "value": 152.24999996666668,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T8,U8,V8",
+      "x_cell": "P8",
+      "replicates": [
+        150.326923,
+        157.2884615,
+        149.1346154
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 152.34375,
+      "absolute_error": 0.0938,
+      "relative_error": 0.000616,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 475.5,
+        "y": 160.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.417,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "T8,U8,V8",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 12.179999997333335,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "36",
+      "series": "2 MOI",
+      "value": 181.07051266666667,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T10,U10,V10",
+      "x_cell": "P10",
+      "replicates": [
+        205.711538,
+        155.4423077,
+        182.0576923
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 180.6640625,
+      "absolute_error": 0.4065,
+      "relative_error": 0.002245,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 544.5,
+        "y": 131.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.645,
+          "hole_fraction": 0.92
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "T10,U10,V10",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 14.485641013333334,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "48",
+      "series": "2 MOI",
+      "value": 149.1346154,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "T12,U12,V12",
+      "x_cell": "P12",
+      "replicates": [
+        166.75,
+        146.25,
+        134.4038462
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 149.4140625,
+      "absolute_error": 0.2794,
+      "relative_error": 0.001874,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "2 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "2 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 614.5,
+        "y": 163.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.375,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "T12,U12,V12",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 11.930769232000001,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "0",
+      "series": "20 MOI",
+      "value": 2.25,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W4,X4,Y4",
+      "x_cell": "P4",
+      "replicates": [
+        2.634615,
+        2.25,
+        1.865385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": null,
+      "absolute_error": null,
+      "relative_error": null,
+      "comparison_status": "review",
+      "comparison_reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）",
+      "chart_series_original": "20 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "20 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": null,
+      "chart_axis": null,
+      "chart_read_status": "review",
+      "chart_read_reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+    },
+    {
+      "category": "6",
+      "series": "20 MOI",
+      "value": 170.3525641,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W5,X5,Y5",
+      "x_cell": "P5",
+      "replicates": [
+        152.75,
+        171.0192308,
+        187.2884615
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 169.921875,
+      "absolute_error": 0.4307,
+      "relative_error": 0.002528,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "20 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "20 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 371.5,
+        "y": 142.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.654,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.654,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "W5,X5,Y5",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 13.628205128,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "12",
+      "series": "20 MOI",
+      "value": 209.8397436,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W6,X6,Y6",
+      "x_cell": "P6",
+      "replicates": [
+        195.2115385,
+        225.0961538,
+        209.2115385
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 209.9609375,
+      "absolute_error": 0.1212,
+      "relative_error": 0.000578,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "20 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "20 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 405.5,
+        "y": 101.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.623,
+          "hole_fraction": 0.96
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.623,
+          "hole_fraction": 0.96
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "W6,X6,Y6",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 16.787179488,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "18",
+      "series": "20 MOI",
+      "value": 204.4423076,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W7,X7,Y7",
+      "x_cell": "P7",
+      "replicates": [
+        191.8269231,
+        200.9423077,
+        220.557692
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 204.1015625,
+      "absolute_error": 0.3407,
+      "relative_error": 0.001667,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "20 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "20 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 440.5,
+        "y": 107.5,
+        "radius": 3.3499999046325684,
+        "ring_evidence": {
+          "ring_fraction": 0.375,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "W7,X7,Y7",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 16.355384608,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    },
+    {
+      "category": "24",
+      "series": "20 MOI",
+      "value": 168.50641013333333,
+      "unit": "pg/mL",
+      "status": "ready",
+      "reason": "",
+      "formula_cells": [],
+      "uncached_formula_cells": [],
+      "source_sheet": "Experimental replicates",
+      "source_cell": "W8,X8,Y8",
+      "x_cell": "P8",
+      "replicates": [
+        145.634615,
+        190.5576923,
+        169.3269231
+      ],
+      "aggregate": "mean",
+      "value_scale": 1,
+      "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+      "chart_value": 167.96875,
+      "absolute_error": 0.5377,
+      "relative_error": 0.003191,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "20 MOI",
+      "series_match_basis": "exact_category_series",
+      "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+      "chart_id": "D",
+      "chart_series": "20 MOI",
+      "chart_value_source": "python_pixel_marker",
+      "chart_unit": "pg/mL",
+      "chart_confidence": null,
+      "chart_position": {
+        "x": 475.5,
+        "y": 144.5,
+        "radius": 7.400000095367432,
+        "ring_evidence": {
+          "ring_fraction": 0.596,
+          "hole_fraction": 1.0
+        },
+        "reference_ring_evidence": {
+          "ring_fraction": 0.596,
+          "hole_fraction": 1.0
+        }
+      },
+      "chart_axis": null,
+      "chart_read_status": "recognized",
+      "chart_read_reason": "",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "IFN-β",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "W8,X8,Y8",
+        "source_unit": "pg/mL",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "legacy",
+        "relative_limit": 0.08,
+        "absolute_limit": 13.480512810666667,
+        "axis_span": null,
+        "value_per_px": null,
+        "pixel_floor": null
+      }
+    }
+  ],
+  "metric": {
+    "state": "review",
+    "name": "暂定一致率（±8%及近零规则；漏读/待复核不计为一致）",
+    "numerator": 16,
+    "denominator": 19,
+    "value": 0.8421052631578947,
+    "display": "16/19（含未读/待复核点）",
+    "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+    "relative_tolerance": 0.08,
+    "near_zero_absolute_tolerance": 0.05,
+    "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+    "chart_expected_count": 19,
+    "source_expected_count": 19,
+    "unmapped_chart_count": 0
+  },
+  "markings": [
+    {
+      "series": "0.2 MOI",
+      "category": "0",
+      "x": 336.0,
+      "y": 314.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "6",
+      "x": 371.0,
+      "y": 289.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "12",
+      "x": 406.0,
+      "y": 282.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "24",
+      "x": 475.0,
+      "y": 279.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "36",
+      "x": 545.0,
+      "y": 259.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "48",
+      "x": 615.0,
+      "y": 252.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "60",
+      "x": 684.0,
+      "y": 252.0
+    },
+    {
+      "series": "0.2 MOI",
+      "category": "72",
+      "x": 754.0,
+      "y": 278.0
+    },
+    {
+      "series": "2 MOI",
+      "category": "6",
+      "x": 371.5,
+      "y": 265.5
+    },
+    {
+      "series": "2 MOI",
+      "category": "12",
+      "x": 405.5,
+      "y": 179.5
+    },
+    {
+      "series": "2 MOI",
+      "category": "24",
+      "x": 475.5,
+      "y": 160.5
+    },
+    {
+      "series": "2 MOI",
+      "category": "36",
+      "x": 544.5,
+      "y": 131.5
+    },
+    {
+      "series": "2 MOI",
+      "category": "48",
+      "x": 614.5,
+      "y": 163.5
+    },
+    {
+      "series": "20 MOI",
+      "category": "6",
+      "x": 371.5,
+      "y": 142.5
+    },
+    {
+      "series": "20 MOI",
+      "category": "12",
+      "x": 405.5,
+      "y": 101.5
+    },
+    {
+      "series": "20 MOI",
+      "category": "18",
+      "x": 440.5,
+      "y": 107.5
+    },
+    {
+      "series": "20 MOI",
+      "category": "24",
+      "x": 475.5,
+      "y": 144.5
+    }
+  ],
+  "chart_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\nD,line,time post-CHPV infection,0,h,0.2 MOI,2.44140625,pg/mL,图像,\"(336.00,314.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,6,h,0.2 MOI,26.85546875,pg/mL,图像,\"(371.00,289.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,12,h,0.2 MOI,33.69140625,pg/mL,图像,\"(406.00,282.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,24,h,0.2 MOI,36.62109375,pg/mL,图像,\"(475.00,279.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,36,h,0.2 MOI,56.15234375,pg/mL,图像,\"(545.00,259.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,48,h,0.2 MOI,62.98828125,pg/mL,图像,\"(615.00,252.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,60,h,0.2 MOI,62.98828125,pg/mL,图像,\"(684.00,252.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,72,h,0.2 MOI,37.59765625,pg/mL,图像,\"(754.00,278.00)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,0,h,2 MOI,,pg/mL,图像,,\"像素点检测+线性刻度换算；与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）\"\r\nD,line,time post-CHPV infection,6,h,2 MOI,49.8046875,pg/mL,图像,\"(371.50,265.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,12,h,2 MOI,133.7890625,pg/mL,图像,\"(405.50,179.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,24,h,2 MOI,152.34375,pg/mL,图像,\"(475.50,160.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,36,h,2 MOI,180.6640625,pg/mL,图像,\"(544.50,131.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,48,h,2 MOI,149.4140625,pg/mL,图像,\"(614.50,163.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,0,h,20 MOI,,pg/mL,图像,,\"像素点检测+线性刻度换算；与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）\"\r\nD,line,time post-CHPV infection,6,h,20 MOI,169.921875,pg/mL,图像,\"(371.50,142.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,12,h,20 MOI,209.9609375,pg/mL,图像,\"(405.50,101.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,18,h,20 MOI,204.1015625,pg/mL,图像,\"(440.50,107.50)\",像素点检测+线性刻度换算；recognized\r\nD,line,time post-CHPV infection,24,h,20 MOI,167.96875,pg/mL,图像,\"(475.50,144.50)\",像素点检测+线性刻度换算；recognized\r\n",
+  "standard_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\nD,line,time post-CHPV infection,0,h,0.2 MOI,2.25,pg/mL,Excel,\"Experimental replicates!P4; Q4,R4,S4\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,6,h,0.2 MOI,26.49358974,pg/mL,Excel,\"Experimental replicates!P5; Q5,R5,S5\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,12,h,0.2 MOI,33.08333332666667,pg/mL,Excel,\"Experimental replicates!P6; Q6,R6,S6\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,24,h,0.2 MOI,36.08333334333334,pg/mL,Excel,\"Experimental replicates!P8; Q8,R8,S8\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,36,h,0.2 MOI,56.4423077,pg/mL,Excel,\"Experimental replicates!P10; Q10,R10,S10\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,48,h,0.2 MOI,62.980769226666666,pg/mL,Excel,\"Experimental replicates!P12; Q12,R12,S12\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,60,h,0.2 MOI,62.044871783333335,pg/mL,Excel,\"Experimental replicates!P14; Q14,R14,S14\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,72,h,0.2 MOI,37.77564102,pg/mL,Excel,\"Experimental replicates!P16; Q16,R16,S16\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,0,h,2 MOI,2.25,pg/mL,Excel,\"Experimental replicates!P4; T4,U4,V4\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,6,h,2 MOI,49.64743588333334,pg/mL,Excel,\"Experimental replicates!P5; T5,U5,V5\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,12,h,2 MOI,134.07051266666667,pg/mL,Excel,\"Experimental replicates!P6; T6,U6,V6\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,24,h,2 MOI,152.24999996666668,pg/mL,Excel,\"Experimental replicates!P8; T8,U8,V8\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,36,h,2 MOI,181.07051266666667,pg/mL,Excel,\"Experimental replicates!P10; T10,U10,V10\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,48,h,2 MOI,149.1346154,pg/mL,Excel,\"Experimental replicates!P12; T12,U12,V12\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,0,h,20 MOI,2.25,pg/mL,Excel,\"Experimental replicates!P4; W4,X4,Y4\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,6,h,20 MOI,170.3525641,pg/mL,Excel,\"Experimental replicates!P5; W5,X5,Y5\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,12,h,20 MOI,209.8397436,pg/mL,Excel,\"Experimental replicates!P6; W6,X6,Y6\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,18,h,20 MOI,204.4423076,pg/mL,Excel,\"Experimental replicates!P7; W7,X7,Y7\",重复值算术平均；ready\r\nD,line,time post-CHPV infection,24,h,20 MOI,168.50641013333333,pg/mL,Excel,\"Experimental replicates!P8; W8,X8,Y8\",重复值算术平均；ready\r\n",
+  "image_rule": {
+    "plot_box": [
+      337,
+      59,
+      757,
+      316
+    ],
+    "x_title": "time post-CHPV infection",
+    "x_unit": "h",
+    "x_ticks": [
+      {
+        "value": "0",
+        "pixel": 336.5,
+        "model_pixel": 338
+      },
+      {
+        "value": "12",
+        "pixel": 405.5,
+        "model_pixel": 408
+      },
+      {
+        "value": "24",
+        "pixel": 475.5,
+        "model_pixel": 477
+      },
+      {
+        "value": "36",
+        "pixel": 545.0,
+        "model_pixel": 547
+      },
+      {
+        "value": "48",
+        "pixel": 614.5,
+        "model_pixel": 616
+      },
+      {
+        "value": "60",
+        "pixel": 684.5,
+        "model_pixel": 686
+      },
+      {
+        "value": "72",
+        "pixel": 753.5,
+        "model_pixel": 755
+      }
+    ],
+    "x_discontinuous": false,
+    "y_title": "IFN-β",
+    "y_unit": "pg/mL",
+    "y_scale": "linear",
+    "y_ticks": [
+      {
+        "value": 250,
+        "pixel": 60.5,
+        "model_pixel": 60
+      },
+      {
+        "value": 200,
+        "pixel": 111.5,
+        "model_pixel": 112
+      },
+      {
+        "value": 150,
+        "pixel": 162.5,
+        "model_pixel": 164
+      },
+      {
+        "value": 100,
+        "pixel": 214.0,
+        "model_pixel": 217
+      },
+      {
+        "value": 50,
+        "pixel": 265.0,
+        "model_pixel": 270
+      },
+      {
+        "value": 0,
+        "pixel": 316.5,
+        "model_pixel": 323
+      }
+    ],
+    "series": [
+      {
+        "name": "0.2 MOI",
+        "color_rgb": [
+          77,
+          171,
+          224
+        ],
+        "marker": "hollow_square",
+        "point_x_values": [
+          "0",
+          "6",
+          "12",
+          "24",
+          "36",
+          "48",
+          "60",
+          "72"
+        ],
+        "point_y_ranges": {
+          "0": [
+            303.8460076045627,
+            323.31368821292773
+          ],
+          "6": [
+            255.17680608365018,
+            274.6444866920152
+          ],
+          "12": [
+            245.44296577946767,
+            264.9106463878327
+          ],
+          "24": [
+            245.44296577946767,
+            264.9106463878327
+          ],
+          "36": [
+            225.97528517110266,
+            245.44296577946767
+          ],
+          "48": [
+            216.24144486692015,
+            235.70912547528516
+          ],
+          "60": [
+            216.24144486692015,
+            235.70912547528516
+          ],
+          "72": [
+            255.17680608365018,
+            274.6444866920152
+          ]
+        },
+        "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+        "point_y_ranges_transform": {
+          "from": "AI crop pixels",
+          "to": "Python calibrated crop pixels",
+          "old_value_per_pixel": -0.9505703422053232,
+          "new_value_per_pixel": -0.9765625,
+          "old_intercept": 307.0342205323194,
+          "new_intercept": 309.08203125
+        }
+      },
+      {
+        "name": "2 MOI",
+        "color_rgb": [
+          0,
+          0,
+          255
+        ],
+        "marker": "hollow_circle",
+        "point_x_values": [
+          "0",
+          "6",
+          "12",
+          "24",
+          "36",
+          "48"
+        ],
+        "point_y_ranges": {
+          "0": [
+            303.8460076045627,
+            323.31368821292773
+          ],
+          "6": [
+            245.44296577946767,
+            264.9106463878327
+          ],
+          "12": [
+            167.5722433460076,
+            187.03992395437263
+          ],
+          "24": [
+            148.1045627376426,
+            167.5722433460076
+          ],
+          "36": [
+            118.90304182509504,
+            138.37072243346006
+          ],
+          "48": [
+            148.1045627376426,
+            167.5722433460076
+          ]
+        },
+        "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+        "point_y_ranges_transform": {
+          "from": "AI crop pixels",
+          "to": "Python calibrated crop pixels",
+          "old_value_per_pixel": -0.9505703422053232,
+          "new_value_per_pixel": -0.9765625,
+          "old_intercept": 307.0342205323194,
+          "new_intercept": 309.08203125
+        }
+      },
+      {
+        "name": "20 MOI",
+        "color_rgb": [
+          0,
+          128,
+          0
+        ],
+        "marker": "hollow_circle",
+        "point_x_values": [
+          "0",
+          "6",
+          "12",
+          "18",
+          "24"
+        ],
+        "point_y_ranges": {
+          "0": [
+            303.8460076045627,
+            323.31368821292773
+          ],
+          "6": [
+            148.1045627376426,
+            167.5722433460076
+          ],
+          "12": [
+            79.96768060836499,
+            99.43536121673003
+          ],
+          "18": [
+            89.70152091254751,
+            109.16920152091252
+          ],
+          "24": [
+            138.37072243346006,
+            157.83840304182507
+          ]
+        },
+        "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+        "point_y_ranges_transform": {
+          "from": "AI crop pixels",
+          "to": "Python calibrated crop pixels",
+          "old_value_per_pixel": -0.9505703422053232,
+          "new_value_per_pixel": -0.9765625,
+          "old_intercept": 307.0342205323194,
+          "new_intercept": 309.08203125
+        }
+      }
+    ],
+    "model_plot_box": [
+      338,
+      60,
+      755,
+      323
+    ],
+    "position_check": "Python依据图中轴线和刻度线校准像素位置"
+  },
+  "source_rule": {
+    "sheet": "Experimental replicates",
+    "x_column": "P",
+    "rows": [
+      6,
+      7,
+      8
+    ],
+    "x_unit": "h",
+    "y_unit": "pg/mL",
+    "value_scale": 1,
+    "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+    "series": [
+      {
+        "name": "0.2 MOI",
+        "row_start": 4,
+        "row_end": 16,
+        "value_columns": [
+          "Q",
+          "R",
+          "S"
+        ],
+        "aggregate": "mean"
+      },
+      {
+        "name": "2 MOI",
+        "row_start": 4,
+        "row_end": 12,
+        "value_columns": [
+          "T",
+          "U",
+          "V"
+        ],
+        "aggregate": "mean"
+      },
+      {
+        "name": "20 MOI",
+        "row_start": 4,
+        "row_end": 8,
+        "value_columns": [
+          "W",
+          "X",
+          "Y"
+        ],
+        "aggregate": "mean"
+      }
+    ],
+    "reason": "Fig 1d标题在P2，系列名0.2 MOI、2 MOI、20 MOI分别在Q2、T2、W2；各系列重复列按occupied_rows连续块确定：0.2 MOI为Q:S第4-16行，2 MOI为T:V第4-12行，20 MOI为W:Y第4-8行；x_column取P列时间点，数据行取第6-8行。"
+  },
+  "crop_size": [
+    1077,
+    545
+  ],
+  "crop_preview_data_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAFsAtADASIAAhEBAxEB/8QAHAABAAIDAQEBAAAAAAAAAAAAAAYHBAUIAwIB/8QAWxAAAQMEAAQBBgYLCwgIBgMAAQACAwQFBhEHEiExEwgUIkFRYRUWMnGBkSM3Qld0dZWhsrPSFzM1UmJyc4KxwdEYJDY4Q4OSkyU0VVaUw+HwJidEVGOiRUfC/8QAGgEBAAMBAQEAAAAAAAAAAAAAAAMEBQIGAf/EADYRAQACAQIDBQUHAwUBAAAAAAABAgMEERIhMQVBUWFxEyIygZEGFDRSocHRI2KxFULh8PGi/9oADAMBAAIRAxEAPwDqlERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREH4XBoJJAA6naqbjzxhunCymx+ezUlvrRdKl8LzU8xDQ0N0W8pH8YqFeUhcLplXEnDuGNPcp7fbLqWS1joToyc0hb19vK1jiAemz17BQDyhuE1DwvjxaOx3O5y2mqqnA0VZP4rYpm8n2RnQa5gdHp6gg7OadtB9yL8b8kfMv1AREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQERD2QNptcqVmQ3exY/nnDmK51XwpU5VBbrdK6Z5ljhqnBw5TvYAZGfX90vqgvt5ueL4jw2luVW660+YTWuum8V4lfT07jI4k73otePX9yg6p2i5mz3hnb7NxawfH6S9ZM2hv8AJVurGm6yl3oN5m8p+56ldC4xj1NitjpbPRzVc8FMCGSVcxmldtxd6Tz1PU/Ug2iIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiIKf468ILzm1fZMrxGuho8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"
+}

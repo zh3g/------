@@ -1,0 +1,7 @@
+﻿子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式
+F,line,time post-CHPV infection,12,h,2 MOI,87.15,%,Excel,"Experimental replicates!AG5; AH5,AI5,AJ5",重复值算术平均；ready
+F,line,time post-CHPV infection,24,h,2 MOI,68.94914333333334,%,Excel,"Experimental replicates!AG6; AH6,AI6,AJ6",重复值算术平均；ready
+F,line,time post-CHPV infection,36,h,2 MOI,52.434043333333335,%,Excel,"Experimental replicates!AG7; AH7,AI7,AJ7",重复值算术平均；ready
+F,line,time post-CHPV infection,12,h,20 MOI,37.22,%,Excel,"Experimental replicates!AG5; AK5,AL5,AM5",重复值算术平均；ready
+F,line,time post-CHPV infection,24,h,20 MOI,9.712377666666667,%,Excel,"Experimental replicates!AG6; AK6,AL6,AM6",重复值算术平均；ready
+F,line,time post-CHPV infection,36,h,20 MOI,7.172054666666666,%,Excel,"Experimental replicates!AG7; AK7,AL7,AM7",重复值算术平均；ready

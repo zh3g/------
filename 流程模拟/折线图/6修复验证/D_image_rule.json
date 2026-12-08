@@ -1,0 +1,253 @@
+{
+  "plot_box": [
+    337,
+    59,
+    757,
+    316
+  ],
+  "x_title": "time post-CHPV infection",
+  "x_unit": "h",
+  "x_ticks": [
+    {
+      "value": "0",
+      "pixel": 336.5,
+      "model_pixel": 338
+    },
+    {
+      "value": "12",
+      "pixel": 405.5,
+      "model_pixel": 408
+    },
+    {
+      "value": "24",
+      "pixel": 475.5,
+      "model_pixel": 477
+    },
+    {
+      "value": "36",
+      "pixel": 545.0,
+      "model_pixel": 547
+    },
+    {
+      "value": "48",
+      "pixel": 614.5,
+      "model_pixel": 616
+    },
+    {
+      "value": "60",
+      "pixel": 684.5,
+      "model_pixel": 686
+    },
+    {
+      "value": "72",
+      "pixel": 753.5,
+      "model_pixel": 755
+    }
+  ],
+  "x_discontinuous": false,
+  "y_title": "IFN-β",
+  "y_unit": "pg/mL",
+  "y_scale": "linear",
+  "y_ticks": [
+    {
+      "value": 250,
+      "pixel": 60.5,
+      "model_pixel": 60
+    },
+    {
+      "value": 200,
+      "pixel": 111.5,
+      "model_pixel": 112
+    },
+    {
+      "value": 150,
+      "pixel": 162.5,
+      "model_pixel": 164
+    },
+    {
+      "value": 100,
+      "pixel": 214.0,
+      "model_pixel": 217
+    },
+    {
+      "value": 50,
+      "pixel": 265.0,
+      "model_pixel": 270
+    },
+    {
+      "value": 0,
+      "pixel": 316.5,
+      "model_pixel": 323
+    }
+  ],
+  "series": [
+    {
+      "name": "0.2 MOI",
+      "color_rgb": [
+        77,
+        171,
+        224
+      ],
+      "marker": "hollow_square",
+      "point_x_values": [
+        "0",
+        "6",
+        "12",
+        "24",
+        "36",
+        "48",
+        "60",
+        "72"
+      ],
+      "point_y_ranges": {
+        "0": [
+          303.8460076045627,
+          323.31368821292773
+        ],
+        "6": [
+          255.17680608365018,
+          274.6444866920152
+        ],
+        "12": [
+          245.44296577946767,
+          264.9106463878327
+        ],
+        "24": [
+          245.44296577946767,
+          264.9106463878327
+        ],
+        "36": [
+          225.97528517110266,
+          245.44296577946767
+        ],
+        "48": [
+          216.24144486692015,
+          235.70912547528516
+        ],
+        "60": [
+          216.24144486692015,
+          235.70912547528516
+        ],
+        "72": [
+          255.17680608365018,
+          274.6444866920152
+        ]
+      },
+      "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+      "point_y_ranges_transform": {
+        "from": "AI crop pixels",
+        "to": "Python calibrated crop pixels",
+        "old_value_per_pixel": -0.9505703422053232,
+        "new_value_per_pixel": -0.9765625,
+        "old_intercept": 307.0342205323194,
+        "new_intercept": 309.08203125
+      }
+    },
+    {
+      "name": "2 MOI",
+      "color_rgb": [
+        0,
+        0,
+        255
+      ],
+      "marker": "hollow_circle",
+      "point_x_values": [
+        "0",
+        "6",
+        "12",
+        "24",
+        "36",
+        "48"
+      ],
+      "point_y_ranges": {
+        "0": [
+          303.8460076045627,
+          323.31368821292773
+        ],
+        "6": [
+          245.44296577946767,
+          264.9106463878327
+        ],
+        "12": [
+          167.5722433460076,
+          187.03992395437263
+        ],
+        "24": [
+          148.1045627376426,
+          167.5722433460076
+        ],
+        "36": [
+          118.90304182509504,
+          138.37072243346006
+        ],
+        "48": [
+          148.1045627376426,
+          167.5722433460076
+        ]
+      },
+      "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+      "point_y_ranges_transform": {
+        "from": "AI crop pixels",
+        "to": "Python calibrated crop pixels",
+        "old_value_per_pixel": -0.9505703422053232,
+        "new_value_per_pixel": -0.9765625,
+        "old_intercept": 307.0342205323194,
+        "new_intercept": 309.08203125
+      }
+    },
+    {
+      "name": "20 MOI",
+      "color_rgb": [
+        0,
+        128,
+        0
+      ],
+      "marker": "hollow_circle",
+      "point_x_values": [
+        "0",
+        "6",
+        "12",
+        "18",
+        "24"
+      ],
+      "point_y_ranges": {
+        "0": [
+          303.8460076045627,
+          323.31368821292773
+        ],
+        "6": [
+          148.1045627376426,
+          167.5722433460076
+        ],
+        "12": [
+          79.96768060836499,
+          99.43536121673003
+        ],
+        "18": [
+          89.70152091254751,
+          109.16920152091252
+        ],
+        "24": [
+          138.37072243346006,
+          157.83840304182507
+        ]
+      },
+      "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+      "point_y_ranges_transform": {
+        "from": "AI crop pixels",
+        "to": "Python calibrated crop pixels",
+        "old_value_per_pixel": -0.9505703422053232,
+        "new_value_per_pixel": -0.9765625,
+        "old_intercept": 307.0342205323194,
+        "new_intercept": 309.08203125
+      }
+    }
+  ],
+  "model_plot_box": [
+    338,
+    60,
+    755,
+    323
+  ],
+  "position_check": "Python依据图中轴线和刻度线校准像素位置"
+}

@@ -24,8 +24,7 @@ const imageRunning = ref(false)
 const imageWorkflow = ref(null)
 const imageRunId = ref  (0)
 
-const isHome = computed(() => route.name === 'home')
-const isChartUpload = computed(() => route.name === 'chart-upload')
+const isHome = computed(() => route.name === 'home' || route.name === 'chart-upload')
 const providerLabel = computed(() => {
   if (providersState.loading) return '读取供应商…'
   if (!providers.value.length) return '未配置供应商'
@@ -73,6 +72,8 @@ function openAudit({ id, status }) {
 }
 
 function openImageUpload(files) {
+  historyRecord.value = null
+  if (route.name !== 'home') navigate('#/')
   imageUpload.value = files
   imageRunId.value++
 }
@@ -156,10 +157,6 @@ async function removeHistory(id) {
 
 onMounted(() => {
   parseHash()
-  try {
-    const active = sessionStorage.getItem('chartaudit.activeImage')
-    if (active && route.name === 'home') navigate('#/chart-upload?history=' + encodeURIComponent(active))
-  } catch { /* storage unavailable */ }
   restoreRecent()
   refreshHistory()
   window.addEventListener('hashchange', parseHash)
@@ -284,11 +281,13 @@ watch(() => route.historyId, async (id) => {
               </div>
               <span class="step-chip">第 1 步</span>
             </div>
-            <AuditLauncher :open-settings="openSettings" :image-running="imageRunning" @started="openAudit" @image-selected="openImageUpload" @stop-image="imageWorkflow?.stopRun()" />
+            <AuditLauncher :open-settings="openSettings" :image-running="imageRunning" :history-record="route.historyId ? historyRecord : null" @started="openAudit" @image-selected="openImageUpload" @stop-image="imageWorkflow?.stopRun()" />
           </div>
         </section>
 
-        <ChartUpload v-if="imageUpload" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
+        <ChartUpload v-if="route.historyId && historyRecord" :key="route.historyId" ref="imageWorkflow" :history-record="historyRecord" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
+        <p v-else-if="route.historyId" class="home">{{ historyError || '正在恢复历史记录…' }}</p>
+        <ChartUpload v-else-if="imageUpload" :key="imageRunId" ref="imageWorkflow" :initial-files="imageUpload" embedded @running-change="imageRunning = $event" @history-updated="refreshHistory" />
 
 
         <section v-if="recent.length" class="recent">
@@ -312,10 +311,6 @@ watch(() => route.historyId, async (id) => {
         </section>
 
       </div>
-
-      <!-- 通用上传核验页 -->
-      <ChartUpload v-else-if="isChartUpload && (!route.historyId || historyRecord)" :key="route.historyId || 'direct'" :history-record="historyRecord" :initial-files="route.historyId ? null : imageUpload" @history-updated="refreshHistory" @consumed="imageUpload = null" @exit="goHome" />
-      <div v-else-if="isChartUpload" class="home">{{ historyError || '正在恢复历史记录…' }}</div>
 
       <!-- 任务页 -->
       <AuditWorkspace

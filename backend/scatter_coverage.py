@@ -4,6 +4,7 @@ import math
 import csv
 import io
 import json
+import logging
 import re
 
 import numpy as np
@@ -17,7 +18,11 @@ from .vlm_chart_reader import _safe_image_png
 from .workbook_candidates import _mask_numeric_text, masked_preview_rows, sheet_dimensions
 
 
-def _model_json(prompt, image=None, provider_id=None):
+class ModelJSONError(ValueError):
+    """The model replied, but its output was not a usable JSON object."""
+
+
+def _model_json(prompt, image=None, provider_id=None, *, json_mode=False):
     if provider_id is None and has_request_context():
         provider_id = request.form.get('provider_id')
     provider = providers.get_config(provider_id)
@@ -29,7 +34,18 @@ def _model_json(prompt, image=None, provider_id=None):
     content = [{'type': 'text', 'text': prompt}]
     if image is not None:
         content.append(ai.image_part(_safe_image_png(image)))
-    response = ai.chat(provider, key, [{'role': 'user', 'content': content}], max_tokens=2500, compact=True)
+    messages = [{'role': 'user', 'content': content}]
+    # A vision request plus strict response_format makes some gateways spend the
+    # whole output budget on hidden reasoning and return empty content with
+    # finish_reason=length. For image requests, rely on the prompt's JSON
+    # contract and local decoding; only text-only calls may use JSON mode.
+    use_json_mode = json_mode and image is None
+    messages = [{'role': 'user', 'content': content}]
+    # Complex line panels can list several series with up to dozens of points;
+    # 2500 tokens can end with finish_reason=length and empty content.
+    budget = 5000 if image is not None else 4000
+    response = (ai.structure_chat(provider, key, messages, max_tokens=budget) if use_json_mode
+                else ai.chat(provider, key, messages, max_tokens=budget, compact=True))
     if not response.get('ok') or response.get('finish_reason') in {'length', 'refusal', 'content_filter'}:
         raise ValueError('模型未能生成完整规则，请检查模型配置后重试')
     text = response.get('content', '').strip()
@@ -38,9 +54,9 @@ def _model_json(prompt, image=None, provider_id=None):
     try:
         data = ai.model_object(text)
     except (ValueError, TypeError):
-        raise ValueError('模型返回的规则不是有效 JSON') from None
+        raise ModelJSONError('模型返回的规则不是有效 JSON') from None
     if not isinstance(data, dict):
-        raise ValueError('模型返回的规则不是 JSON 对象')
+        raise ModelJSONError('模型返回的规则不是 JSON 对象')
     return data
 
 
@@ -131,12 +147,17 @@ def workbook_preview(blob):
         for sheet in workbook.worksheets[:30]:
             row_count, column_count = sheet_dimensions(sheet)
             preview = []
-            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(row_count, 8),
+            figure_labels = []
+            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(row_count, 50),
                                                               max_col=min(column_count, 60)), start=1):
                 cells = []
                 for cell in row:
                     value = cell.value
                     if value is None:
+                        continue
+                    if isinstance(value, str) and re.fullmatch(r'\s*fig(?:ure)?\.?\s*\d+\s*[a-z]\s*', value, re.I):
+                        figure_labels.append({'cell': cell.coordinate, 'label': value.strip()})
+                    if row_number > 8:
                         continue
                     if isinstance(value, str) and value.startswith('='):
                         shown = '<formula>'
@@ -152,7 +173,8 @@ def workbook_preview(blob):
                 if cells:
                     preview.append({'row': row_number, 'cells': cells})
             sheets.append({'sheet': sheet.title, 'max_row': row_count,
-                           'max_column': column_count, 'preview': preview})
+                           'max_column': column_count, 'preview': preview,
+                           'figure_labels': figure_labels})
     finally:
         workbook.close()
     return sheets
@@ -170,11 +192,22 @@ def recommend_panel(image_bytes, blob, candidates, provider_id=None):
               '只输出JSON {"panel_id":"默认推荐的候选id或null","reason":"总体证据",'
               '"matches":[{"panel_id":"候选id","sheet":"实际工作表名称","range":"推荐区域或空",'
               '"reason":"图表和表头依据","confidence":"高或中"}]}。同一子图可有多个候选工作表。'
-              '没有证据的不要猜，不输出表格数值。\n' + json.dumps(context, ensure_ascii=False))
-    if provider_id is None:
-        result = _model_json(prompt, image_bytes)
-    else:
-        result = _model_json(prompt, image_bytes, provider_id=provider_id)
+              'figure_labels 是 Python 在表中发现的图号标签和单元格，不是数据值；将图中文字编号与标签匹配，'
+              '逐个子图查找所有有依据的候选，并在无法判断具体边界时将 range 留空。'
+              '没有证据的不要猜，不输出表格数值。简洁输出，避免重复。\n' + json.dumps(context, ensure_ascii=False))
+    def request_recommendation(text):
+        for attempt in range(2):
+            retry_hint = ('\n上次回答无法解析。请只返回一个完整、符合 JSON 标准的对象，'
+                          '字符串使用双引号，不要输出注释、Markdown 或额外文字。') if attempt else ''
+            try:
+                if provider_id is None:
+                    return _model_json(text + retry_hint, image_bytes, json_mode=True)
+                return _model_json(text + retry_hint, image_bytes, provider_id=provider_id, json_mode=True)
+            except ModelJSONError:
+                if attempt:
+                    raise ModelJSONError('AI 连续两次返回无效的推荐格式，请点击重新推荐') from None
+
+    result = request_recommendation(prompt)
     valid_ids = {item['id'] for item in candidates}
     if result.get('panel_id') not in valid_ids:
         result['panel_id'] = None
@@ -187,6 +220,35 @@ def recommend_panel(image_bytes, blob, candidates, provider_id=None):
                         'range':str(item.get('range') or '')[:80], 'reason':str(item.get('reason') or '')[:300],
                         'confidence':item.get('confidence') if item.get('confidence') in ('高','中','低') else '未评估'})
         if len(matches)>=100: break
+    # A valid response can still mention only one panel despite explicit figure
+    # labels for others. Ask the model once about the omitted labels rather than
+    # presenting guessed programmatic matches as AI recommendations.
+    figure_letters = set()
+    for sheet in context['sheets']:
+        for entry in sheet.get('figure_labels', []):
+            label_match = re.fullmatch(r'\s*fig(?:ure)?\.?\s*\d+\s*([a-z])\s*', entry['label'], re.I)
+            if label_match:
+                figure_letters.add(label_match.group(1).casefold())
+    missing = [item for item in candidates
+               if str(item.get('label') or '').strip().casefold() in figure_letters
+               and item['id'] not in {match['panel_id'] for match in matches}]
+    if matches and missing:
+        ids = ', '.join(item['id'] for item in missing)
+        extra_prompt = (prompt + '\n上次已返回部分子图。请单独检查这些尚未返回的候选：' + ids +
+                        '；仅在图与工作表结构有依据时返回它们的匹配，没有依据则跳过。')
+        try:
+            extra = request_recommendation(extra_prompt)
+            missing_ids = {item['id'] for item in missing}
+            for item in extra.get('matches', []) if isinstance(extra.get('matches'), list) else []:
+                if not isinstance(item, dict) or item.get('panel_id') not in missing_ids or item.get('sheet') not in valid_sheets:
+                    continue
+                matches.append({'panel_id': item['panel_id'], 'sheet': item['sheet'],
+                                'range': str(item.get('range') or '')[:80], 'reason': str(item.get('reason') or '')[:300],
+                                'confidence': item.get('confidence') if item.get('confidence') in ('高','中','低') else '未评估'})
+                if len(matches) >= 100:
+                    break
+        except (ValueError, TypeError, KeyError):
+            logging.getLogger(__name__).warning('Could not complete omitted panel recommendations', exc_info=True)
     if result['panel_id'] is None and matches:
         result['panel_id']=matches[0]['panel_id']
     return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300], 'matches':matches}
