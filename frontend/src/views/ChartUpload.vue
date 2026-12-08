@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import ChartDiagnostics from '../components/ChartDiagnostics.vue'
 import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
+import PieOverlay from './PieOverlay.vue'
 import { sha256Hex } from '../utils/sha256.js'
 import { defaultProviderId, providers, loadProviders } from '../store'
 import { continueSingleImageCandidate } from './chartUploadRegionFlow.js'
@@ -30,7 +31,9 @@ function snapshotPanel() {
     generalSheet: generalSheet.value, generalHeader: generalHeader.value, generalCategoryColumn: generalCategoryColumn.value,
     generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
-    pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieComparison: pieComparison.value, pieError: pieError.value,
+    pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieImageRuleText: pieImageRuleText.value,
+    pieImageRuleError: pieImageRuleError.value, pieRulesConfirmed: pieRulesConfirmed.value,
+    pieComparison: pieComparison.value, pieError: pieError.value,
   }
   if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value, rulesVersion: lineRulesVersion.value }
   panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
@@ -61,6 +64,8 @@ function restorePanel(key, mode) {
   generalSourceRows.value = general.generalSourceRows || ''; generalAllRows.value = Boolean(general.generalAllRows)
   generalMappingConfirmed.value = Boolean(general.generalMappingConfirmed)
   pieProposal.value = general.pieProposal || null; pieRuleText.value = general.pieRuleText || ''
+  pieImageRuleText.value = general.pieImageRuleText || ''; pieImageRuleError.value = general.pieImageRuleError || ''
+  pieRulesConfirmed.value = Boolean(general.pieRulesConfirmed)
   pieComparison.value = general.pieComparison || null; pieError.value = general.pieError || ''
   lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
   lineRules.value = record.line?.lineRules || null
@@ -187,6 +192,9 @@ const generalAllRows = ref(false)
 const generalMappingConfirmed = ref(false)
 const pieProposal = ref(null)
 const pieRuleText = ref('')
+const pieImageRuleText = ref('')
+const pieImageRuleError = ref('')
+const pieRulesConfirmed = ref(false)
 const pieComparison = ref(null)
 const pieBusy = ref(false)
 const pieError = ref('')
@@ -652,6 +660,59 @@ async function readGeneral(candidate, page, force = false) {
   finally { generalBusy.value = false }
 }
 
+async function readPie(candidate, page, force = false) {
+  selectPanel(candidate, page, 'general')
+  if (!force && generalResult.value) { snapshotPanel(); await persistHistory(); return }
+  generalBusy.value = true; generalError.value = ''; generalResult.value = null; generalComparison.value = null
+  pieProposal.value = null; pieRuleText.value = ''; pieImageRuleText.value = ''; pieImageRuleError.value = ''
+  pieRulesConfirmed.value = false; pieComparison.value = null; pieError.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', regionFile.value)
+    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+      sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
+    generalResult.value = await postForm('/general/pie-read', form)
+    pieImageRuleText.value = buildPieImageRuleText(generalResult.value.chart)
+  } catch (e) { generalError.value = e.message || '饼图读图失败' }
+  finally { generalBusy.value = false }
+}
+
+function buildPieImageRuleText(chart) {
+  const rule = {
+    geometry: chart.geometry,
+    slices: (chart.points || []).map(p => ({
+      label: p.category,
+      start_angle: p.slice?.start_angle,
+      end_angle: p.slice?.end_angle,
+    })),
+  }
+  return JSON.stringify(rule, null, 2)
+}
+
+function applyPieImageRule() {
+  pieImageRuleError.value = ''
+  let rule
+  try { rule = JSON.parse(pieImageRuleText.value) }
+  catch { pieImageRuleError.value = '图片规则不是有效 JSON，请检查后再应用'; return }
+  const chart = generalResult.value?.chart
+  const g = rule.geometry
+  if (!chart || !g || !g.center || !g.radius || g.direction !== 'clockwise') {
+    pieImageRuleError.value = '图片规则缺少有效的 geometry（圆心/半径/顺时针）'; return
+  }
+  const angleByLabel = {}
+  for (const s of rule.slices || []) angleByLabel[String(s.label || '').casefold()] = s
+  let matched = 0
+  const newPoints = chart.points.map(p => {
+    const s = angleByLabel[String(p.category).casefold()]
+    if (!s || !isFinite(s.start_angle) || !isFinite(s.end_angle)) return p
+    matched += 1
+    return { ...p, slice: { start_angle: Number(s.start_angle), end_angle: Number(s.end_angle) } }
+  })
+  if (!matched) { pieImageRuleError.value = '图片规则的 slices 标签与读图扇区对不上'; return }
+  generalResult.value = { ...generalResult.value, chart: { ...chart, geometry: g, points: newPoints } }
+  pieComparison.value = null; pieRulesConfirmed.value = false
+}
+
 async function suggestGeneralSource() {
   generalBusy.value = true; generalError.value = ''; generalProposal.value = null; generalComparison.value = null; generalSourceRows.value = ''; generalAllRows.value = false; generalMappingConfirmed.value = false
   try {
@@ -721,6 +782,7 @@ async function comparePieChart() {
     form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
     form.append('rule', JSON.stringify(rule)); form.append('tolerance', String(generalTolerance.value))
     pieComparison.value = await postForm('/general/pie-compare', form)
+    pieRulesConfirmed.value = true
   } catch (e) { pieError.value = e.message || '聚合比较失败' }
   finally { pieBusy.value = false }
 }
@@ -995,7 +1057,7 @@ function geometryText(position, axis) {
             <p v-else-if="!workbookSelected" class="sub">请先上传 XLSX 或 XLSM 源表。</p>
             <button v-if="chartType === 'bar'" class="primary start-view" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, Boolean(result))">{{ result ? '重新读取柱状图' : '读取柱状图' }}</button>
             <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '处理中…' : (lineRules ? '重新生成规则' : '开始识图') }}</button>
-            <button v-else-if="chartType === 'pie'" class="primary start-view" :disabled="busy" @click="readGeneral(selectedChartRegion.candidate, selectedChartRegion.page)">{{ generalBusy ? '读图中…' : (generalResult ? '重新读取饼图' : '开始读图') }}</button>
+            <button v-else-if="chartType === 'pie'" class="primary start-view" :disabled="busy" @click="readPie(selectedChartRegion.candidate, selectedChartRegion.page)">{{ generalBusy ? '读图中…' : (generalResult ? '重新读取饼图' : '开始读图') }}</button>
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
             <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
@@ -1044,26 +1106,63 @@ function geometryText(position, axis) {
       <p v-if="source && !workbookSelected">通用源表比较需要 XLSX 或 XLSM 工作簿。</p>
       <div v-if="workbookSelected">
         <template v-if="generalResult.chart.chart_type === 'pie'">
-          <p>这是聚合型饼图：源表按分组列分组、再按每组数量分桶得到扇区，不做逐行匹配。</p>
-          <button class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
-          <p v-if="pieProposal"><strong>AI 初步建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需要确认，请核对分组列与分桶）' : '' }}</p>
-          <label>聚合规则（可直接修改）<textarea v-model="pieRuleText" rows="14" @input="pieComparison = null" placeholder="点击上方按钮由 AI 生成，或手动填写" /></label>
-          <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null" /></label>
-          <button class="ghost" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">按规则聚合并比较</button>
-          <p v-if="pieError" class="err">{{ pieError }}</p>
-          <div v-if="pieComparison" class="general-comparison">
-            <h4>图表与聚合源表比较</h4>
-            <p>{{ pieComparison.message }}</p>
-            <div v-if="pieComparison.score" class="general-score">
-              <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
-              <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
-              <small>{{ pieComparison.score.note }}</small>
+          <div class="pie-flow">
+            <h4>① 饼图几何识别（请核对）</h4>
+            <p class="sub">模型定位圆心、外半径和每个扇区的边界，编号按顺时针从 12 点钟方向开始。请核对红圈与扇区分界线是否对齐。</p>
+            <PieOverlay
+              :image="selectedChartRegion?.candidate?.preview_data_url"
+              :size="generalResult.crop_size"
+              :chart="generalResult.chart"
+              :comparison="null" />
+
+            <h4>② 规则确认</h4>
+            <p class="sub">左为图片规则（圆心/半径/扇区角度），右为源表聚合规则，均可修改。图片规则改动后点「应用图片规则」重画。</p>
+            <div class="scatter-rules">
+              <label>图片规则 JSON
+                <textarea v-model="pieImageRuleText" rows="14" @input="pieImageRuleError = ''" />
+                <button type="button" class="ghost" :disabled="pieBusy" @click="applyPieImageRule">应用图片规则</button>
+                <small v-if="pieImageRuleError" class="general-review">{{ pieImageRuleError }}</small>
+              </label>
+              <label>源表规则 JSON（聚合规则）
+                <button type="button" class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
+                <p v-if="pieProposal" class="sub"><strong>AI 建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需确认，请核对分组列与分桶）' : '' }}</p>
+                <textarea v-model="pieRuleText" rows="14" @input="pieComparison = null; pieRulesConfirmed = false" placeholder="点击上方按钮由 AI 生成，或手动填写" />
+              </label>
             </div>
-            <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
-            <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
-            <div class="table-wrap"><table><thead><tr><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
-              <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
-            </table></div>
+
+            <label class="pie-tolerance">允许误差（百分点）
+              <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null; pieRulesConfirmed = false" />
+            </label>
+            <p v-if="pieError" class="err">{{ pieError }}</p>
+            <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? '比较中…' : '确认规则并比较' }}</button>
+
+            <div v-if="pieComparison" class="general-comparison">
+              <h4>③ 扇区覆盖与逐扇区对照</h4>
+              <p>{{ pieComparison.message }}</p>
+              <div v-if="pieComparison.score" class="general-score">
+                <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
+                <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
+                <small>{{ pieComparison.score.note }}</small>
+              </div>
+              <PieOverlay
+                :image="selectedChartRegion?.candidate?.preview_data_url"
+                :size="generalResult.crop_size"
+                :chart="generalResult.chart"
+                :comparison="pieComparison" />
+              <ul class="pie-legend">
+                <li><span class="pie-dot" style="background:#16a34a"></span>符合</li>
+                <li><span class="pie-dot" style="background:#dc2626"></span>差异</li>
+                <li><span class="pie-dot" style="background:#ea580c"></span>多读</li>
+                <li><span class="pie-dot" style="background:#ca8a04"></span>待确认</li>
+              </ul>
+              <div class="candidate-actions">
+                <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
+                <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
+              </div>
+              <div class="table-wrap"><table><thead><tr><th>扇区编号</th><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
+                <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ i + 1 }}</td><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
+              </table></div>
+            </div>
           </div>
         </template>
         <template v-else><p>让 AI 推荐源表位置，或手动填写：</p>
@@ -1369,6 +1468,11 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .general-score small { flex-basis: 100%; }
 .general-ok { color: #168047; font-weight: 600; }
 .general-review { color: #bd3c2c; font-weight: 600; }
+.pie-flow h4 { margin: 16px 0 6px; font-size: 13px; }
+.pie-tolerance { max-width: 260px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.pie-legend { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; padding: 0; margin: 10px 0; font-size: 12px; color: var(--text-2); }
+.pie-legend li { display: flex; align-items: center; gap: 6px; }
+.pie-dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .region-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .region-form > label { min-width: 0; max-width: 100%; }
 .region-form input { max-width: 100%; min-width: 0; }

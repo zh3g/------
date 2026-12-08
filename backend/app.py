@@ -1138,6 +1138,34 @@ def _register_routes(app):
             app.logger.exception('general chart reading failed')
             return _error('图表读取失败，请检查图片和模型配置', 422)
 
+    @app.post("/api/chart-upload/general/pie-read")
+    def chart_general_pie_read():
+        from .general_chart_reader import read_pie_chart, chart_points_csv
+        from .vlm_chart_reader import VLMChartReaderError
+        try:
+            uploaded = request.files.get('file')
+            if not uploaded or not uploaded.filename:
+                return _error('请上传图表图片', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            source_bytes = uploaded.read()
+            crop, provenance = _crop_chart_candidate(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            enhanced, enhancement, _ = _enhance_crop_artifacts(
+                crop, provenance['crop_artifact'],
+                source_pdf=source_bytes if provenance['pdf_page'] is not None else None,
+                pdf_page=provenance['pdf_page'], crop_box=provenance['crop_pixel_box'],
+                page_image_size=provenance['original_size'])
+            data = read_pie_chart(enhanced, chart_id=str(candidate.get('id', 'chart')),
+                                  provider_id=request.form.get('provider_id'))
+            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data),
+                            'crop_size': provenance['crop_size'], 'enhancement': enhancement})
+        except VLMChartReaderError as exc:
+            return jsonify({'error': str(exc), 'code': exc.code}), 422
+        except (ValueError, TypeError, KeyError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('pie chart reading failed')
+            return _error('饼图读取失败，请检查图片和模型配置', 422)
+
     @app.post("/api/chart-upload/general/source-proposal")
     def chart_general_source_proposal():
         from .general_chart_workflow import propose_source_mapping
