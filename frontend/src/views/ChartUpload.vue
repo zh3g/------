@@ -32,7 +32,7 @@ function snapshotPanel() {
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
     pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieComparison: pieComparison.value, pieError: pieError.value,
   }
-  if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value }
+  if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value, rulesVersion: lineRulesVersion.value }
   panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
 }
 
@@ -65,6 +65,7 @@ function restorePanel(key, mode) {
   lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
   lineRules.value = record.line?.lineRules || null
   lineConfirmed.value = Boolean(record.line?.lineConfirmed)
+  lineRulesVersion.value = record.line?.rulesVersion || 0
   lineSheet.value = record.lineSheet || ''
   const detectedTypes = selectedChartRegion.value?.candidate.chart_types || []
   chartType.value = record.chartType || (mode === 'line' ? 'line' :
@@ -154,11 +155,15 @@ const selectedChartRegion = ref(null)
 const lineResult = ref(null)
 const lineRules = ref(null)
 const lineConfirmed = ref(false)
+const lineSharedSelection = ref([])
+const lineRulesVersion = ref(0)
 const lineBusy = ref(false)
 const lineError = ref('')
 const lineSheet = ref('')
 const lineSheets = ref([])
 const lineSheetError = ref('')
+const recommendationBusy = ref(false)
+const recommendationError = ref('')
 let lineRequestId = 0
 let sheetRequestId = 0
 const cropPathCopyState = ref({})
@@ -237,7 +242,7 @@ const providerId = computed(() => {
 })
 const provider = computed(() => providers.value.find(p => p.id === providerId.value))
 const workbookSelected = computed(() => /\.(xlsx|xlsm)$/i.test(source.value?.name || ''))
-const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value)
+const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value || recommendationBusy.value)
 const validGeneralNumbers = computed(() => Number.isInteger(generalHeader.value) && generalHeader.value > 0
   && Number.isFinite(generalTolerance.value) && generalTolerance.value >= 0)
 
@@ -374,6 +379,28 @@ async function findRegions() {
     pendingOperation.value = ''
     regionLoading.value = false
     persistHistory()
+  }
+}
+
+async function refreshRecommendations() {
+  if (!regionFile.value || !workbookSelected.value || !regionResult.value) return
+  recommendationBusy.value = true
+  recommendationError.value = ''
+  try {
+    const candidates = (regionResult.value.pages || []).flatMap(page => (page.candidates || []).map(candidate => ({
+      id: candidate.id, label: candidate.label, box: candidate.box, chart_types: candidate.chart_types || [],
+    })))
+    const form = new FormData()
+    form.append('file', regionFile.value)
+    form.append('source', source.value)
+    form.append('candidates', JSON.stringify(candidates))
+    const recommendation = await postForm('/recommendations', form)
+    regionResult.value = { ...regionResult.value, source_recommendation: recommendation }
+    await persistHistory()
+  } catch (e) {
+    recommendationError.value = e.message || 'AI 推荐失败，请检查模型设置后重试。'
+  } finally {
+    recommendationBusy.value = false
   }
 }
 
@@ -716,6 +743,7 @@ async function runLine() {
     const response = await postForm('/line/rules', form, controller.signal)
     if (requestId !== lineRequestId) return
     lineRules.value = { image: JSON.stringify(response.image_rule, null, 2), source: JSON.stringify(response.source_rule, null, 2) }
+    lineRulesVersion.value = 2
     snapshotPanel()
   } catch (e) {
     if (requestId === lineRequestId) lineError.value = e.name === 'AbortError' ? '已停止折线图核验。' : (e.message || '折线图核验失败')
@@ -726,7 +754,8 @@ async function runLine() {
   }
 }
 
-async function previewLine() {
+async function previewLine(confirmShared = false) {
+  if (lineRulesVersion.value !== 2) { lineError.value = '历史规则需要重新生成后才能预演。'; return }
   const requestId = ++lineRequestId
   lineBusy.value = true; lineError.value = ''; lineResult.value = null; lineConfirmed.value = false
   pendingOperation.value = 'Python 读取图片与源表'
@@ -734,6 +763,8 @@ async function previewLine() {
     const form = scatterForm()
     form.append('image_rule', JSON.stringify(JSON.parse(lineRules.value.image)))
     form.append('source_rule', JSON.stringify(JSON.parse(lineRules.value.source)))
+    if (confirmShared) form.append('shared_confirmations', JSON.stringify(lineSharedSelection.value.map(key => { const [category, series] = JSON.parse(key); return { category, series } })))
+    else lineSharedSelection.value = []
     const response = await postForm('/line/compare', form)
     if (requestId !== lineRequestId) return
     lineResult.value = response
@@ -920,12 +951,14 @@ function geometryText(position, axis) {
         <div class="candidate-detail">
           <div class="recommendation">
             <strong>AI 推荐结果</strong>
+            <button v-if="workbookSelected" type="button" class="recommendation-refresh" :class="{ 'is-loading': recommendationBusy }" :disabled="busy" :aria-label="recommendationBusy ? '正在重新推荐' : '重新推荐'" :title="recommendationBusy ? '正在重新推荐' : '重新推荐'" @click="refreshRecommendations"><AppIcon name="refresh" :size="17" /></button>
+            <p v-if="recommendationError" class="err" role="alert">{{ recommendationError }}</p>
             <p v-if="regionResult.source_recommendation?.panel_id">推荐关联源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
             <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
             <div v-if="recommendedMatches.length && selectedChartRegion" class="match-list">
               <p v-if="!selectedMatches.length">当前子图没有找到明确的表格推荐，可以手动选择工作表。</p>
               <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
-                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
+                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · AI 估计区域 {{ match.range }}（请确认边界）</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
                 <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; lineRules = null; lineResult = null; lineConfirmed = false">选择此表</button>
               </div>
             </div>
@@ -1043,28 +1076,43 @@ function geometryText(position, axis) {
     <div v-if="lineError && chartType === 'line'" class="err" role="alert">{{ lineError }}</div>
     <section v-if="lineRules && chartType === 'line'" class="card">
       <h3>折线图识别规则</h3>
+      <p v-if="lineRulesVersion !== 2" class="err" role="alert">这是旧版历史规则，请点击上方“重新生成规则”以检查图号和单位。</p>
       <p class="sub">AI 分别生成图片与源表规则。可修改后预演，Python 根据规则找点并读取源表。</p>
       <div class="scatter-rules"><label>图片规则 JSON<textarea v-model="lineRules.image" rows="12" @input="lineResult = null; lineConfirmed = false" /></label><label>源表规则 JSON<textarea v-model="lineRules.source" rows="12" @input="lineResult = null; lineConfirmed = false" /></label></div>
-      <button class="ghost" :disabled="busy" @click="previewLine">{{ lineBusy ? '预演中…' : '预演找点和源表' }}</button>
+      <button class="ghost" :disabled="busy || lineRulesVersion !== 2" @click="previewLine()">{{ lineBusy ? '预演中…' : '预演找点和源表' }}</button>
     </section>
-    <section v-if="lineResult && chartType === 'line'" class="card line-result">
+    <section v-if="lineResult && chartType === 'line' && lineRulesVersion === 2" class="card line-result">
       <h3>折线图自动核验结果</h3>
-      <p class="sub">Python 在所选子图中按像素寻找圆形标记；图像找点与源表数值分开处理。结果表示本次读数一致情况，不是独立盲测准确率。</p>
+      <p class="sub">Python 在所选子图中按颜色、形状和位置寻找标记；图像找点与源表数值分开处理。容差为 8% 相对误差与 0.05 近零下限，不随结果调整。结果不是独立盲测准确率。</p>
       <p><strong>{{ lineResult.metric?.name }}：{{ lineResult.metric?.display }}</strong></p>
       <p class="sub">{{ lineResult.metric?.note }}</p>
       <div v-if="lineResult.crop_preview_data_url && lineResult.crop_size" class="scatter-overlay line-overlay">
         <img :src="lineResult.crop_preview_data_url" alt="折线图裁剪及自动识别点" />
         <svg :viewBox="`0 0 ${lineResult.crop_size[0]} ${lineResult.crop_size[1]}`" preserveAspectRatio="none" aria-label="Python 自动找到的数据点">
-          <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ i + 1 }}</text></g>
+          <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ point.shared ? `${point.series_count} 条线共用` : i + 1 }}</text></g>
         </svg>
       </div>
-      <p class="sub">红圈标出 Python 自动找到的点；没有找到或存在多个候选的点不会被猜测。</p>
+      <p class="sub">红圈标出 Python 找到的点。标注“共用”的系列使用同一图像位置；靠近坐标轴的点可能存在较大的相对误差。</p>
+      <div v-if="lineResult.chart_rows?.some(row => row.shared_visible_point && row.status === 'review')" class="card">
+        <strong>疑似共用起点，请确认</strong>
+        <p class="sub">AI 判断线条可能汇聚，Python 找到同一处可见标记。确认后才会用该位置分别计算，结果仍按原容差比较。</p>
+        <label v-for="row in lineResult.chart_rows.filter(r => r.shared_visible_point && r.status === 'review')" :key="row.series + ':' + row.category" style="display:block">
+          <input v-model="lineSharedSelection" type="checkbox" :value="JSON.stringify([row.category, row.series])" />
+          {{ row.category }}：{{ row.series }} 与 {{ row.shared_visible_point.series }} 共用此位置
+        </label>
+        <button class="ghost" :disabled="!lineSharedSelection.length || lineBusy" @click="previewLine(true)">确认所选共用点并重新比较</button>
+      </div>
       <button v-if="!lineConfirmed" class="primary" @click="lineConfirmed = true; snapshotPanel()">确认预演并生成 CSV</button>
       <div v-if="lineConfirmed" class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
       <p class="sub">源表：{{ lineResult.source_rule?.sheet }}；{{ lineResult.source_rule?.reason }}</p>
       <div class="table-wrap"><table><thead><tr><th>横轴</th><th>系列</th><th>图像读数</th><th>源表均值</th><th>相对误差</th><th>结果</th><th>源表单元格</th></tr></thead><tbody>
-        <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}</td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>
+        <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}<span v-if="lineResult.chart_rows?.some(r => r.category === row.category && r.series === row.series && r.shared_visible_point && r.status === 'recognized')">（共用点）</span></td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>
       </tbody></table></div>
+      <details v-if="lineResult.rejected_image_proposals?.length">
+        <summary>{{ lineResult.rejected_image_proposals.length }} 个未纳入比对的识图候选</summary>
+        <p class="sub">程序没有确认这些候选的像素读数，源表也没有对应数据。</p>
+        <ul><li v-for="row in lineResult.rejected_image_proposals" :key="`${row.series}:${row.category}`">{{ row.category }} · {{ row.series }} · {{ row.reason }}</li></ul>
+      </details>
       <details><summary>查看识别规则</summary><pre class="line-rule">{{ JSON.stringify({ 图片规则: lineResult.image_rule, 源表规则: lineResult.source_rule }, null, 2) }}</pre></details>
     </section>
 
@@ -1352,6 +1400,13 @@ tr.different { background: var(--fail-soft); }
 .candidate-choice small { color: var(--muted); }
 .candidate-detail { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .recommendation { background: #eef5ff; border: 1px solid #d0e0fa; border-radius: 10px; padding: 13px 15px; color: #244a81; }
+.recommendation-refresh { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: 6px; padding: 0; vertical-align: middle; border: 0; border-radius: 50%; background: transparent; color: currentColor; opacity: .55; cursor: pointer; transition: opacity .2s; }
+.recommendation-refresh:hover, .recommendation-refresh:focus-visible { opacity: 1; }
+.recommendation-refresh:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.recommendation-refresh:disabled { cursor: default; opacity: .35; }
+.recommendation-refresh.is-loading :deep(svg) { animation: recommendation-spin 1s linear infinite; }
+@keyframes recommendation-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .recommendation-refresh.is-loading :deep(svg) { animation: none; } }
 .recommendation p { margin: 6px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .detail-head h3 { margin: 0 0 4px; }
 .detail-preview { display: flex; justify-content: center; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }

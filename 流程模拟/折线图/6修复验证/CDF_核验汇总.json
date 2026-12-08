@@ -1,0 +1,126 @@
+{
+  "panels": {
+    "C": {
+      "state": "complete",
+      "numerator": 6,
+      "denominator": 6,
+      "display": "6/6（100.0%）",
+      "relative_tolerance": 0.08,
+      "near_zero_absolute_tolerance": 0.05,
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "ai_expected_image_points": 6,
+      "detected_image_points": 6,
+      "missing_image_points": 0,
+      "source_rule_points": 6,
+      "unmapped_image_points": 0,
+      "source_sheet": "Experimental replicates",
+      "series_rows": {
+        "2 MOI": {
+          "row_start": 6,
+          "row_end": 8,
+          "value_columns": [
+            "I",
+            "J",
+            "K"
+          ],
+          "aggregate": "mean"
+        },
+        "20 MOI": {
+          "row_start": 6,
+          "row_end": 8,
+          "value_columns": [
+            "L",
+            "M",
+            "N"
+          ],
+          "aggregate": "mean"
+        }
+      }
+    },
+    "D": {
+      "state": "review",
+      "numerator": 16,
+      "denominator": 19,
+      "display": "16/19（含未读/待复核点）",
+      "relative_tolerance": 0.08,
+      "near_zero_absolute_tolerance": 0.05,
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "ai_expected_image_points": 19,
+      "detected_image_points": 17,
+      "missing_image_points": 2,
+      "source_rule_points": 19,
+      "unmapped_image_points": 0,
+      "source_sheet": "Experimental replicates",
+      "series_rows": {
+        "0.2 MOI": {
+          "row_start": 4,
+          "row_end": 16,
+          "value_columns": [
+            "Q",
+            "R",
+            "S"
+          ],
+          "aggregate": "mean"
+        },
+        "2 MOI": {
+          "row_start": 4,
+          "row_end": 12,
+          "value_columns": [
+            "T",
+            "U",
+            "V"
+          ],
+          "aggregate": "mean"
+        },
+        "20 MOI": {
+          "row_start": 4,
+          "row_end": 8,
+          "value_columns": [
+            "W",
+            "X",
+            "Y"
+          ],
+          "aggregate": "mean"
+        }
+      }
+    },
+    "F": {
+      "state": "complete",
+      "numerator": 6,
+      "denominator": 6,
+      "display": "6/6（100.0%）",
+      "relative_tolerance": 0.08,
+      "near_zero_absolute_tolerance": 0.05,
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "ai_expected_image_points": 6,
+      "detected_image_points": 6,
+      "missing_image_points": 0,
+      "source_rule_points": 6,
+      "unmapped_image_points": 0,
+      "source_sheet": "Experimental replicates",
+      "series_rows": {
+        "2 MOI": {
+          "row_start": 5,
+          "row_end": 7,
+          "value_columns": [
+            "AH",
+            "AI",
+            "AJ"
+          ],
+          "aggregate": "mean"
+        },
+        "20 MOI": {
+          "row_start": 5,
+          "row_end": 7,
+          "value_columns": [
+            "AK",
+            "AL",
+            "AM"
+          ],
+          "aggregate": "mean"
+        }
+      }
+    }
+  },
+  "note": "图像规则由AI生成；像素找点、坐标换算、源表单元格读取和比较均由Python完成。"
+}

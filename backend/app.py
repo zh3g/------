@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -1095,8 +1096,8 @@ def _register_routes(app):
                     try:
                         payload['source_recommendation'] = recommend_panel(image_asset.original_bytes, source.read(), candidates, provider_id=request.form.get('provider_id'))
                     except Exception:
-                        app.logger.info('Unable to recommend a source-linked panel', exc_info=True)
-                        payload['source_recommendation'] = {'panel_id': None, 'reason': '未能确定关联子图，请手动选择'}
+                        app.logger.warning('Unable to recommend a source-linked panel', exc_info=True)
+                        payload['source_recommendation'] = {'panel_id': None, 'reason': 'AI 推荐暂时失败，可点击重新推荐或手动选择子图。', 'status': 'error'}
                 return jsonify(payload)
             payload["kind"] = "pdf"
             return jsonify(payload)
@@ -1288,6 +1289,27 @@ def _register_routes(app):
             app.logger.exception('pie aggregation compare failed')
             return _error('聚合比较失败，请检查规则和工作表', 422)
 
+    @app.post("/api/chart-upload/recommendations")
+    def chart_source_recommendations():
+        from .scatter_coverage import recommend_panel
+        try:
+            image, source = request.files.get('file'), request.files.get('source')
+            if not image or not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
+                return _error('请提供图片和 XLSX 源表', 400)
+            image_bytes = image.read(config.MAX_UPLOAD_BYTES + 1)
+            source_bytes = source.read(config.MAX_SOURCE_BYTES + 1)
+            if len(image_bytes) > config.MAX_UPLOAD_BYTES or len(source_bytes) > config.MAX_SOURCE_BYTES:
+                return _error('输入文件过大', 413)
+            candidates = json.loads(request.form.get('candidates') or '[]')
+            if not isinstance(candidates, list) or not candidates or len(candidates) > 100:
+                return _error('子图候选无效，请重新定位', 400)
+            return jsonify(recommend_panel(image_bytes, source_bytes, candidates, provider_id=request.form.get('provider_id')))
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            return _error('AI 推荐失败：' + str(exc)[:200], 422)
+        except Exception:
+            app.logger.exception('Source recommendation failed')
+            return _error('AI 推荐失败，请检查模型配置后重试', 422)
+
     @app.post("/api/chart-upload/line/sheets")
     def chart_line_sheets():
         from io import BytesIO
@@ -1323,7 +1345,9 @@ def _register_routes(app):
             crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
             image_rule = line_chart.image_rules(crop)
             label = candidate.get('label') or candidate.get('id', '')
-            source_rule = line_chart.source_rules(workbook, image_rule, (request.form.get('sheet') or '').strip(), label)
+            figure_match = re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
+            figure_number = figure_match.group(1) if figure_match else ''
+            source_rule = line_chart.source_rules(workbook, image_rule, (request.form.get('sheet') or '').strip(), label, figure_number)
             return jsonify({'image_rule': image_rule, 'source_rule': source_rule, 'crop_size': provenance['crop_size']})
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             return _error('折线图规则生成失败：' + str(exc), 422)
@@ -1346,7 +1370,10 @@ def _register_routes(app):
             crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
             image_rule = json.loads(request.form.get('image_rule') or '{}')
             source_rule = json.loads(request.form.get('source_rule') or '{}')
-            result = line_chart.run(crop, workbook, image_rule, source_rule, candidate['id'])
+            figure_match = re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
+            line_chart.validate_source_alignment(workbook, image_rule, source_rule,
+                candidate.get('label') or candidate.get('id', ''), figure_match.group(1) if figure_match else '')
+            result = line_chart.run(crop, workbook, image_rule, source_rule, candidate['id'], json.loads(request.form.get('shared_confirmations') or '[]'))
             result.update({'crop_size': provenance['crop_size'], 'crop_preview_data_url': provenance['crop_preview_data_url'], 'crop_artifact': provenance['crop_artifact']})
             return jsonify(result)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
@@ -1371,7 +1398,9 @@ def _register_routes(app):
             # Image inference is completed before workbook structure is inspected.
             image_rule=line_chart.image_rules(crop)
             selected_sheet=(request.form.get('sheet') or '').strip()
-            table_rule=line_chart.source_rules(source_bytes,image_rule,selected_sheet)
+            label=candidate.get('label') or candidate.get('id','')
+            figure_match=re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
+            table_rule=line_chart.source_rules(source_bytes,image_rule,selected_sheet,label,figure_match.group(1) if figure_match else '')
             result=line_chart.run(crop,source_bytes,image_rule,table_rule,candidate['id'])
             result.update({'crop_size':provenance['crop_size'],'crop_preview_data_url':provenance['crop_preview_data_url'],
                            'crop_artifact':provenance['crop_artifact']})

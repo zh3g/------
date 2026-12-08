@@ -1,0 +1,46 @@
+{
+  "http_status": 200,
+  "seconds": 14.2,
+  "error": null,
+  "image_point_counts": {
+    "0.2 MOI": 8,
+    "2 MOI": 6,
+    "20 MOI": 5
+  },
+  "image_units": {
+    "x": "h",
+    "y": "pg/mL"
+  },
+  "source_series": [
+    {
+      "name": "0.2 MOI",
+      "row_start": 4,
+      "row_end": 16,
+      "cols": [
+        "Q",
+        "R",
+        "S"
+      ]
+    },
+    {
+      "name": "2 MOI",
+      "row_start": 4,
+      "row_end": 16,
+      "cols": [
+        "T",
+        "U",
+        "V"
+      ]
+    },
+    {
+      "name": "20 MOI",
+      "row_start": 4,
+      "row_end": 16,
+      "cols": [
+        "W",
+        "X",
+        "Y"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+﻿子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式
+D,line,time post-CHPV infection,0,h,0.2 MOI,2.25,pg/mL,Excel,"Experimental replicates!P4; Q4,R4,S4",重复值算术平均；ready
+D,line,time post-CHPV infection,6,h,0.2 MOI,26.49358974,pg/mL,Excel,"Experimental replicates!P5; Q5,R5,S5",重复值算术平均；ready
+D,line,time post-CHPV infection,12,h,0.2 MOI,33.08333332666667,pg/mL,Excel,"Experimental replicates!P6; Q6,R6,S6",重复值算术平均；ready
+D,line,time post-CHPV infection,24,h,0.2 MOI,36.08333334333334,pg/mL,Excel,"Experimental replicates!P8; Q8,R8,S8",重复值算术平均；ready
+D,line,time post-CHPV infection,36,h,0.2 MOI,56.4423077,pg/mL,Excel,"Experimental replicates!P10; Q10,R10,S10",重复值算术平均；ready
+D,line,time post-CHPV infection,48,h,0.2 MOI,62.980769226666666,pg/mL,Excel,"Experimental replicates!P12; Q12,R12,S12",重复值算术平均；ready
+D,line,time post-CHPV infection,60,h,0.2 MOI,62.044871783333335,pg/mL,Excel,"Experimental replicates!P14; Q14,R14,S14",重复值算术平均；ready
+D,line,time post-CHPV infection,72,h,0.2 MOI,37.77564102,pg/mL,Excel,"Experimental replicates!P16; Q16,R16,S16",重复值算术平均；ready
+D,line,time post-CHPV infection,0,h,2 MOI,2.25,pg/mL,Excel,"Experimental replicates!P4; T4,U4,V4",重复值算术平均；ready
+D,line,time post-CHPV infection,6,h,2 MOI,49.64743588333334,pg/mL,Excel,"Experimental replicates!P5; T5,U5,V5",重复值算术平均；ready
+D,line,time post-CHPV infection,12,h,2 MOI,134.07051266666667,pg/mL,Excel,"Experimental replicates!P6; T6,U6,V6",重复值算术平均；ready
+D,line,time post-CHPV infection,24,h,2 MOI,152.24999996666668,pg/mL,Excel,"Experimental replicates!P8; T8,U8,V8",重复值算术平均；ready
+D,line,time post-CHPV infection,36,h,2 MOI,181.07051266666667,pg/mL,Excel,"Experimental replicates!P10; T10,U10,V10",重复值算术平均；ready
+D,line,time post-CHPV infection,48,h,2 MOI,149.1346154,pg/mL,Excel,"Experimental replicates!P12; T12,U12,V12",重复值算术平均；ready
+D,line,time post-CHPV infection,0,h,20 MOI,2.25,pg/mL,Excel,"Experimental replicates!P4; W4,X4,Y4",重复值算术平均；ready
+D,line,time post-CHPV infection,6,h,20 MOI,170.3525641,pg/mL,Excel,"Experimental replicates!P5; W5,X5,Y5",重复值算术平均；ready
+D,line,time post-CHPV infection,12,h,20 MOI,209.8397436,pg/mL,Excel,"Experimental replicates!P6; W6,X6,Y6",重复值算术平均；ready
+D,line,time post-CHPV infection,18,h,20 MOI,204.4423076,pg/mL,Excel,"Experimental replicates!P7; W7,X7,Y7",重复值算术平均；ready
+D,line,time post-CHPV infection,24,h,20 MOI,168.50641013333333,pg/mL,Excel,"Experimental replicates!P8; W8,X8,Y8",重复值算术平均；ready

@@ -9,7 +9,8 @@ import { fileSizeText } from '../utils/format'
 const props = defineProps({
   compact: { type: Boolean, default: false },
   openSettings: { type: Function, default: null },
-  imageRunning: { type: Boolean, default: false }
+  imageRunning: { type: Boolean, default: false },
+  historyRecord: { type: Object, default: null }
 })
 const emit = defineEmits(['started', 'image-selected', 'stop-image'])
 const elapsed = ref(0)
@@ -27,23 +28,35 @@ onBeforeUnmount(() => clearInterval(timer))
 const pdfFile = ref(null)
 const sourceFile = ref(null)
 const providerId = ref(defaultProviderId.value || '')
-const mode = ref('auto')
+const mode = 'auto'
 const settingsError = ref('')
 const launcherSettings = createLauncherSettings({
-  initial: { provider_id: providerId.value, audit_mode: mode.value },
-  onChange: ({ values, error: message }) => { providerId.value = values.provider_id; mode.value = values.audit_mode; settingsError.value = message },
+  initial: { provider_id: providerId.value },
+  onChange: ({ values, error: message }) => { providerId.value = values.provider_id; settingsError.value = message },
 })
-onMounted(() => launcherSettings.load())
+onMounted(async () => {
+  await launcherSettings.load()
+  if (props.historyRecord?.providerId) providerId.value = props.historyRecord.providerId
+})
 onBeforeUnmount(() => launcherSettings.dispose())
 const bundleInput = ref(null)
 const importing = ref(false)
 const dragging = ref(false)
 const starting = ref(false)
-const demoStarting = ref(false)
 const progress = ref(0)
 const error = ref('')
 const pdfInput = ref(null)
 const sourceInput = ref(null)
+
+watch(() => props.historyRecord, (record) => {
+  if (!record || record.type !== 'image' || !record.imageBlob) return
+  pdfFile.value = new File([record.imageBlob], record.imageName || 'image.png', { type: record.imageType || record.imageBlob.type })
+  sourceFile.value = record.sourceBlob
+    ? new File([record.sourceBlob], record.sourceName || 'source.xlsx', { type: record.sourceType || record.sourceBlob.type })
+    : null
+  if (record.providerId) providerId.value = record.providerId
+  error.value = ''
+}, { immediate: true })
 
 const MAX_SOURCE = 32 * 1024 * 1024
 const MAX_UPLOAD = 64 * 1024 * 1024
@@ -60,7 +73,7 @@ const providerOptions = computed(() => {
 
 const currentProvider = computed(() => providers.value.find((p) => p.id === providerId.value) || null)
 
-const canStart = computed(() => !!pdfFile.value && !starting.value && !demoStarting.value && !importing.value)
+const canStart = computed(() => !!pdfFile.value && !starting.value && !importing.value)
 
 function isPdf(file) {
   return /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
@@ -152,7 +165,7 @@ async function start() {
       pdf: pdfFile.value,
       source: sourceFile.value,
       providerId: providerId.value || '',
-      mode: mode.value,
+      mode,
       onProgress: (p) => { progress.value = p }
     })
     if (!result?.id) throw new Error('后端未返回任务 id。')
@@ -185,28 +198,6 @@ async function importBundle(event) {
     error.value = err?.message || '导入报告失败。'
   } finally {
     importing.value = false
-  }
-}
-
-async function startDemo(demoCase) {
-  error.value = ''
-  demoStarting.value = true
-  try {
-    const result = await api.startDemo(demoCase)
-    if (!result?.id) throw new Error('内置演示接口未返回任务 id。')
-    toast('已载入内置样例', 'success')
-    emit('started', { id: String(result.id), status: result.status || 'queued' })
-  } catch (err) {
-    const msg = err?.message || ''
-    if (/404|接口不存在|not found/i.test(msg)) {
-      error.value = '后台尚未挂载 /api/demo，请仍通过上传 PDF 创建任务。'
-    } else if (/无法连接|网络|Failed to fetch|服务异常/i.test(msg) || err?.status === 0) {
-      error.value = '无法连接后端服务，内置样例暂不可用。请确认后台已启动，或改用上传 PDF。'
-    } else {
-      error.value = '内置样例暂不可用：' + (msg || '未知原因') + '。可改用上传 PDF 创建任务。'
-    }
-  } finally {
-    demoStarting.value = false
   }
 }
 
@@ -276,13 +267,6 @@ function openSettings() {
             </button>
           </div>
         </div>
-        <div class="field">
-          <label class="label" for="audit-mode">核验方式</label>
-          <select id="audit-mode" v-model="mode" class="select" @change="launcherSettings.update('audit_mode', mode)">
-            <option value="auto">自动让 AI 先判断</option>
-            <option value="manual">先停下来问我</option>
-          </select>
-        </div>
       </div>
     </details>
 
@@ -319,23 +303,11 @@ function openSettings() {
         <AppIcon v-else name="play" :size="14" />
         {{ imageRunning ? '停止图片核验' : (starting ? '提交中…' : (pdfFile && isImage(pdfFile) ? '开始图片核验' : '开始三方核验')) }}
       </button>
-      <button class="btn" :disabled="importing || starting || demoStarting" @click="bundleInput?.click()">
+      <button class="btn" :disabled="importing || starting" @click="bundleInput?.click()">
         {{ importing ? '正在导入…' : '导入 JSON' }}
       </button>
     </div>
     <p v-if="imageRunning" class="note" role="status">图片核验运行中 · 已用时 {{ Math.floor(elapsed / 60) }} 分 {{ elapsed % 60 }} 秒</p>
-
-    <div class="actions demo-actions">
-      <button class="btn demo" :disabled="demoStarting || starting" @click="startDemo('original')">
-        <span v-if="demoStarting" class="spin" />
-        <AppIcon v-else name="sparkles" :size="14" />
-        核验原论文全篇
-      </button>
-      <button class="btn demo" :disabled="demoStarting || starting" @click="startDemo('source-mismatch')"
-        title="使用真实论文与专门修改过的 Excel 副本">
-        演示源表差异
-      </button>
-    </div>
 
   </div>
 </template>

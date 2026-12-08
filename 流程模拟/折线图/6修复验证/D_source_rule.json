@@ -1,0 +1,49 @@
+{
+  "sheet": "Experimental replicates",
+  "x_column": "P",
+  "rows": [
+    6,
+    7,
+    8
+  ],
+  "x_unit": "h",
+  "y_unit": "pg/mL",
+  "value_scale": 1,
+  "unit_evidence": "图1d（Fig 1d）位于P2:Y16区域；P3为“Time points”，P4为时间数值，x_unit为h；y_title为IFN-β，y_unit为pg/mL；源表表头未出现0到1比例/proportion/fraction说明，故value_scale=1。",
+  "series": [
+    {
+      "name": "0.2 MOI",
+      "row_start": 4,
+      "row_end": 16,
+      "value_columns": [
+        "Q",
+        "R",
+        "S"
+      ],
+      "aggregate": "mean"
+    },
+    {
+      "name": "2 MOI",
+      "row_start": 4,
+      "row_end": 12,
+      "value_columns": [
+        "T",
+        "U",
+        "V"
+      ],
+      "aggregate": "mean"
+    },
+    {
+      "name": "20 MOI",
+      "row_start": 4,
+      "row_end": 8,
+      "value_columns": [
+        "W",
+        "X",
+        "Y"
+      ],
+      "aggregate": "mean"
+    }
+  ],
+  "reason": "Fig 1d标题在P2，系列名0.2 MOI、2 MOI、20 MOI分别在Q2、T2、W2；各系列重复列按occupied_rows连续块确定：0.2 MOI为Q:S第4-16行，2 MOI为T:V第4-12行，20 MOI为W:Y第4-8行；x_column取P列时间点，数据行取第6-8行。"
+}

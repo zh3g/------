@@ -1,0 +1,156 @@
+{
+  "C": {
+    "http_status": 200,
+    "metric": {
+      "chart_expected_count": 6,
+      "denominator": 6,
+      "display": "6/6（100.0%）",
+      "name": "标准点读数一致率（±8%及近零规则；非盲测准确率）",
+      "near_zero_absolute_tolerance": 0.05,
+      "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+      "numerator": 6,
+      "relative_tolerance": 0.08,
+      "source_expected_count": 6,
+      "state": "complete",
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "unmapped_chart_count": 0,
+      "value": 1.0
+    },
+    "chart_rows": 6,
+    "source_rows": 6,
+    "markings": 6,
+    "crop_size": [
+      566,
+      514
+    ],
+    "preview_value_present": true,
+    "csv_fields_equal": true,
+    "csv_fields": [
+      "子图",
+      "图表类型",
+      "横轴名称",
+      "横轴值",
+      "横轴单位",
+      "系列",
+      "数值",
+      "数值单位",
+      "来源",
+      "来源位置",
+      "处理方式"
+    ],
+    "nonmatched": []
+  },
+  "D": {
+    "http_status": 200,
+    "metric": {
+      "chart_expected_count": 19,
+      "denominator": 19,
+      "display": "16/19（含未读/待复核点）",
+      "name": "暂定一致率（±8%及近零规则；漏读/待复核不计为一致）",
+      "near_zero_absolute_tolerance": 0.05,
+      "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+      "numerator": 16,
+      "relative_tolerance": 0.08,
+      "source_expected_count": 19,
+      "state": "review",
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "unmapped_chart_count": 0,
+      "value": 0.8421052631578947
+    },
+    "chart_rows": 19,
+    "source_rows": 19,
+    "markings": 17,
+    "crop_size": [
+      1077,
+      545
+    ],
+    "preview_value_present": true,
+    "csv_fields_equal": true,
+    "csv_fields": [
+      "子图",
+      "图表类型",
+      "横轴名称",
+      "横轴值",
+      "横轴单位",
+      "系列",
+      "数值",
+      "数值单位",
+      "来源",
+      "来源位置",
+      "处理方式"
+    ],
+    "nonmatched": [
+      {
+        "category": "0",
+        "series": "0.2 MOI",
+        "chart_value": 2.44140625,
+        "value": 2.25,
+        "relative_error": 0.085069,
+        "absolute_limit": 0.18,
+        "status": "different",
+        "reason": "图表与源表标签唯一对齐；误差超过逐点容差"
+      },
+      {
+        "category": "0",
+        "series": "2 MOI",
+        "chart_value": null,
+        "value": 2.25,
+        "relative_error": null,
+        "absolute_limit": null,
+        "status": "review",
+        "reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+      },
+      {
+        "category": "0",
+        "series": "20 MOI",
+        "chart_value": null,
+        "value": 2.25,
+        "relative_error": null,
+        "absolute_limit": null,
+        "status": "review",
+        "reason": "与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+      }
+    ]
+  },
+  "F": {
+    "http_status": 200,
+    "metric": {
+      "chart_expected_count": 6,
+      "denominator": 6,
+      "display": "6/6（100.0%）",
+      "name": "标准点读数一致率（±8%及近零规则；非盲测准确率）",
+      "near_zero_absolute_tolerance": 0.05,
+      "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+      "numerator": 6,
+      "relative_tolerance": 0.08,
+      "source_expected_count": 6,
+      "state": "complete",
+      "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+      "unmapped_chart_count": 0,
+      "value": 1.0
+    },
+    "chart_rows": 6,
+    "source_rows": 6,
+    "markings": 6,
+    "crop_size": [
+      566,
+      420
+    ],
+    "preview_value_present": true,
+    "csv_fields_equal": true,
+    "csv_fields": [
+      "子图",
+      "图表类型",
+      "横轴名称",
+      "横轴值",
+      "横轴单位",
+      "系列",
+      "数值",
+      "数值单位",
+      "来源",
+      "来源位置",
+      "处理方式"
+    ],
+    "nonmatched": []
+  }
+}

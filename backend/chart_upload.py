@@ -605,27 +605,27 @@ def _single_series_alignment_evidence(chart_rows, standard_rows, candidate):
     }
 
 
-def _reading_tolerance(chart, source):
+def _reading_tolerance(chart, source, relative=0.05):
     axis = chart.get("axis") or {}
     dimension = axis.get("image_height") or chart.get("image_height")
     method = chart.get("value_source")
     if chart.get("chart_type") not in {"bar", "grouped_bar"} or not dimension:
-        return bar_tolerance.tolerance(source, "legacy")
+        return bar_tolerance.tolerance(source, "legacy", relative=relative)
     if method == "printed":
-        return bar_tolerance.tolerance(source, method)
+        return bar_tolerance.tolerance(source, method, relative=relative)
     if method != "estimated" or not axis.get("ticks") or axis.get("scale") != "linear":
-        return bar_tolerance.tolerance(source, "legacy")
+        return bar_tolerance.tolerance(source, "legacy", relative=relative)
     if axis.get("value_axis") == "x":
         dimension = chart.get("image_width")
     if not dimension:
-        return bar_tolerance.tolerance(source, "legacy")
+        return bar_tolerance.tolerance(source, "legacy", relative=relative)
     calibration = bar_tolerance.linear_scale(
         (t["coordinate"] * dimension, t["value"]) for t in axis["ticks"])
-    return bar_tolerance.tolerance(source, method, calibration)
+    return bar_tolerance.tolerance(source, method, calibration, relative=relative)
 
 
 def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
-                  review_reason=None, selection_source="AI唯一候选"):
+                  review_reason=None, selection_source="AI唯一候选", relative_tolerance=0.05):
     # Declarative rules have already mapped both labels. Preserve signs such as CyA + / CyA -.
     declared = bool(candidate.get("groups") or candidate.get("category_aliases") or candidate.get("series_aliases"))
     key_text = (lambda value: str(value or "").strip()) if declared else _norm
@@ -686,7 +686,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                 continue
             is_scatter = any(r.get("chart_type") == "scatter" for r in chart_rows)
             numeric_category = _numeric_category_key(src["category"]) if is_scatter else None
-            numeric_key = ((numeric_category, _norm(src["series"]))
+            numeric_key = ((numeric_category, key_text(src["series"]))
                            if numeric_category is not None else None)
             if numeric_key is not None and numeric_source_key_counts.get(numeric_key, 0) > 1:
                 row["comparison_reason"] = "散点图数值 x 类别重复，无法唯一对齐"
@@ -771,7 +771,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                         row["relative_error"] = round(rel, 6) if rel is not None else None
                         matched += 1
                         try:
-                            rule = _reading_tolerance(chart, src["value"])
+                            rule = _reading_tolerance(chart, src["value"], relative=relative_tolerance)
                         except (ValueError, TypeError, KeyError):
                             metric_complete = False
                             row["comparison_reason"] = "纵轴刻度无法线性标定，待复核"
@@ -829,16 +829,17 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
 
     structural_series_matches = sum(
         1 for row in comparison if row.get("series_match_basis") == "single_series_structure")
+    tolerance_percent = relative_tolerance * 100
     if metric_complete:
         denominator = len(standard_rows)
         metric = {
-            "state": "complete", "name": "标准点读数一致率（±5%规则；非盲测准确率）",
+            "state": "complete", "name": f"标准点读数一致率（±{tolerance_percent:g}%规则；非盲测准确率）",
             "numerator": hits, "denominator": denominator,
             "value": hits / denominator if denominator else None,
             "display": ("%d/%d（%.1f%%）" % (hits, denominator, hits * 100 / denominator)
                         if denominator else "待复核"),
-            "note": ("分母为选定范围内全部标准数据行，图上漏读也计入。每点的实际误差界限见 tolerance.absolute_limit。"
-                     "例如 60.3421 对 60.0000 的误差约为 0.57%，在 5% 以内。"
+            "note": (f"分母为选定范围内全部标准数据行，图上漏读也计入。每点的实际误差界限见 tolerance.absolute_limit；相对容差为 {tolerance_percent:g}%。"
+                     f"例如 60.3421 对 60.0000 的误差约为 0.57%，在 {tolerance_percent:g}% 以内。"
                      "已校准柱使用相对误差或像素下限，印刷值使用严格相对容差。"
                      "范围由 AI 提出，非独立标注盲测，因此不是盲测准确率。" +
                       ("其中 %d 点按明确单系列结构对齐（不是系列字符串等价），详见 comparison 的 series_match_basis。" % structural_series_matches

@@ -1,0 +1,82 @@
+{
+  "http_status": 200,
+  "seconds": 19.9,
+  "error": null,
+  "image_series": [
+    "2 MOI",
+    "20 MOI"
+  ],
+  "image_point_counts": {
+    "2 MOI": 3,
+    "20 MOI": 3
+  },
+  "x_ticks": [
+    [
+      "0",
+      166.5,
+      "affine"
+    ],
+    [
+      "8",
+      189.0,
+      "affine"
+    ],
+    [
+      "12",
+      211.5,
+      "affine"
+    ],
+    [
+      "24",
+      316.5,
+      "affine"
+    ],
+    [
+      "36",
+      421.0,
+      "affine"
+    ]
+  ],
+  "source_rule": {
+    "reason": "按 Fig 1c 标签定位到 H2 区域；H5 为时间表头，H6-H8 为横轴时间实际数据行；I5-K5 对应 2 MOI 的三个重复值列，L5-N5 对应 20 MOI 的三个重复值列；occupied_rows 显示这些列在 6-8 行均有数值，且系列名与图中一致。",
+    "rows": [
+      6,
+      7,
+      8
+    ],
+    "series": [
+      {
+        "aggregate": "mean",
+        "name": "2 MOI",
+        "row_end": 8,
+        "row_start": 6,
+        "value_columns": [
+          "I",
+          "J",
+          "K"
+        ]
+      },
+      {
+        "aggregate": "mean",
+        "name": "20 MOI",
+        "row_end": 8,
+        "row_start": 6,
+        "value_columns": [
+          "L",
+          "M",
+          "N"
+        ]
+      }
+    ],
+    "sheet": "Experimental replicates",
+    "unit_evidence": "Fig 1c 标注在 H2；H5 为 Time points，I3 为 2 MOI、L3 为 20 MOI，I5-K5 与 L5-N5 为重复 Set 表头；I4/L4 的 *10^6 位于数值区上方，但不是百分比/比例说明；图轴标题为 time post-CHPV infection (h) 和 progeny virus (pfu/mL)，因此 x_unit 为 h、y_unit 为 pfu/mL，value_scale 保持 1。",
+    "value_scale": 1,
+    "x_column": "H",
+    "x_unit": "h",
+    "y_unit": "pfu/mL"
+  },
+  "crop_size": [
+    566,
+    514
+  ]
+}

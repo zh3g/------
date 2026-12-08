@@ -1,0 +1,7 @@
+﻿子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式
+F,line,time post-CHPV infection,12,h,2 MOI,86.04206500956023,%,图像,"(211.50,112.50)",像素点检测+线性刻度换算；recognized
+F,line,time post-CHPV infection,24,h,2 MOI,68.83365200764818,%,图像,"(315.50,157.50)",像素点检测+线性刻度换算；recognized
+F,line,time post-CHPV infection,36,h,2 MOI,52.39005736137667,%,图像,"(419.50,200.50)",像素点检测+线性刻度换算；recognized
+F,line,time post-CHPV infection,12,h,20 MOI,35.18164435946463,%,图像,"(211.50,245.50)",像素点检测+线性刻度换算；recognized
+F,line,time post-CHPV infection,24,h,20 MOI,9.560229445506693,%,图像,"(315.50,312.50)",像素点检测+线性刻度换算；recognized
+F,line,time post-CHPV infection,36,h,20 MOI,7.265774378585093,%,图像,"(419.50,318.50)",像素点检测+线性刻度换算；recognized
