@@ -103,7 +103,8 @@ def _axis_diagnostic(chart, rows, comparison):
             "unit": units.pop()}
     def bars(block):
         return [{"value": r["chart_value"], "unit": r["chart_unit"],
-                 "label": f"{r['category']} / {r['series']}"} for r in block]
+                 "label": f"{r['category']} / {r['series']}" if r.get("series") else str(r["category"])}
+                for r in block]
     result = audit_axis_truncation(axis, bars(blocks[0]))
     if result["status"] == "review":
         return result

@@ -5,6 +5,7 @@ from openpyxl import Workbook
 import pytest
 
 from backend import chart_upload, vlm_chart_reader
+from backend.chart_diagnostics import _axis_diagnostic
 from backend.chart_reading_schema import validate_readings
 from backend.tests.test_chart_upload_vlm_integration import png_bytes, reading
 
@@ -70,6 +71,18 @@ def test_numeric_mismatch_is_not_attributed_to_the_axis(monkeypatch):
     assert axis["status"] == "confirmed_truncated"
     assert all(p["amplification_factor"] is None and "超出容差" in p["reason"]
                for p in axis["visual_amplification"])
+
+
+@pytest.mark.parametrize("series", ["", None])
+def test_single_series_axis_labels_use_category(series):
+    axis = {"value_axis": "y", "scale": "linear", "baseline_value": 90,
+            "ticks": [{"coordinate": y, "value": v} for y, v in [(0.9, 90), (0.5, 100), (0.1, 110)]]}
+    comparison = [dict(category=category, series=series, value=value, chart_value=value,
+                       chart_unit="kg", comparison_status="matched") for category, value in [("A", 95), ("B", 105)]]
+    result = _axis_diagnostic({"chart_types": ["bar"]}, [{"axis": axis}], comparison)
+    assert result["status"] == "confirmed_truncated"
+    pair, = result["visual_amplification"]
+    assert pair["bars"] == ["A", "B"]
 
 
 def test_axis_requires_independent_baseline_and_vertical_bars(monkeypatch):

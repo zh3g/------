@@ -24,7 +24,7 @@ def _model_json(prompt, image=None, provider_id=None):
     if not provider:
         raise ValueError('视觉模型尚未配置')
     key = providers.get_api_key(provider['id'])
-    if not key:
+    if not key and provider['id'] != 'codex-session':
         raise ValueError('视觉模型尚未配置 API Key')
     content = [{'type': 'text', 'text': prompt}]
     if image is not None:

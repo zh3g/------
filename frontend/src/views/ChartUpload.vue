@@ -454,9 +454,10 @@ async function confirmCandidate(candidate) {
     if (result.value?.chart_snapshot) form.append('chart_snapshot', result.value.chart_snapshot)
     result.value = await postForm('/regions/analyze', form)
     snapshotPanel()
-    const cacheKey = await resultCacheKey(selected.candidate, selected.page, coordinates)
-    const saved = await fetch('/api/chart-result-cache/' + cacheKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: result.value }) })
-    if (!saved.ok) recoveryNotice.value = '核验已完成，但结果未能保存到缓存。'
+    if (result.value?.status && result.value.status !== 'awaiting_selection') {
+      const cacheKey = await resultCacheKey(selected.candidate, selected.page)
+      await saveCachedResult(cacheKey)
+    }
   } catch (e) {
     error.value = e.message || '候选确认失败'
   } finally {
@@ -473,6 +474,17 @@ function selectPanel(candidate, page, mode) {
   selectedRegion.value = key
   selectedChartRegion.value = { candidate, page }
   restorePanel(key, mode)
+}
+
+function onChartTypeChange() {
+  if (!selectedRegion.value) return
+  const type = chartType.value
+  const modes = { bar: 'structured', scatter: 'scatter', line: 'line', pie: 'general' }
+  snapshotPanel()
+  restorePanel(selectedRegion.value, modes[type])
+  chartType.value = type
+  snapshotPanel()
+  persistHistory()
 }
 
 function regionKey(candidate, page) {
@@ -527,9 +539,15 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-async function resultCacheKey(candidate, page, sourceCandidate = null) {
+async function resultCacheKey(candidate, page) {
+  const sourceCandidate = null // Preserve the identity of existing base cache keys.
   const identity = JSON.stringify({ readerVersion: 2, image: await digest(regionFile.value), source: source.value ? await digest(source.value) : null, sourceName: source.value?.name, providerId: providerId.value, model: provider.value?.model, sourceCandidate, page: page.page, id: candidate.id, box: candidate.box, flags: candidate.review_flags, review: candidate.review_required, siblings: page.candidates.map(c => [c.id, c.box]) })
   return digest(new Blob([identity]))
+}
+
+async function saveCachedResult(cacheKey) {
+  const saved = await fetch('/api/chart-result-cache/' + cacheKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: result.value }) })
+  if (!saved.ok) recoveryNotice.value = '识图已完成，但结果未能保存到缓存。'
 }
 
 async function readRegion(candidate, page, signal, force = false) {
@@ -538,7 +556,7 @@ async function readRegion(candidate, page, signal, force = false) {
     return
   }
   selectPanel(candidate, page, 'structured')
-  if (!force && result.value) { snapshotPanel(); await persistHistory(); return }
+  if (!force && result.value?.status && result.value.status !== 'awaiting_selection') { snapshotPanel(); await persistHistory(); return }
   loading.value = true; error.value = ''; regionError.value = ''
   pendingOperation.value = '读取所选图表'
   try {
@@ -548,7 +566,7 @@ async function readRegion(candidate, page, signal, force = false) {
       const cachedResponse = await fetch('/api/chart-result-cache/' + cacheKey, { signal })
       if (!cachedResponse.ok) throw new Error('读取子图缓存失败，请检查服务是否已更新')
       const cached = await cachedResponse.json()
-      if (cached.found) { result.value = cached.result; snapshotPanel(); return }
+      if (cached.found && cached.result?.status !== 'awaiting_selection') { result.value = cached.result; snapshotPanel(); return }
     }
     const form = new FormData()
     form.append('file', regionFile.value)
@@ -564,8 +582,7 @@ async function readRegion(candidate, page, signal, force = false) {
     }))
     result.value = await postForm('/regions/analyze', form, signal)
     snapshotPanel()
-    const saved = await fetch('/api/chart-result-cache/' + cacheKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: result.value }) })
-    if (!saved.ok) recoveryNotice.value = '识图已完成，但结果未能保存到缓存。'
+    if (result.value?.status && result.value.status !== 'awaiting_selection') await saveCachedResult(cacheKey)
   } catch (e) {
     error.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '子图读取失败')
   } finally {
@@ -914,7 +931,7 @@ function geometryText(position, axis) {
             <div class="detail-head"><div><h3>当前选择：{{ selectedChartRegion.candidate.label ? `子图 ${selectedChartRegion.candidate.label}` : selectedChartRegion.candidate.id }}</h3><p class="sub">{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · AI 识别类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template></p></div></div>
             <div class="detail-preview"><img v-if="selectedChartRegion.candidate.preview_data_url" :src="selectedChartRegion.candidate.preview_data_url" alt="所选子图原始裁剪" /></div>
             <label class="chart-type">图表类型
-              <select v-model="chartType" :disabled="busy"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
+              <select v-model="chartType" :disabled="busy" @change="onChartTypeChange"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
             <label v-if="chartType === 'line'" class="chart-type">对应 Excel 工作表
               <select v-model="lineSheet" :disabled="lineBusy"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
@@ -1149,8 +1166,18 @@ function geometryText(position, axis) {
 
       <section v-if="result.status === 'awaiting_selection'" class="card">
         <h2>结构候选 · 请人工选择</h2>
-        <p class="sub">候选标准值由 Python 原单元格读取，仅用于预览；选择前不生成最终对照结果。</p>
-        <p v-if="result.review_reason" class="sub">结构疑点：{{ result.review_reason }}</p>
+        <template v-if="!result.candidates?.length">
+          <p>{{ result.review_reason || result.metric?.note || '未生成可确认的源表结构候选' }}</p>
+          <template v-if="result.candidate_ranges?.length">
+            <p>Python 在工作簿中检测到以下数值区间。请核对源表，或使用「通用读图 CSV」手动指定列。</p>
+            <ul><li v-for="entry in result.candidate_ranges" :key="JSON.stringify([entry.sheet, entry.range])">{{ entry.sheet }} · {{ entry.range }}</li></ul>
+          </template>
+          <p v-else>未检测到可用数值区间，请检查源表或改用「通用读图 CSV」。</p>
+        </template>
+        <template v-else>
+          <p class="sub">候选标准值由 Python 原单元格读取，仅用于预览；选择前不生成最终对照结果。</p>
+          <p v-if="result.review_reason" class="sub">结构疑点：{{ result.review_reason }}</p>
+        </template>
         <article v-for="(item, idx) in result.candidates" :key="idx" class="candidate">
           <div class="candidate-head">
           <strong>{{ idx + 1 }}. {{ sourceStructureName(item.candidate) }} · 表头第 {{ item.candidate.header_rows?.join('、') || item.candidate.header_row }} 行</strong>
