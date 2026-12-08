@@ -80,6 +80,26 @@ def test_label_position_out_of_range_rejected():
         _validate_pie_payload(payload, WIDTH, HEIGHT, "c")
 
 
+def test_percent_string_value_parsed():
+    payload = _payload()
+    payload["slices"][0]["printed_value"] = "25.16 %"
+    chart = _validate_pie_payload(payload, WIDTH, HEIGHT, "c")
+    point = chart["points"][0]
+    assert point["value"] == 25.16
+    assert point["value_source"] == "printed"
+    assert point["status"] == "recognized"
+
+
+def test_unparseable_value_marks_review():
+    payload = _payload()
+    payload["slices"][0]["printed_value"] = "未知"
+    chart = _validate_pie_payload(payload, WIDTH, HEIGHT, "c")
+    point = chart["points"][0]
+    assert point["value"] is None
+    assert point["status"] == "review"
+    assert point["review_reason"]
+
+
 def test_null_printed_value_marks_review():
     payload = _payload()
     payload["slices"][0]["printed_value"] = None

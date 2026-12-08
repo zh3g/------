@@ -10,6 +10,7 @@ import json
 import math
 import csv
 import io
+import re
 
 from PIL import Image
 
@@ -305,6 +306,23 @@ def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
         raise VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc)) from None
 
 
+def _coerce_printed_value(raw):
+    """Accept a numeric printed value, or extract the number from '25.16 %' etc."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
+        return float(raw)
+    if isinstance(raw, str):
+        cleaned = raw.strip().replace('−', '-').replace('–', '-').replace(' ', '')
+        match = re.search(r'[-+]?\d+(?:,\d{3})*(?:\.\d+)?', cleaned)
+        if match:
+            try:
+                return float(match.group(0).replace(',', ''))
+            except ValueError:
+                return None
+    return None
+
+
 def _validate_pie_payload(payload, width, height, chart_id):
     if not isinstance(payload, dict):
         raise ValueError("返回必须是 JSON 对象")
@@ -360,11 +378,11 @@ def _validate_pie_payload(payload, width, height, chart_id):
         if not (0 <= a0 <= 360 and 0 <= a1 <= 360) or a1 < a0:
             raise ValueError(f"扇区 {label} 角度范围无效")
 
-        value = item.get("printed_value")
-        if value is not None:
-            if not _finite(value):
-                raise ValueError(f"扇区 {label} 印刷数值无效")
-            value = float(value)
+        raw_value = item.get("printed_value")
+        value = _coerce_printed_value(raw_value)
+        review_reason = None
+        if raw_value is not None and value is None:
+            review_reason = "印刷数值无法解析，需人工核对"
         confidence = item.get("confidence")
         if not _unit(confidence) and confidence is not None:
             confidence = None
@@ -378,6 +396,7 @@ def _validate_pie_payload(payload, width, height, chart_id):
             "confidence": confidence,
             "position": {"x": px, "y": py},
             "status": "recognized" if value is not None else "review",
+            "review_reason": review_reason,
             "slice": {"start_angle": a0, "end_angle": a1},
         })
 
