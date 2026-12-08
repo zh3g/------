@@ -1156,8 +1156,17 @@ def _register_routes(app):
                 page_image_size=provenance['original_size'])
             data = read_pie_chart(enhanced, chart_id=str(candidate.get('id', 'chart')),
                                   provider_id=request.form.get('provider_id'))
+            import base64
+            from io import BytesIO
+            from PIL import Image
+            reader_image_data_url = ("data:image/png;base64,"
+                                     + base64.b64encode(enhanced).decode("ascii"))
+            with Image.open(BytesIO(enhanced)) as reader_image:
+                reader_size = [reader_image.width, reader_image.height]
             return jsonify({'chart': data, 'chart_csv': chart_points_csv(data),
-                            'crop_size': provenance['crop_size'], 'enhancement': enhancement})
+                            'crop_size': reader_size,
+                            'reader_image_data_url': reader_image_data_url,
+                            'enhancement': enhancement})
         except VLMChartReaderError as exc:
             return jsonify({'error': str(exc), 'code': exc.code}), 422
         except (ValueError, TypeError, KeyError) as exc:

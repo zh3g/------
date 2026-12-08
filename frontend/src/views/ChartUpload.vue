@@ -1110,7 +1110,7 @@ function geometryText(position, axis) {
             <h4>① 饼图几何识别（请核对）</h4>
             <p class="sub">模型定位圆心、外半径和每个扇区的边界，编号按顺时针从 12 点钟方向开始。请核对红圈与扇区分界线是否对齐。</p>
             <PieOverlay
-              :image="selectedChartRegion?.candidate?.preview_data_url"
+              :image="generalResult.reader_image_data_url"
               :size="generalResult.crop_size"
               :chart="generalResult.chart"
               :comparison="null" />
@@ -1145,7 +1145,7 @@ function geometryText(position, axis) {
                 <small>{{ pieComparison.score.note }}</small>
               </div>
               <PieOverlay
-                :image="selectedChartRegion?.candidate?.preview_data_url"
+                :image="generalResult.reader_image_data_url"
                 :size="generalResult.crop_size"
                 :chart="generalResult.chart"
                 :comparison="pieComparison" />
