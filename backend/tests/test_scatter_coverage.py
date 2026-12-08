@@ -14,6 +14,30 @@ from backend import config
 from backend.scatter_coverage import refine_image_rules
 
 
+def test_codex_session_recommends_panel_without_api_key(monkeypatch):
+    from backend import scatter_coverage
+
+    monkeypatch.setenv("CHARTAUDIT_CODEX_CLI", "codex")
+    monkeypatch.setattr(scatter_coverage.providers, "get_api_key", lambda provider_id: None)
+    calls = []
+
+    def chat(provider, key, messages, **kwargs):
+        assert provider["id"] == "codex-session" and not key
+        calls.append(messages[0]["content"])
+        return {"ok": True, "content": '{"panel_id":"A","reason":"标签匹配"}'}
+
+    monkeypatch.setattr(scatter_coverage.ai, "chat", chat)
+    assert scatter_coverage._model_json("推荐子图", provider_id="codex-session")["panel_id"] == "A"
+    image = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(image, format="PNG")
+    source = io.BytesIO()
+    Workbook().save(source)
+    result = scatter_coverage.recommend_panel(image.getvalue(), source.getvalue(),
+                                             [{"id": "A", "box": [0, 0, 1, 1]}], "codex-session")
+    assert result == {"panel_id": "A", "reason": "标签匹配", "matches": []}
+    assert [[part["type"] for part in content] for content in calls] == [["text"], ["text", "image_url"]]
+
+
 def test_scatter_compare_with_confirmed_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'DATA_DIR', tmp_path)
     image = Image.new('RGB', (100, 100), 'white')

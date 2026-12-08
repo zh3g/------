@@ -494,6 +494,47 @@ def test_explicit_single_series_can_map_to_one_wide_value_column():
     assert comparison[0]["series"] == "Treatment"
 
 
+@pytest.mark.parametrize("candidate,source_series", [
+    ({"category_aliases": {"CyA +": "treated", "CyA -": "control"}}, ""),
+    ({"groups": [{"category": label, "series": ""} for label in ("CyA +", "CyA -")]}, ""),
+    ({"groups": [{"category": label, "series": "单系列"} for label in ("CyA +", "CyA -")]}, "单系列"),
+])
+def test_single_series_alignment_with_declared_signed_labels(candidate, source_series):
+    labels = [("CyA +", 12), ("CyA -", 9)]
+    chart = chart_upload._chart_rows_from_vlm([
+        reading(category=c, series="单系列", value=v, value_source="printed") for c, v in labels])
+    source = [dict(category=c, series=source_series, value=v, status="ready") for c, v in reversed(labels)]
+    rows, metric = chart_upload._compare_rows(chart, source, dict(candidate, unit="items"), True)
+    assert metric["state"] == "complete" and metric["numerator"] == 2
+    assert [r["chart_value"] for r in rows] == [9, 12]
+    assert all(r["series_match_basis"] == "single_series_structure" for r in rows)
+
+
+def test_duplicate_single_series_source_category_leaves_unique_rows_matchable():
+    labels = [("Mouse", 14), ("Zebrafish", 4), ("Killifish", 7)]
+    chart = chart_upload._chart_rows_from_vlm([
+        reading(category=c, series="单系列", value=v, value_source="printed") for c, v in labels])
+    source = [dict(category=c, series="", value=v, status="ready") for c, v in [*labels, ("Killifish", 11)]]
+    rows, metric = chart_upload._compare_rows(chart, source, {"unit": "items"}, True)
+    assert [r["comparison_status"] for r in rows[:4]] == ["matched", "matched", "review", "review"]
+    assert all("键重复" in r["comparison_reason"] for r in rows[2:4])
+    assert metric["state"] == "review" and metric["numerator"] == 2
+
+
+@pytest.mark.parametrize("signed_field", ["category", "series"])
+def test_signed_genotype_collision_preserves_distinct_keys(signed_field):
+    chart, source = [], []
+    for genotype, value in [("AON/LV SCoR2+/+", 1), ("AON/LV SCoR2-/-", 9)]:
+        labels = {"category": "Condition", "series": "Group", signed_field: genotype}
+        source.append(dict(labels, value=value, status="ready"))
+        labels[signed_field] = genotype.lower().replace("-", "−")
+        chart.append(reading(**labels, value=value, value_source="printed"))
+    rows, metric = chart_upload._compare_rows(chart_upload._chart_rows_from_vlm(chart), source,
+                                             {"unit": "items", "series_col": "B"}, True)
+    assert [r["comparison_status"] for r in rows] == ["matched", "matched"]
+    assert metric["value"] == 1
+
+
 def test_explicit_single_series_can_map_to_one_unique_series_column():
     chart_rows = chart_upload._chart_rows_from_vlm([
         reading(category="A", series="单系列", value=10,

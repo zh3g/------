@@ -72,11 +72,29 @@ python -m chartaudit demo --out outputs/cli-phase1-acceptance       # 通过/差
 
 完整 PDF + XLSX 核验会独立读取图表与源表，并把需要确认的项目交给 AI 或人工复核。单图读数与通用图表上传入口可用于单独检查读图结果。
 
-**ChartUpload 当前基础阶段：**网页上传一张 PNG/JPEG 柱图；XLSX/XLSM 可选（无工作簿时仍可导出图读 CSV，但不显示准确率或标准 CSV）。需要数据核验时固定复用 ecloud `deepseek-v4.1-flash` provider。AI 仅提出工作表、表头行、数据行范围及类别/系列/数值列坐标；发给 AI 的预览会遮蔽数字/公式单元格、普通文本中的阿拉伯数字和可识别的独立/有上下文中文数词，同时保留普通中文标签。Python 校验坐标后从原文件读取值并导出带 `source_sheet`、`source_cell` 的标准 CSV。存在多个候选或 AI 声明结构疑点时必须人工确认；越界坐标、空单元格、缺少公式缓存、损坏文件、非数值/重复表头或可识别的标题/摘要标记，以及单位/系列证据不足时保留待复核，不推算或补造数值。页面可分别下载标准 CSV 与图读 CSV。综合点匹配率以所选 AI 范围中全部可解析标准点为分母，图上漏读仍计入；未映射图点、重复键或范围/点集不能完整确定时只显示已匹配点一致率并明确降级，任何读数都不构成独立标注的盲测准确率。
+**图表上传与读数。** 上传 PNG/JPEG 后，视觉模型定位子图。附有工作簿时，模型还可根据子图标签、坐标轴和遮蔽数值的表头预览推荐子图与工作表的对应关系。模型可来自本地 `.env.local` 配置、已配置 API Key 的供应商，或由 `CHARTAUDIT_CODEX_CLI` 指定的已登录本地 Codex CLI（`codex-session`）。
 
-ChartUpload 显式保留、展示并可导出 AI 读图中间层 JSON 和源表结构规则 JSON。等待选择时，页面展示候选规则。Python 根据读图记录校验坐标、换算图值，并按确认的规则从源表取数，生成图读 CSV、标准 CSV 与逐项对照结果。
+**柱状图结构化核验。** 图像侧模型独立读取柱顶、刻度、单位与标签。源表侧模型根据遮蔽数值和公式的结构预览提出工作表、行列及聚合规则。Python 校验坐标，从原始单元格取数并保留来源。页面双列展示图像读数与源表规则的中间层 JSON，支持预览、复制和下载。用户也可分别导出图读 CSV 与标准 CSV。仅上传图片时可导出图读 CSV，匹配率需要独立源表。
 
-**本阶段实现与自动检查（2026-12-02；等待负责人独立网页验收）：**`python -m pytest backend/tests/test_workbook_candidates.py -q`：19 passed；`python -m compileall -q backend`：通过；`npm.cmd run build`（frontend）：通过。较广回归命令（排除当前缺失 `extract_figures` 模块的两项测试文件）结果为 64 passed、5 skipped、7 failed；这 7 项依赖本地未提供的 eLife/demo PDF/XLSX 或本地注释资源，不是本阶段自动测试通过项。网页人工验收尚未执行。
+存在多个可确认的源表结构时，页面列出候选及单元格预览供选择。结构匹配失败时可查看 Python 检出的数值区间，或用「通用读图 CSV」手动指定列。综合点匹配率以选定范围内全部可解析标准点为分母，漏读点计入分母。点集或映射不完整时，页面展示已匹配点一致率。
+
+**视觉诊断。** 对有明确刻度和基线的柱图，系统比较截断纵轴下的可见柱高差与源表数值差，并检查系列映射是否可能互换。带误差棒的柱图按柱体顶边读数，以免把误差棒顶端计入柱高。
+
+**2026-12-08 定向回归。** 从项目根目录运行以下检查，Python 编译通过，八个后端测试文件共 135 项通过。
+
+```powershell
+.\.venv\Scripts\python.exe -m compileall -q backend run_local.py
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_scatter_coverage.py backend/tests/test_chart_diagnostics.py backend/tests/test_codex_session.py backend/tests/test_api.py backend/tests/test_chart_upload_vlm_integration.py backend/tests/test_storage_concurrency.py backend/tests/test_bar_workbooks.py backend/tests/test_pie_aggregation.py -q
+```
+
+在 `frontend/` 目录运行以下命令。摘要与历史记录测试共 2 项通过，单图自动续跑测试共 3 项通过，PDF 资源同步和 Vite 生产构建均成功。
+
+```powershell
+node --test src/views/chartUploadDigest.test.js src/views/historyStore.test.js
+node --test src/views/chartUploadRegionFlow.test.js
+node sync-pdf-assets.mjs
+node node_modules/vite/bin/vite.js build
+```
 
 任务完成或进入待复核后，点「导出 JSON」保存报告、PDF、源表和当前选中的证据。首页的「导入 JSON」会建一条恢复记录，并打开保存的核验项、PDF 高亮及 Excel 工作表和单元格高亮。JSON 含有原始论文和源表，分享前请按原件权限处理。
 

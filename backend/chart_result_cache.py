@@ -6,6 +6,8 @@ from . import config
 from .db import local_store
 
 blueprint = Blueprint('chart_result_cache', __name__)
+MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
+MAX_ENTRIES = 200
 
 _write_lock = threading.Lock()
 _SCHEMA = 'CREATE TABLE IF NOT EXISTS results (cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)'
@@ -18,12 +20,19 @@ def connection(write=False):
 def cache(key):
     if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
         return jsonify(error='无效缓存标识'), 400
-    with connection(write=request.method == 'PUT') as db:
-        if request.method == 'GET':
+    if request.method == 'GET':
+        with connection() as db:
             row = db.execute('SELECT payload FROM results WHERE cache_key=?', (key,)).fetchone()
             return jsonify(found=bool(row), result=json.loads(row[0]) if row else None)
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict) or not isinstance(body.get('result'), dict):
-            return jsonify(error='无效结果'), 400
-        db.execute('INSERT OR REPLACE INTO results(cache_key,payload) VALUES(?,?)', (key, json.dumps(body['result'], ensure_ascii=False)))
-        return jsonify(saved=True)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get('result'), dict):
+        return jsonify(error='无效结果'), 400
+    payload = json.dumps(body['result'], ensure_ascii=False, separators=(',', ':'))
+    if len(payload.encode('utf-8')) > MAX_PAYLOAD_BYTES:
+        return jsonify(error='结果超过缓存大小上限'), 413
+    with connection(write=True) as db:
+        db.execute('INSERT OR REPLACE INTO results(cache_key,payload,updated_at) VALUES(?,?,CURRENT_TIMESTAMP)',
+                   (key, payload))
+        db.execute('DELETE FROM results WHERE rowid IN (SELECT rowid FROM results '
+                   'ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?)', (MAX_ENTRIES,))
+    return jsonify(saved=True)
