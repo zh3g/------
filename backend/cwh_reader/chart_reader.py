@@ -256,6 +256,21 @@ def _longest_true_run(mask_1d: np.ndarray) -> tuple[int, int, int]:
     return best_len, best_s, best_e
 
 
+def _baseline_top(gray, baseline, span):
+    """First row of the horizontal stroke (including a possible antialiased edge)."""
+    h, w = gray.shape
+    base = min(h - 1, max(0, round(baseline)))
+    left, right = span
+    band = gray[:, max(0, left):min(w, right + 1)]
+    limit = max(0, base - max(6, h // 80))
+    top = base
+    while top > limit and np.mean(band[top - 1] < 145) >= .90:
+        top -= 1
+    if top > limit and np.mean(band[top - 1] < 245) >= .90:
+        top -= 1
+    return top
+
+
 def _detect_axes_and_ticks(gray: np.ndarray) -> dict[str, Any]:
     """Detect x-axis baseline, y-axis spine, and protruding y/x tick centers."""
     h, w = gray.shape[:2]
@@ -381,6 +396,7 @@ def _detect_axes_and_ticks(gray: np.ndarray) -> dict[str, Any]:
     return {
         "ok": True,
         "y_baseline": y_baseline,
+        "y_baseline_top": _baseline_top(gray, y_baseline, best_row_span),
         "x_spine": best_col,
         "y_top_spine": y_top_spine,
         "y_bot_spine": y_bot_spine,
@@ -532,13 +548,14 @@ def _bar_axes(gray):
     _, _, stats, _ = cv2.connectedComponentsWithStats(vertical, connectivity=8)
     axes = []
     for left, top, width, height, _ in stats[1:]:
-        if width > max(6, w // 100) or left < 4:
+        if (width > max(12, w // 50) or left < 4
+                or (width > max(6, w // 100) and height < 12 * width)):
             continue
         x = int(left + (width - 1) // 2)
         foot = min(h - 1, int(top + height - 1))
         # A real left axis has empty space to its left and extends across the plot to its right.
         lines = []
-        for y in range(max(0, foot - 8), min(h, foot + 3)):
+        for y in range(max(0, foot - max(8, width + 4)), min(h, foot + max(3, width + 2))):
             if not dark[y, x]:
                 continue
             gaps = np.flatnonzero(~dark[y, x:].astype(bool))
@@ -546,24 +563,33 @@ def _bar_axes(gray):
             # Keep the observation window wider than the tick projecting to the
             # left, including after crop enhancement has enlarged the image.
             window = max(32, w // 24)
-            if run >= max(18, w // 10) and dark[y, max(0, x-window):x-4].mean() < .65:
+            if run >= max(18, w // 10) and dark[y, max(0, left-window):left].mean() < .65:
                 lines.append((run, y))
         if not lines:
             continue
         run, ybase = max(lines)
-        baseline = np.mean([y for length, y in lines if length >= .85 * run and abs(y-ybase) <= 2])
+        baseline_rows = {y for length, y in lines if length >= .85 * run}
+        first = last = ybase
+        while first - 1 in baseline_rows:
+            first -= 1
+        while last + 1 in baseline_rows:
+            last += 1
+        baseline = (first + last) / 2
+        span = (x, x + run - 1)
         # Ticks must actually reach the spine; isolated tick-label glyphs do not.
         a = max(0, int(top) - 2)
-        mask = np.all(dark[a:int(baseline)+2, x-4:x] != 0, axis=1)
+        tick_end = int(baseline) + max(2, (last - first + 1)//2 + 2)
+        mask = np.all(dark[a:tick_end, max(0, left-4):left] != 0, axis=1)
         indices = np.flatnonzero(mask) + a
         groups = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
-        ticks = [float(g.mean()) for g in groups if 0 < len(g) <= max(5, h // 100)]
+        ticks = [float(g.mean()) for g in groups if 0 < len(g) <= max(5, h // 80)]
         if len(ticks) < 2:
             continue
         if abs(baseline - ticks[-1]) <= 3:
             ticks[-1] = float(baseline)
         axes.append(dict(ok=True, x_spine=x, y_baseline=float(baseline),
-                         y_top_spine=int(top), tick_ys=ticks, x_plot_span=(x, x + run - 1)))
+                         y_baseline_top=_baseline_top(gray, baseline, span),
+                         y_top_spine=int(top), tick_ys=ticks, x_plot_span=span))
     accepted = []
     for axis in sorted(axes, key=lambda a: a["x_spine"]):
         if not accepted or axis["x_spine"] > accepted[-1]["x_plot_span"][1]:
@@ -632,7 +658,7 @@ def _align_bar_columns(img, detected, centers, points):
         if not len(indices):
             continue
         l, r = axis["x_plot_span"]
-        base = int(axis["y_baseline"])
+        base = axis["y_baseline_top"]
         strip = img[max(0,base-6):base-2,l:r].astype(float)
         if not strip.size:
             continue
@@ -671,32 +697,45 @@ def _detect_bar_top_y(img, x_px, y_baseline, vlm_y_px):
     return detected[0] if detected is not None else None
 
 
-def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
+def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px, axis_top=None, neighbors=None):
     """Locate the anti-aliased horizontal top, anchored to two persistent bar walls."""
     h, w = img.shape[:2]
     base = min(h-1, int(round(y_baseline)))
     if not 0 <= x_px < w or base < 3 or vlm_y_px > base + max(6, .015*h):
         return None
-    expected = max(2, base - vlm_y_px)
+    search = min(w//3, max(16, w//6))
+    x0, x1 = max(0, x_px-search), min(w, x_px+search+1)
+    if axis_top is None:
+        local = cv2.cvtColor(img[:, x0:x1], cv2.COLOR_BGR2GRAY)
+        length, left, right = _longest_true_run(local[base] < 185)
+        span = (left, right) if length >= search and left <= x_px-x0 <= right else (0, x1-x0-1)
+        axis_top = _baseline_top(local, base, span)
+    expected = max(2, axis_top - vlm_y_px)
     radius = max(10, round(.10*h))
     start = max(1, vlm_y_px-radius)
-    stop = min(base-1, vlm_y_px+radius)
+    stop = min(axis_top-1, vlm_y_px+radius)
     if stop <= start:
         return None
     # Measure shoulders low down, including two rows on very short bars.
-    depth = min(max(2, expected//3), max(3, base//4))
-    search = min(w//3, max(16, w//6))
-    x0, x1 = max(0, x_px-search), min(w, x_px+search+1)
-    strip = img[base-depth:base, x0:x1].astype(np.float32)
+    depth = min(max(2, expected//3), max(3, axis_top//4), axis_top)
+    strip = img[axis_top-depth:axis_top, x0:x1].astype(np.float32)
     dx = np.abs(np.diff(strip, axis=1)).max(axis=2)
     strength = np.median(dx, axis=0)
     edges = np.flatnonzero(strength >= 15)
     groups = np.split(edges, np.flatnonzero(np.diff(edges) > 2) + 1)
     walls = [float(np.average(g+.5, weights=strength[g]))+x0 for g in groups if g.size]
     best = None
-    for left, right in zip(walls, walls[1:]):
+    # Two thick outline strokes plus two overlaid markers can give six
+    # interior transitions between the exterior walls.
+    pairs = ((left, right, offset) for i, left in enumerate(walls)
+             for offset, right in enumerate(walls[i+1:i+8], start=1))
+    for left, right, offset in pairs:
         width = right-left
         if width < 4 or width > w/3 or abs(x_px-(left+right)/2) > width*.64:
+            continue
+        # Touching bars may have no white gutter. A multi-edge candidate
+        # cannot enclose the known center of another bar in the same plot.
+        if offset > 1 and neighbors and (left <= neighbors[0] or right >= neighbors[1]):
             continue
         # Both shoulders must change. The center can contain dots and error bars.
         l = int(np.ceil(left+max(.7,width*.055)))
@@ -705,13 +744,26 @@ def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
             continue
         shoulder = max(1, int(round((r-l+1)*.24)))
         cols = np.r_[l:l+shoulder, r-shoulder+1:r+1]
-        pixels = img[start-1:base, cols].astype(float)
+        pixels = img[start-1:axis_top, cols].astype(float)
         bg = np.median(pixels[:max(1,min(6, len(pixels)//4))], axis=0)
         # Row evidence is the weaker shoulder, in the colour channel with greatest contrast.
         contrast = np.abs(pixels-bg).max(axis=2)
         profile = np.minimum(np.median(contrast[:,:shoulder],axis=1),
                              np.median(contrast[:,shoulder:],axis=1))
+        # A filled bar must occupy the space between its shoulders down to
+        # the foot. Combining walls across two bars leaves a strip of paper.
+        body = img[start-1:axis_top, l:r+1]
+        paper = np.median(body[:max(1, min(6, len(body)//4))], axis=0)
+        contrast_grid = np.abs(body - paper).max(axis=2)
+        if offset > 1:
+            # On a heavily outlined bar both shoulder samples can fall on its
+            # dark rim. Measure the body between the shoulders as well.
+            profile = np.minimum(profile, np.median(contrast_grid, axis=1))
         interior = float(np.median(profile[-depth:]))
+        if interior >= 18:
+            unfilled = np.median(contrast_grid[-depth:], axis=0) < 15
+            if np.mean(unfilled) > .15 or _longest_true_run(unfilled)[0] > max(1, int(width*.035)):
+                continue
         # Filled top: subpixel half-contrast boundary. Outlined top: line center.
         threshold = max(18, interior*.50)
         visible = profile >= threshold
@@ -720,19 +772,25 @@ def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
             if j == 0 or y > stop:
                 continue
             lw, rw = int(round(left))-x0, int(round(right))-x0
-            wall_strip = img[y:base, x0:x1].astype(np.int16)
+            wall_strip = img[y:axis_top, x0:x1].astype(np.int16)
             # Measure both sides on the same position throughout the bar, tolerating AA.
             wall_support = []
             wall_onsets = []
             for col in (lw, rw):
                 patch = wall_strip[:,max(0,col-2):col+3]
                 gradients = np.abs(np.diff(patch,axis=1)).max(axis=(1,2))
-                wall_support.append(np.mean(gradients >= 12))
+                present = gradients >= 12
+                # A long wall below a floating marker can hide the gap in an
+                # overall average. Check each wall immediately below the tip.
+                head = present[:max(8, round(width * .35))]
+                if np.mean(head) < .75 or _longest_true_run(~head)[0] >= 3:
+                    break
+                wall_support.append(np.mean(present))
                 above = img[max(0,y-6):max(0,y-1), x0+max(0,col-2):x0+col+3].astype(np.int16)
                 if above.size:
                     prior_edges = np.abs(np.diff(above, axis=1)).max(axis=(1,2))
                     wall_onsets.append(1 - np.mean(prior_edges >= 12))
-            if min(wall_support) < .78:
+            if len(wall_support) != 2 or min(wall_support) < .78:
                 continue
             if interior < 18:
                 # A white bar needs an unbroken dark outline, not a whisker cap.
@@ -742,6 +800,8 @@ def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
                 while end+1 < len(profile) and profile[end+1] >= threshold:
                     end += 1
                 if end-j > max(4, h//150):
+                    continue
+                if not np.all(contrast_grid[j:end+1].max(axis=0) >= threshold):
                     continue
                 top = start-1 + np.average(np.arange(j,end+1),weights=profile[j:end+1])
             else:
@@ -758,14 +818,16 @@ def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px):
                     # Two overlaid round markers sometimes cover both shoulders.
                     # Their upper arcs do not span the central half of the bar.
                     margin = max(1, (r-l)//4)
-                    core = img[start-1:base, l+margin:r-margin+1].astype(float)
-                    paper = np.median(core[:max(1,min(6,len(core)//4))], axis=0)
-                    signal = np.median(np.abs(core-paper).max(axis=2), axis=1)
+                    signal = np.median(contrast_grid[:, margin:-margin], axis=1)
                     local = signal[j:min(len(signal),j+max(4,int(width*.3)))]
                     if len(local) and local[0] < threshold and np.any(local >= threshold):
                         k = j + int(np.flatnonzero(local >= threshold)[0])
                         top = start-2+k + (threshold-signal[k-1])/(signal[k]-signal[k-1])
-            if base-top < 1.5:
+                near = int(round(top)) - (start-1)
+                top_band = contrast_grid[max(0, near-1):near+3]
+                if not top_band.size or np.mean(top_band.max(axis=0) >= threshold) < .75:
+                    continue
+            if axis_top-top < 1.5:
                 continue
             # Penalize shoulders starting below the first body edge (e.g. a lower cap).
             score = (min(wall_support) + .65 * max(wall_onsets, default=0)
@@ -804,6 +866,8 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
     points = chart_data.get("points") or []
     centers = _bar_centers(points, w)
     _align_bar_columns(img, detected, centers, points)
+    ordered_x = [-math.inf, *sorted(set(centers.values())), math.inf]
+    neighbors = {x: (left, right) for left, x, right in zip(ordered_x, ordered_x[1:], ordered_x[2:])}
     # An implicit shared scale can be split only when its ticks can actually be
     # paired on each sub-axis. Never invent additional tick values.
     implicit = len(detected) > 1 and not named
@@ -845,13 +909,12 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
                             break
     points_refined = skipped = 0
     for i, pt in enumerate(points):
-        if i not in centers:
-            if pt.get("value_source") == "axis_position":
-                skipped += 1
-            continue
-        x = round(centers[i])
-        options = [key for key,a in bindings.items() if a["x_spine"] < x <= a["x_plot_span"][1]+1]
+        x = round(centers[i]) if i in centers else None
+        options = [key for key,a in bindings.items()
+                   if x is not None and a["x_spine"] < x <= a["x_plot_span"][1]+1]
         key = options[-1] if options else pt.get("axis_id","")
+        if not named and key == (main.get("axis_id") or "main"):
+            key = ""
         if named and key in named:
             pt["axis_id"] = key
         if pt.get("value_source") != "axis_position" or parse_number(pt.get("printed_value")) is not None:
@@ -864,9 +927,16 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
         pt["vlm_position_y_ratio"] = yr
         if key in transforms:
             yr = float(np.polyval(transforms[key], yr))
-            if abs(yr - pt["vlm_position_y_ratio"]) > .02:
-                pt["position_y_ratio"] = yr
-        detected_bar = _detect_bar_top_and_center(img, x, bindings[key]["y_baseline"], round(yr*h))
+            if not 0 <= yr <= 1:
+                pt["review_status"] = "review"
+                skipped += 1
+                continue
+            pt["position_y_ratio"] = round(yr, 7)
+        if x is None:
+            skipped += 1
+            continue
+        detected_bar = _detect_bar_top_and_center(img, x, bindings[key]["y_baseline"], round(yr*h),
+                                                  bindings[key]["y_baseline_top"], neighbors[centers[i]])
         if detected_bar is None:
             skipped += 1
             continue

@@ -52,8 +52,8 @@ def test_pixel_refinement_on_jittered_real_bars(sample, n):
     assert info["points_refined"] == n and info["points_skipped"] == 0
     errors = [abs(p["cv_position_y_ratio"]*h-ref["y"]) for p, ref in zip(points, spec["points"])]
     assert median(errors) <= 1
+    assert max(errors) <= 1.5
     if n == 4:
-        assert max(errors) <= 1.5
         assert [p["axis_id"] for p in points] == [p["axis"] for p in spec["points"]]
         assert all(axis["baseline_value"] == 0 for axis in axes.values())
         assert axes["T0"]["ticks"] != axes["T60"]["ticks"]
@@ -113,8 +113,9 @@ def test_plot_relative_observations_align_to_physical_bars(sample):
     info = chart_reader.refine_bar_y_ratios_with_cv(folder/"panel.png", raw)
     assert info["ticks_refined"] == sum(len(a["ticks"]) for a in axes.values())
     assert info["points_refined"] == len(reference)
-    assert np.mean([abs(pt["cv_position_y_ratio"]*h-ref["y"])
-                    for pt, ref in zip(raw["points"], reference, strict=True)]) < 1
+    errors = [abs(pt["cv_position_y_ratio"]*h-ref["y"])
+              for pt, ref in zip(raw["points"], reference, strict=True)]
+    assert np.mean(errors) < 1 and max(errors) < 3
 
 
 def test_per_axis_conversion_and_missing_axis(tmp_path):

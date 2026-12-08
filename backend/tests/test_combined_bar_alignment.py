@@ -145,7 +145,7 @@ def test_uncorroborated_centers_leave_image_x_unchanged(tmp_path, monkeypatch, h
                  position_x_ratio=hint_x, position_y_ratio=.5, review_status="ok")
     observation = dict(chart_type="bar", y_axis=dict(scale="linear", ticks=model_ticks()), points=[point])
     monkeypatch.setattr(chart_reader, "_detect_bar_top_and_center",
-                        lambda img, x, baseline, y: (y + delta_y * img.shape[0], center))
+                        lambda img, x, baseline, y, axis_top, neighbors: (y + delta_y * img.shape[0], center))
     info = chart_reader.refine_bar_y_ratios_with_cv(path, observation)
     assert info["points_refined"] == (0 if delta_y else 1)
     assert point["position_x_ratio"] == hint_x and "vlm_position_x_ratio" not in point
