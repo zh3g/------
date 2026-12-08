@@ -16,10 +16,35 @@ export function continueSingleImageCandidate(regionResult, readRegion) {
   if (!Array.isArray(candidates) || candidates.length !== 1) return null
 
   const candidate = candidates[0]
+  const types = candidate?.chart_types
+  const bars = ['bar', 'grouped_bar', 'stacked_bar']
+  if (!Array.isArray(types) || !types.some(type => bars.includes(type))
+      || !types.every(type => bars.includes(type) || type === 'line')
+      || (types.includes('line') && !candidate.shared_axes_group)) return null
   if (candidate?.review_required === true
       || !Array.isArray(candidate.box)
       || candidate.box.length !== FULL_IMAGE_BOX.length
       || !candidate.box.every((coordinate, index) => coordinate === FULL_IMAGE_BOX[index])) return null
 
   return readRegion(candidate, page)
+}
+
+export function sourceCellLabel(row) {
+  const sheet = row?.source_sheet
+  const cell = row?.source_cell
+  if (!cell) return ''
+  return !sheet || cell.startsWith(sheet + '!') ? cell : sheet + '!' + cell
+}
+
+export function chartReadStatus(row) {
+  if (row.chart_read_status) return row.chart_read_status
+  if (row.comparison_status === 'not_read') return 'not_read'
+  return row.comparison_status === 'unmatched_chart' ? row.status : null
+}
+
+export function comparisonReason(row) {
+  const read = row.chart_read_reason?.trim()
+  const comparison = row.comparison_reason?.trim()
+  if (read && comparison && read !== comparison) return '读图：' + read + '；对照：' + comparison
+  return read || comparison || row.reason || '—'
 }

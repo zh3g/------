@@ -13,7 +13,8 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string, get_column_letter, range_boundaries
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import ai, config, providers
+from . import ai, bar_tolerance, config, providers
+from .csv_candidates import parse_numeric_text
 
 MAX_ROWS = 20_000
 MAX_COLS = 60
@@ -31,6 +32,10 @@ class WorkbookCandidateError(ValueError):
 
 class _AggregateBoundsError(WorkbookCandidateError):
     """A structural range conflict which the model can correct from the masked preview."""
+
+
+class _DuplicateRowKeys(_AggregateBoundsError):
+    """The proposed source rows cannot identify individual bars."""
 
 
 def _display(value):
@@ -334,9 +339,10 @@ def masked_preview_rows(rows, chart_labels=(), *, semantic=False):
 
 
 def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
-            chart_series=None, chart_types=None, value_axis_title="未知"):
+            chart_series=None, chart_types=None, value_axis_title="未知", chart_keys=None):
     context = {"chart_title_read_from_image": chart_title or "未知",
                "chart_categories_read_from_image": chart_labels,
+               "chart_keys_read_from_image": chart_keys or [],
                "chart_legend_series_read_from_image": chart_series or [],
                "chart_types_read_from_image": chart_types or [],
                "chart_unit_read_from_image": chart_unit,
@@ -388,7 +394,7 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
         "若同组有多行样本（如标签以 _1、_2、_3 结尾），而图画的是均值柱，应选 mode:'aggregate'、operation:'mean'，"
         "逐柱覆盖该组的连续观测区间（如 B3:B6），不要用普通 value_cols 导出未聚合行。"
         "若图中类别需组合源表两列（如物种和周龄），或源表一列拼接了类别和系列（如 AON/LV SCoR2+/+），"
-        "可在 aggregate 中按图上每根柱的 (category,series) 显式指定单格，如 range:'D2:D2',count:1,operation:'mean'。单系列的 series 可填空字符串。"
+        "必要时可用 category_aliases/series_aliases 声明图标签到源表原标签的一对一映射。可在 aggregate 中按图上每根柱的 (category,series) 显式指定单格，如 range:'D2:D2',count:1,operation:'mean'。单系列的 series 可填空字符串。"
         "当数值轴标题包含 Abundance ratio 等 ratio 证据时，应优先匹配表头/单位明确含 ratio 的数值列（如 ratio_mean），并将 unit 设为 ratio；不得把 ratio 当作所有数值列的通用兼容单位。"
         "不得查看或推断被遮蔽的数值；若图轴或源表任一侧缺少明确 ratio 证据，候选映射必须说明待复核而不能宣称单位已匹配。"
         "若长表只画了部分行，必须用 category_aliases 与 series_aliases 显式指定图标签→原表完整标签的一对一字典。"
@@ -437,11 +443,20 @@ def _aliases(mapping, field):
     if (len({_alias_key(k).casefold() for k in result}) != len(mapping)
             or len({_alias_key(v).casefold() for v in result.values()}) != len(mapping)):
         raise WorkbookCandidateError(f"{field} 必须一对一，不能有重复或歧义的标签")
+    # Signed chart aliases may expand to words, but two explicit polarities must agree.
+    polarity = re.compile(r"[+-]/[+-]|[+-](?=\s|$)")
+    for label, source in result.items():
+        display_signs = polarity.findall(label.replace("−", "-"))
+        source_signs = polarity.findall(source.replace("−", "-"))
+        if display_signs and source_signs and display_signs != source_signs:
+            symbols = set("".join(display_signs + source_signs)) - {"/"}
+            if len(symbols) > 1:
+                raise _AggregateBoundsError(f"{field} 的图示与源表标签正负号冲突")
     return result
 
 
 def _check_aggregate(candidate, sheet):
-    allowed = {"mode", "sheet", "header_rows", "groups", "unit", "reason"}
+    allowed = {"mode", "sheet", "header_rows", "groups", "unit", "reason", "category_aliases", "series_aliases"}
     if set(candidate) - allowed:
         raise WorkbookCandidateError("聚合候选含非结构化字段")
     headers, groups = candidate.get("header_rows"), candidate.get("groups")
@@ -493,7 +508,14 @@ def _check_aggregate(candidate, sheet):
                 raise WorkbookCandidateError("聚合组标签单元格越界")
             clean[field] = cell.upper()
         checked.append(clean)
-    return dict(candidate, groups=checked)
+    aliases = {k: _aliases(candidate[k], k) for k in ("category_aliases", "series_aliases") if candidate.get(k)}
+    for field in ("category", "series"):
+        declared = {bar_tolerance.label_key(g[field]) for g in checked}
+        for label, original in aliases.get(field+"_aliases", {}).items():
+            target = bar_tolerance.label_key(original)
+            if target in declared and target != bar_tolerance.label_key(label):
+                raise _AggregateBoundsError("聚合别名指向图中另一个已声明的标签")
+    return dict(candidate, groups=checked, **aliases)
 
 
 def _expand_block_selection(candidate, sheet, blob):
@@ -540,6 +562,8 @@ def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
     """Validate model/user coordinates against real workbook bounds and headers."""
     if not isinstance(candidate, dict):
         raise WorkbookCandidateError("候选结构必须是对象")
+    if candidate.get("mode") == "rows":
+        candidate = {k: v for k, v in candidate.items() if k != "mode"}
     sheet_name = candidate.get("sheet")
     sheet = next((s for s in sheets if s["sheet"] == sheet_name), None)
     if sheet is None:
@@ -671,19 +695,59 @@ def _number(value):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
-    text = str(value).strip().replace(",", "")
-    if text.endswith("%"):
-        text = text[:-1].strip()
-    if re.fullmatch(r"[+-]?\d+", text):
-        try:
-            return int(text)
-        except ValueError:
+    return parse_numeric_text(str(value))
+
+
+def _percent_cell(cell):
+    if isinstance(cell.value, bool) or not isinstance(cell.value, (int, float)):
+        return False
+    # Quoted, escaped and bracketed characters do not scale the value.
+    code = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]|[_*].', '', cell.number_format or '')
+    sections = code.split(';')
+    index = 1 if cell.value < 0 and len(sections) >= 2 else 2 if cell.value == 0 and len(sections) >= 3 else 0
+    return '%' in sections[index]
+
+
+def _displayed_number(cell):
+    number = _number(cell.value)
+    if number is not None and _percent_cell(cell):
+        number *= 100
+        if not math.isfinite(number):
             return None
-    try:
-        number = float(text)
-        return number if math.isfinite(number) else None
-    except (TypeError, ValueError):
-        return None
+    return number
+
+
+def _label_tokens(value):
+    return re.findall(r"[^\W_]+|[+/\-]", str(value).casefold().replace("−", "-"))
+
+
+def _label_cells(label, paired_label, cells, anchor=None):
+    """Return the cells that prove a label, retaining an explicit anchor when supplied."""
+    want = _label_tokens(label)
+    other = _label_tokens(paired_label)
+    if not want:
+        return []
+    for start, cell in enumerate(cells):
+        text = _display(cell.value)
+        tokens = _label_tokens(text)
+        if not tokens:
+            continue
+        single = (tokens == want or (other and tokens in (want + other, other + want))
+                  or (want in (["+"], ["-"]) and tokens[-1:] == want
+                      and tokens.count("+") + tokens.count("-") == 1)
+                  or re.fullmatch(re.escape(label) + r"_\d+", text, re.I))
+        if single and (anchor is None or cell.coordinate == anchor):
+            return [cell]
+        joined = list(tokens)
+        for end in range(start + 1, len(cells)):
+            if len(joined) >= len(want):
+                break
+            joined.extend(_label_tokens(cells[end].value))
+            if joined == want:
+                match = cells[start:end+1]
+                if anchor is None or any(c.coordinate == anchor for c in match):
+                    return match
+    return []
 
 
 def _aggregate_rows(ws, candidate):
@@ -691,25 +755,20 @@ def _aggregate_rows(ws, candidate):
     groups = candidate["groups"]
     references = [range_boundaries(g[k]) for g in groups
                   for k in ("range", "category_cell", "series_cell") if k in g]
-    left = min(r[0] for r in references)
+    left = 1
     top = min(min(r[1] for r in references), candidate["header_rows"][0])
+    max_col = min(ws.max_column or MAX_COLS, MAX_COLS)
     values = list(ws.iter_rows(min_row=top, max_row=max(r[3] for r in references),
-                               min_col=left, max_col=max(r[2] for r in references), values_only=True))
+                               min_col=left, max_col=max_col))
     rows = []
     for group in groups:
         col, first, _, last = range_boundaries(group["range"])
         for row in candidate["header_rows"]:
-            sample_size = re.fullmatch(r"n\s*=\s*([0-9]{1,8})", _display(values[row-top][col-left]), re.I)
+            sample_size = re.fullmatch(r"n\s*=\s*([0-9]{1,8})", _display(values[row-top][col-left].value), re.I)
             if sample_size and int(sample_size[1]) != group["count"]:
                 raise WorkbookCandidateError(f"{group['range']} 样本数与原表 n 表头不一致")
-        def observation(raw):
-            if isinstance(raw, str) and not re.fullmatch(
-                    r"[+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)"
-                    r"(?:[eE][+-]?[0-9]+)?%?", raw.strip()):
-                return None
-            return _number(raw)
-
-        numbers = [observation(values[r-top][col-left]) for r in range(first, last+1)]
+        observations = [values[r-top][col-left] for r in range(first, last+1)]
+        numbers = [_displayed_number(cell) for cell in observations]
         usable = sum(x is not None for x in numbers)
         operation = group["operation"]
         reason = ""
@@ -724,19 +783,49 @@ def _aggregate_rows(ws, candidate):
                     raise OverflowError
             except OverflowError:
                 value, reason = None, "聚合结果超过有限数值范围"
-        labels = {}
+        percent_formats = [_percent_cell(cell) for cell in observations]
+        if any(percent_formats) and (not all(percent_formats) or
+                (operation != "count" and bar_tolerance.unit_key(candidate.get("unit")) not in ("", "%"))):
+            reason = reason or "观测区间的百分数尺度与候选单位不一致"
+        labels, label_cells = {}, {}
         for name in ("category", "series"):
-            cell = group.get(name+"_cell")
-            if cell:
-                x, y, _, _ = range_boundaries(cell)
-                labels[name] = _display(values[y-top][x-left])
-                if not labels[name]:
-                    reason = reason or "声明的类别或系列标签单元格为空"
-        rows.append({"category": group["category"], "series": group["series"], "unit": candidate.get("unit"),
+            target = group[name]
+            if name == "series" and target in ("", "单系列"):
+                continue
+            anchor = group.get(name+"_cell")
+            label_row = first
+            if anchor:
+                _, label_row, _, _ = range_boundaries(anchor)
+            expected = (candidate.get(name+"_aliases") or {}).get(target, target)
+            other = group["series" if name == "category" else "category"]
+            matched = []
+            if label_row in candidate["header_rows"] and anchor:
+                x, _, _, _ = range_boundaries(anchor)
+                # A spanned header applies until the next occupied header in the same row.
+                if x <= col and all(c.value is None for c in values[label_row-top][x:col]):
+                    matched = _label_cells(expected, other, [values[label_row-top][x-left]], anchor)
+            elif first <= label_row <= last:
+                row_labels = [c for i, c in enumerate(values[label_row-top], left)
+                              if i != col and c.value is not None and (isinstance(c.value, str) or c.coordinate == anchor)]
+                matched = _label_cells(expected, other, row_labels, anchor)
+                if not anchor and not matched:
+                    header = [values[h-top][col-left] for h in candidate["header_rows"]
+                              if values[h-top][col-left].value is not None]
+                    matched = _label_cells(expected, other, header)
+            if not matched:
+                reason = reason or "原表标签与声明的类别或系列不符，无法核实聚合映射"
+            labels[name] = " ".join(_display(c.value) for c in matched) or None
+            if anchor and not matched:
+                x, y, _, _ = range_boundaries(anchor)
+                labels[name] = _display(values[y-top][x-left].value) or None
+            label_cells[name] = ", ".join(c.coordinate for c in matched) or anchor
+        unit = candidate.get("unit") or ("%" if all(percent_formats) and operation != "count" else None)
+        rows.append({"category": group["category"], "series": group["series"], "unit": unit,
                      "source_category": labels.get("category"), "source_series": labels.get("series"),
                      "value": value, "source_sheet": ws.title, "sample_count": usable,
+                     **({"raw_values": [c.value for c in observations], "value_scale": "excel_percent_x100"} if any(percent_formats) else {}),
                      "source_cell": f"{ws.title}!{group['range']} ({operation}, n={usable})",
-                     "category_cell": group.get("category_cell"), "series_cell": group.get("series_cell"),
+                     "category_cell": label_cells.get("category"), "series_cell": label_cells.get("series"),
                      "status": "review" if reason else "ready", "reason": reason})
     return candidate, rows, all(r["status"] == "ready" for r in rows)
 
@@ -802,7 +891,9 @@ def extract_standard_rows(blob, candidate, sheets):
                     reason = reason or "公式没有缓存结果，未补值"
                     value = None
                 else:
-                    value = _number(raw_value)
+                    value = _displayed_number(at(vrow, value_col))
+                    if _percent_cell(at(vrow, value_col)) and bar_tolerance.unit_key(candidate["unit"]) not in ("", "%"):
+                        reason = reason or "单元格显示百分数，候选单位与百分数尺度不一致"
                     if value is None:
                         reason = reason or ("数值为空" if raw_value is None
                                             else "数值单元格不是可读数字（可能为标题/注释）")
@@ -815,8 +906,11 @@ def extract_standard_rows(blob, candidate, sheets):
                              "series": series_names.get(series_key, series), "value": value,
                              "source_category": cat_value if isinstance(cat_value, str) else category,
                              "source_series": series_value if isinstance(series_value, str) else series,
-                             "unit": candidate["unit"], "source_sheet": candidate["sheet"],
+                             "unit": candidate["unit"] or ("%" if _percent_cell(at(vrow, value_col)) else None),
+                             "source_sheet": candidate["sheet"],
                              "source_cell": "%s%d" % (get_column_letter(value_col), row_idx),
+                             **({"raw_value": raw_value, "number_format": at(vrow, value_col).number_format,
+                                 "value_scale": "excel_percent_x100"} if _percent_cell(at(vrow, value_col)) else {}),
                              "category_cell": "%s%d" % (get_column_letter(cat_col), row_idx),
                              "series_cell": ("%s%d" % (get_column_letter(value_col), candidate["header_row"])
                                              if wide else ("%s%d" % (get_column_letter(ser_col), row_idx)
@@ -836,7 +930,8 @@ def standard_csv(rows):
     out = _io.StringIO(newline="")
     writer = csv.writer(out)
     columns = ("category", "series", "value", "unit", "source_sheet", "source_cell",
-               "category_cell", "series_cell", "status", "reason", "source_category", "source_series")
+               "category_cell", "series_cell", "status", "reason", "source_category", "source_series",
+               "raw_value", "raw_values", "number_format", "value_scale")
     writer.writerow(list(columns))
     for row in rows:
         writer.writerow([row.get(k, "") if row.get(k) is not None else "" for k in columns])
@@ -845,7 +940,7 @@ def standard_csv(rows):
 
 def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                        chart_title="未知", chart_series=None, chart_types=None,
-                       value_axis_title="未知"):
+                       value_axis_title="未知", chart_keys=None):
     bar_labels = (set(chart_labels) | set(chart_series or [])
                   if set(chart_types or ()) & {"bar", "grouped_bar"} else None)
     sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels)
@@ -859,22 +954,25 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                 {"role": "user", "content": _prompt(
                     sheets, chart_labels, chart_unit, chart_title,
                     chart_series=chart_series, chart_types=chart_types,
-                     value_axis_title=value_axis_title)}]
+                    value_axis_title=value_axis_title, chart_keys=chart_keys)}]
     try:
         parsed = _request_structure(provider, key, messages)
-        return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series)
+        return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys, bar_labels is not None)
     except WorkbookCandidateError as exc:
         if bar_labels is None or not (isinstance(exc, _AggregateBoundsError) or "缺少可核实的列名" in str(exc)):
             raise
     # Send only the same masked input and fixed feedback. A rejected model response
     # may itself contain sensitive text or fabricated numbers; never replay it.
-    feedback = ("上一次聚合候选未通过原表边界检查。优先改用 block_id 模式，仅选择下文 observation_blocks 里本表已列出的 ID。"
+    feedback = ("上次规则未通过原表结构检查。请检查普通行是否有重复类别/系列键、复合类别或重复观测。仅在图表语义支持时提出聚合及操作。核对每根柱的标签和组合。优先改用 block_id 模式，仅选择下文 observation_blocks 里本表已列出的 ID。"
                 "不要附加或猜测单元格地址。若确实需要完整坐标："
                 "range 原样覆盖首尾观测行，count 等于末行减首行加一；header_rows 中最后一行必须在首行之前。"
                 "同一行上标签与观测值并排时，该行是观测行。需要消歧时返回多个候选及说明。重新输出完整纯结构 JSON。")
     retry_messages = [messages[0], {"role": "user", "content": feedback + "\n" + messages[1]["content"]}]
     corrected = _request_structure(provider, key, retry_messages)
-    return _validated_proposals(corrected, sheets, blob, chart_labels, chart_series)
+    try:
+        return _validated_proposals(corrected, sheets, blob, chart_labels, chart_series, chart_keys, True)
+    except _DuplicateRowKeys:
+        return sheets, [], "AI 重提后普通行规则仍有重复类别/系列键。请确认复合类别或重复观测的原表区域与聚合方式。"
 
 
 def _request_structure(provider, key, messages):
@@ -915,7 +1013,19 @@ def _request_structure(provider, key, messages):
     return parsed
 
 
-def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series):
+def validate_group_coverage(candidate, chart_keys):
+    if not candidate.get("groups") or chart_keys is None:
+        return
+    def pair(category, series):
+        return (category, "" if series in (None, "", "单系列") else series)
+    expected = {pair(c, s) for c, s in chart_keys if c not in (None, "", "未知") and s != "未知"}
+    proposed = {pair(g["category"], g["series"]) for g in candidate["groups"]}
+    complete_labels = all(c not in (None, "", "未知") and s != "未知" for c, s in chart_keys)
+    if not expected.issubset(proposed) or (complete_labels and proposed != expected):
+        raise _AggregateBoundsError("聚合规则未覆盖图中实际出现的类别/系列组合")
+
+
+def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys=None, check_rows=False):
     valid, rejected = [], []
     for raw in parsed["candidates"]:
         try:
@@ -931,6 +1041,16 @@ def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series):
             if groups and (set(chart_labels or []) - {g["category"] for g in groups}
                            or set(chart_series or []) - {g["series"] for g in groups}):
                 raise _AggregateBoundsError("单个聚合候选未覆盖整图；请将全部柱的观测块放入一个 groups 数组")
+            validate_group_coverage(candidate, chart_keys)
+            if check_rows:
+                _, rows, _ = extract_standard_rows(blob, candidate, sheets)
+                if groups:
+                    if any("聚合映射" in r["reason"] for r in rows):
+                        raise _AggregateBoundsError("源表标签不能证明所提聚合映射")
+                else:
+                    keys = [(bar_tolerance.label_key(r["category"]), bar_tolerance.label_key(r["series"])) for r in rows]
+                    if len(set(keys)) != len(keys):
+                        raise _DuplicateRowKeys("普通行规则存在重复类别/系列键，请重提复合类别或重复观测聚合规则")
             if candidate not in valid:
                 valid.append(candidate)
         except WorkbookCandidateError as exc:
@@ -939,6 +1059,8 @@ def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series):
         # Keep ambiguity visible: never use a subset of a mixed valid/invalid response.
         error_type = (_AggregateBoundsError if all(isinstance(e, _AggregateBoundsError) for e in rejected)
                       else WorkbookCandidateError)
+        if all(isinstance(e, _DuplicateRowKeys) for e in rejected):
+            error_type = _DuplicateRowKeys
         raise error_type("AI 候选坐标校验失败，已拒绝全部建议：%s" % rejected[0])
     if not valid:
         detail = parsed.get("review_reason")

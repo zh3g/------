@@ -16,10 +16,14 @@ _SCHEMA = 'CREATE TABLE IF NOT EXISTS results (cache_key TEXT PRIMARY KEY, paylo
 def connection(write=False):
     return local_store(config.DATA_DIR / 'chart-result-cache.sqlite3', _SCHEMA, _write_lock, write=write)
 
-@blueprint.route('/api/chart-result-cache/<key>', methods=['GET', 'PUT'])
+@blueprint.route('/api/chart-result-cache/<key>', methods=['GET', 'PUT', 'DELETE'])
 def cache(key):
     if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
         return jsonify(error='无效缓存标识'), 400
+    if request.method == 'DELETE':
+        with connection(write=True) as db:
+            db.execute('DELETE FROM results WHERE cache_key=?', (key,))
+        return jsonify(deleted=True)
     if request.method == 'GET':
         with connection() as db:
             row = db.execute('SELECT payload FROM results WHERE cache_key=?', (key,)).fetchone()
@@ -27,6 +31,8 @@ def cache(key):
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not isinstance(body.get('result'), dict):
         return jsonify(error='无效结果'), 400
+    if body['result'].get('status') == 'awaiting_selection':
+        return jsonify(error='待选结果不能写入缓存'), 400
     payload = json.dumps(body['result'], ensure_ascii=False, separators=(',', ':'))
     if len(payload.encode('utf-8')) > MAX_PAYLOAD_BYTES:
         return jsonify(error='结果超过缓存大小上限'), 413

@@ -164,23 +164,25 @@ def validate_candidate(candidate, info):
     return result
 
 
-def _number(text):
+def parse_numeric_text(text):
     if not isinstance(text, str) or not text.strip() or text.lstrip().startswith("="):
         return None
-    value = text.strip().replace(",", "")
+    value = text.strip().replace("−", "-").replace("％", "%")
+    if "," in value:
+        if not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[Ee][+-]?\d+)?%?", value):
+            return None
+        value = value.replace(",", "")
     if value.endswith("%"):
         value = value[:-1].strip()
     if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
         return None
     try:
         number = float(value)
+        if not math.isfinite(number):
+            return None
+        return int(value) if re.fullmatch(r"[+-]?\d+", value) else number
     except (TypeError, ValueError, OverflowError):
         return None
-    return number if math.isfinite(number) else None
-
-
-def _is_number(text):
-    return _number(text) is not None
 
 
 def extract_standard_rows(blob, candidate, source_name="source.csv", info=None):
@@ -192,6 +194,7 @@ def extract_standard_rows(blob, candidate, source_name="source.csv", info=None):
         def at(col):
             return source[col - 1] if col <= len(source) else ""
         category, series, raw = at(selected["category_col"]), (at(selected["series_col"]) if selected["series_col"] else ""), at(selected["value_col"])
+        number = parse_numeric_text(raw)
         reasons = []
         if not any(x.strip() for x in source):
             reasons.append("数据范围包含空行")
@@ -201,13 +204,13 @@ def extract_standard_rows(blob, candidate, source_name="source.csv", info=None):
             reasons.append("系列为空")
         if raw.lstrip().startswith("="):
             reasons.append("数值疑似公式文本，未作为标准值")
-        elif not _is_number(raw):
+        elif number is None:
             reasons.append("数值为空或不是可读数字")
         if selected["unit"] is None:
             reasons.append("单位未知")
         reason = "；".join(dict.fromkeys(reasons))
         complete = complete and not reason
-        rows.append({"category": category, "series": series, "value": raw if _number(raw) is not None else None, "numeric_value": _number(raw),
+        rows.append({"category": category, "series": series, "value": raw if number is not None else None, "numeric_value": number,
                      "raw_value": raw, "unit": selected["unit"], "source_file": info["source_name"],
                      "source_row": row_num, "source_column": selected["value_col"],
                      "source_column_name": selected["headers"]["value"],
@@ -221,7 +224,7 @@ def extract_standard_rows(blob, candidate, source_name="source.csv", info=None):
 
 def standard_csv(rows):
     out = io.StringIO(newline="")
-    columns = ("category", "series", "value", "raw_value", "unit", "source_file", "source_row",
+    columns = ("category", "series", "value", "raw_value", "numeric_value", "unit", "source_file", "source_row",
                "source_column", "source_column_name", "category_column", "category_column_name",
                "series_column", "series_column_name", "status", "reason")
     writer = csv.DictWriter(out, fieldnames=columns, extrasaction="ignore")

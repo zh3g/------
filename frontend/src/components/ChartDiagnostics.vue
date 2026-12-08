@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { sourceCellLabel } from '../views/chartUploadRegionFlow.js'
 
 const props = defineProps({ result: { type: Object, required: true } })
 const swap = computed(() => props.result.diagnostics.group_swap)
@@ -12,6 +13,9 @@ const display = n => typeof n === 'number' && Number.isFinite(n) ? Number(n.toPr
 const marks = computed(() => (props.result.chart_rows || []).filter(row =>
   [row.position?.x, row.position?.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)))
 const yTicks = computed(() => {
+  const axisIds = new Set((props.result.chart_rows || []).map(row => row.axis?.axis_id || 'main'))
+  const observedAxes = props.result.chart?.observation?.y_axes || {}
+  if (axisIds.size > 1 || Object.keys(observedAxes).length > 1) return []
   const axis = props.result.chart_rows?.find(row => row.axis?.value_axis === 'y' && row.axis.ticks?.length)?.axis
   return (axis?.ticks || []).filter(tick => Number.isFinite(tick.coordinate) && tick.coordinate >= 0 && tick.coordinate <= 1)
 })
@@ -23,7 +27,7 @@ const plots = computed(() => {
     const unit = row.unit || ''
     if (!groups.has(unit)) groups.set(unit, [])
     groups.get(unit).push({ label: [row.category, row.series].filter(v => v != null && v !== '').join(' · '),
-      value, cell: [row.source_sheet, row.source_cell].filter(Boolean).join('!') })
+      value, cell: sourceCellLabel(row) })
   }
   return Array.from(groups, ([unit, rows]) => {
     const min = rows.reduce((v, r) => Math.min(v, r.value), 0)
@@ -49,7 +53,7 @@ const plots = computed(() => {
         <summary>逐点对照证据</summary>
         <div class="scroll"><table><thead><tr><th>类别 / 源表系列</th><th>标准值 / 来源单元格</th><th>原图例读数</th><th>交换后读数</th></tr></thead>
           <tbody><tr v-for="(point, i) in pair.evidence" :key="i">
-            <td>{{ point.category }} / {{ point.original.excel_series }}</td><td>{{ display(point.original.expected) }} {{ point.original.unit }} {{ [point.source_sheet, point.source_cell].filter(Boolean).join('!') }}</td>
+            <td>{{ point.category }} / {{ point.original.excel_series }}</td><td>{{ display(point.original.expected) }} {{ point.original.unit }} {{ sourceCellLabel(point) }}</td>
             <td>{{ point.original.chart_series }} · {{ display(point.original.actual) }} · {{ point.original.finding }}</td>
             <td>{{ point.swapped.chart_series }} · {{ display(point.swapped.actual) }} · {{ point.swapped.finding }}</td>
           </tr></tbody></table></div>

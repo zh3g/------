@@ -146,6 +146,8 @@ def test_single_series_regions_to_dual_csv_with_late_inline_headers(monkeypatch)
     assert result["status"] == "ready"
     chart = list(csv.DictReader(io.StringIO(result["chart_csv"])))
     excel = list(csv.DictReader(io.StringIO(result["excel_csv"])))
+    assert [row["confidence_level"] for row in chart] == ["high", "high"]
+    assert all(row["confidence"] == "" for row in chart)
     assert [float(row["chart_value"]) for row in chart] == pytest.approx([12, 28], abs=.4)
     assert [(row["source_cell"], float(row["value"])) for row in excel] == [("C18", 12), ("C19", 28)]
     assert [r["comparison_status"] for r in result["comparison"]] == ["matched", "matched"]

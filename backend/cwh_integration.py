@@ -115,7 +115,7 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
                      'value_axis_title': axis_title, 'category': category, 'series': series,
                      'model_series': series, 'chart_value': value, 'value_source': method,
                      'unit': row['unit'], 'image_unit': row['unit'], 'position': position, 'axis': axis,
-                     'confidence': confidence, 'status': state, 'reason': reason})
+                     'confidence': confidence, 'confidence_level': row.get('confidence'), 'status': state, 'reason': reason})
         readings.append({'chart_title': title, 'chart_type': kind, 'value_axis_title': axis_title,
                          'series': series, 'unit': row['unit']})
     return rows, readings, observation

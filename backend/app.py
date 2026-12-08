@@ -1504,6 +1504,12 @@ def _register_routes(app):
             app.logger.exception("chart upload selected-crop analyze failed")
             return _error("子图裁剪或读图/读表失败：%s" % type(exc).__name__, 422)
 
+    def whole_chart_input(working_copy, original_sha256):
+        from io import BytesIO
+        scratch = BytesIO()
+        working_copy.convert("RGB").save(scratch, format="PNG")
+        return scratch.getvalue(), "image-" + original_sha256[:24]
+
     @app.post("/api/chart-upload/analyze")
     def chart_upload_analyze():
         """AI proposes XLSX coordinates; Python reads all standard values."""
@@ -1522,16 +1528,11 @@ def _register_routes(app):
         try:
             asset = _prepare_chart_image(image.read(), _safe_name(image.filename, "figure.png"))
             metadata = _asset_metadata(asset)
-            # Serialize a fresh working copy in memory for analysis. Transformations
-            # stay isolated from original_bytes and the immutable saved original.
-            from io import BytesIO
-            working = asset.create_working_copy().convert("RGB")
-            scratch = BytesIO()
-            working.save(scratch, format="PNG")
-            chart_id = "image-" + str(metadata["sha256"])[:24]
+            with asset.create_working_copy() as working:
+                image_bytes, chart_id = whole_chart_input(working, metadata["sha256"])
             source_blob = source.read() if source and source.filename else None
             source_name = _safe_name(source.filename, "source.csv") if source_blob is not None else None
-            result = analyze_structured(scratch.getvalue(), source_blob,
+            result = analyze_structured(image_bytes, source_blob,
                                         request.form.get("provider_id") or None,
                                         chart_id=chart_id, **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
             if isinstance(result.get("chart", {}).get("image_input"), dict):
@@ -1570,7 +1571,18 @@ def _register_routes(app):
         except json.JSONDecodeError:
             return _error("candidate 不是合法 JSON")
         try:
-            return jsonify(analyze_structured(image.read(), source.read(), request.form.get("provider_id"), candidate,
+            snapshot = request.form.get("chart_snapshot")
+            if snapshot:
+                import hashlib
+                from io import BytesIO
+                from PIL import Image
+                original = image.read()
+                with Image.open(BytesIO(original)) as working:
+                    image_bytes, chart_id = whole_chart_input(working, hashlib.sha256(original).hexdigest())
+            else:
+                image_bytes, chart_id = image.read(), None
+            return jsonify(analyze_structured(image_bytes, source.read(), request.form.get("provider_id"), candidate,
+                                             chart_id=chart_id, chart_snapshot=snapshot,
                                              source_name=_safe_name(source.filename, "source.csv")))
         except VLMChartReaderError as exc:
             status = 503 if exc.code in {"missing_api_key", "provider_unavailable", "model_unavailable", "quota_exceeded"} else 422

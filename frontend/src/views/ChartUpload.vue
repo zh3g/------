@@ -5,7 +5,7 @@ import ChartDiagnostics from '../components/ChartDiagnostics.vue'
 import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
 import { sha256Hex } from '../utils/sha256.js'
 import { defaultProviderId, providers, loadProviders } from '../store'
-import { continueSingleImageCandidate } from './chartUploadRegionFlow.js'
+import { chartReadStatus, comparisonReason, continueSingleImageCandidate, sourceCellLabel } from './chartUploadRegionFlow.js'
 import { historyFile, saveHistoryRecord } from '../historyStore.js'
 
 const props = defineProps({ initialFiles: { type: Object, default: null }, historyRecord: { type: Object, default: null }, embedded: { type: Boolean, default: false } })
@@ -66,7 +66,7 @@ function restorePanel(key, mode) {
   lineSheet.value = record.lineSheet || ''
   const detectedTypes = selectedChartRegion.value?.candidate.chart_types || []
   chartType.value = record.chartType || (mode === 'line' ? 'line' :
-    detectedTypes.map(type => type === 'grouped_bar' ? 'bar' : type)
+    detectedTypes.map(type => ['grouped_bar', 'stacked_bar'].includes(type) ? 'bar' : type)
       .find(type => ['bar', 'line', 'pie', 'scatter'].includes(type)) || 'scatter')
   lineError.value = ''
   scatterPage.value = 0
@@ -79,6 +79,26 @@ function restorePanel(key, mode) {
 
 function stopRun() {
   if (runController) runController.abort()
+}
+function startChartRequest() {
+  stopRun()
+  const controller = new AbortController()
+  runController = controller
+  emit('running-change', true)
+  return controller
+}
+function requireCurrentRequest(controller) {
+  if (disposed || runController !== controller || controller.signal.aborted)
+    throw new DOMException('已停止', 'AbortError')
+}
+function finishChartRequest(controller) {
+  if (runController !== controller || disposed) return
+  runController = null
+  loading.value = false
+  regionLoading.value = false
+  pendingOperation.value = ''
+  emit('running-change', false)
+  persistHistory()
 }
 function newHistoryId() {
   return `image-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}`
@@ -191,13 +211,15 @@ const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
 watch([lineResult, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
-  generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed], () => {
+  generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed, pieProposal, pieRuleText, pieComparison], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
   saveOptionsTimer = setTimeout(() => { snapshotPanel(); persistHistory() }, 700)
 }, { deep: true })
 onBeforeUnmount(() => {
   clearTimeout(saveOptionsTimer)
+  snapshotPanel()
+  persistHistory()
   disposed = true
   stopRun()
   emit('running-change', false)
@@ -233,7 +255,7 @@ const providerId = computed(() => {
 })
 const provider = computed(() => providers.value.find(p => p.id === providerId.value))
 const workbookSelected = computed(() => /\.(xlsx|xlsm)$/i.test(source.value?.name || ''))
-const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value)
+const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value || pieBusy.value)
 const validGeneralNumbers = computed(() => Number.isInteger(generalHeader.value) && generalHeader.value > 0
   && Number.isFinite(generalTolerance.value) && generalTolerance.value >= 0)
 
@@ -342,35 +364,7 @@ function pick(e, key) {
 }
 
 async function findRegions() {
-  if (!regionFile.value) {
-    regionError.value = '请先在上方选择 PNG/JPEG 图片'
-    return
-  }
-  restorePanel(null)
-  recoveryNotice.value = ''; interruptedRequest.value = false
-  panelCache.value = {}
-  lineRequestId++; lineBusy.value = false; lineResult.value = null; lineError.value = ''
-  regionLoading.value = true; regionError.value = ''; regionResult.value = null
-  scatterRequestId++; scatterBusy.value = false
-  scatterRules.value = null; scatterResult.value = null; scatterError.value = ''
-  selectedRegion.value = null; selectedChartRegion.value = null; cropPathCopyState.value = {}; result.value = null; error.value = ''
-  pendingOperation.value = '定位候选'
-  try {
-    await persistHistory()
-    const form = new FormData()
-    form.append('file', regionFile.value)
-    if (source.value) form.append('source', source.value)
-    const detection = await postForm('/regions', form)
-    regionResult.value = detection
-    selectRecommended(detection)
-    await continueSingleImageCandidate(detection, readRegion)
-  } catch (e) {
-    regionError.value = e.message || '候选区域生成失败'
-  } finally {
-    pendingOperation.value = ''
-    regionLoading.value = false
-    persistHistory()
-  }
+  return run(true)
 }
 
 async function postForm(path, form, signal) {
@@ -386,7 +380,7 @@ async function postForm(path, form, signal) {
   return body
 }
 
-async function run() {
+async function run(locating = false) {
   if (!image.value) {
     error.value = '请先选择图表图片（PNG/JPEG）'
     return
@@ -400,35 +394,33 @@ async function run() {
   scatterRequestId++; scatterBusy.value = false
   lineRequestId++; lineBusy.value = false; lineResult.value = null; lineError.value = ''
   scatterRules.value = null; scatterResult.value = null; scatterError.value = ''
-  loading.value = true; error.value = ''; regionError.value = ''; result.value = null
+  loading.value = locating !== true; regionLoading.value = locating === true
+  error.value = ''; regionError.value = ''; result.value = null
   regionResult.value = null; selectedRegion.value = null; selectedChartRegion.value = null
-  pendingOperation.value = '识别图表结构'
-  const controller = new AbortController()
-  runController = controller
-  emit('running-change', true)
+  cropPathCopyState.value = {}
+  pendingOperation.value = locating === true ? '定位候选' : '识别图表结构'
+  const controller = startChartRequest()
   try {
     await persistHistory()
-    if (controller.signal.aborted) throw new DOMException('已停止', 'AbortError')
+    requireCurrentRequest(controller)
     const form = new FormData()
     form.append('file', image.value)
     if (source.value) form.append('source', source.value)
     const detection = await postForm('/regions', form, controller.signal)
+    requireCurrentRequest(controller)
     regionResult.value = detection
     selectRecommended(detection)
-    const continuation = continueSingleImageCandidate(detection, (candidate, page) => readRegion(candidate, page, controller.signal))
+    const continuation = continueSingleImageCandidate(detection, (candidate, page) => readRegion(candidate, page, controller))
     if (continuation) await continuation
   } catch (e) {
-    regionError.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '图像结构判断失败')
+    if (runController === controller && !disposed) regionError.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '图像结构判断失败')
   } finally {
-    if (runController === controller) runController = null
-    if (!disposed) emit('running-change', false)
-    pendingOperation.value = ''
-    loading.value = false
-    persistHistory()
+    finishChartRequest(controller)
   }
 }
 
 async function confirmCandidate(candidate) {
+  const controller = startChartRequest()
   loading.value = true; error.value = ''
   pendingOperation.value = '读取已选标准表候选'
   try {
@@ -452,18 +444,15 @@ async function confirmCandidate(candidate) {
     }))
     form.append('source_candidate', JSON.stringify(coordinates))
     if (result.value?.chart_snapshot) form.append('chart_snapshot', result.value.chart_snapshot)
-    result.value = await postForm('/regions/analyze', form)
+    const response = await postForm('/regions/analyze', form, controller.signal)
+    requireCurrentRequest(controller)
+    result.value = response
     snapshotPanel()
-    if (result.value?.status && result.value.status !== 'awaiting_selection') {
-      const cacheKey = await resultCacheKey(selected.candidate, selected.page)
-      await saveCachedResult(cacheKey)
-    }
+    // Manual source choices live only in this panel's history.
   } catch (e) {
-    error.value = e.message || '候选确认失败'
+    if (runController === controller && !disposed) error.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '候选确认失败')
   } finally {
-    pendingOperation.value = ''
-    loading.value = false
-    persistHistory()
+    finishChartRequest(controller)
   }
 }
 
@@ -540,33 +529,57 @@ async function digest(blob) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
 async function resultCacheKey(candidate, page) {
-  const sourceCandidate = null // Preserve the identity of existing base cache keys.
-  const identity = JSON.stringify({ readerVersion: 2, image: await digest(regionFile.value), source: source.value ? await digest(source.value) : null, sourceName: source.value?.name, providerId: providerId.value, model: provider.value?.model, sourceCandidate, page: page.page, id: candidate.id, box: candidate.box, flags: candidate.review_flags, review: candidate.review_required, siblings: page.candidates.map(c => [c.id, c.box]) })
+  const enhancement = candidate.enhancement
+  const identity = JSON.stringify({
+    readerVersion: 3, imageName: regionFile.value.name, image: await digest(regionFile.value),
+    source: source.value ? await digest(source.value) : null, sourceName: source.value?.name,
+    enhancementEnabled: enhancement?.enabled, readerInputHash: enhancement?.output_sha256,
+    providerId: providerId.value, model: provider.value?.model, page: page.page,
+    id: candidate.id, box: candidate.box, flags: candidate.review_flags, review: candidate.review_required,
+    siblings: page.candidates.map(c => [c.id, c.box]),
+  })
   return digest(new Blob([identity]))
 }
 
-async function saveCachedResult(cacheKey) {
-  const saved = await fetch('/api/chart-result-cache/' + cacheKey, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: result.value }) })
-  if (!saved.ok) recoveryNotice.value = '识图已完成，但结果未能保存到缓存。'
+async function updateCachedResult(cacheKey, value, signal) {
+  try {
+    const response = await fetch('/api/chart-result-cache/' + cacheKey, value ? {
+      method: 'PUT', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ result: value }),
+    } : { method: 'DELETE', signal })
+    if (!response.ok) throw new Error('缓存保存失败')
+  } catch (e) {
+    if (!signal.aborted && !disposed) recoveryNotice.value = '子图缓存更新失败；本次结果可在历史记录中查看。'
+  }
 }
 
-async function readRegion(candidate, page, signal, force = false) {
+async function readRegion(candidate, page, parentController, force = false) {
   if (!regionFile.value) {
     regionError.value = '请重新选择原始图片后读取子图'
     return
   }
   selectPanel(candidate, page, 'structured')
-  if (!force && result.value?.status && result.value.status !== 'awaiting_selection') { snapshotPanel(); await persistHistory(); return }
+  const awaitingSelection = result.value?.status === 'awaiting_selection'
+  if (!force && result.value?.status && !awaitingSelection) { snapshotPanel(); await persistHistory(); return }
+  const controller = parentController || startChartRequest()
+  const signal = controller.signal
   loading.value = true; error.value = ''; regionError.value = ''
   pendingOperation.value = '读取所选图表'
   try {
     await persistHistory()
     const cacheKey = await resultCacheKey(candidate, page)
-    if (!force) {
-      const cachedResponse = await fetch('/api/chart-result-cache/' + cacheKey, { signal })
-      if (!cachedResponse.ok) throw new Error('读取子图缓存失败，请检查服务是否已更新')
-      const cached = await cachedResponse.json()
-      if (cached.found && cached.result?.status !== 'awaiting_selection') { result.value = cached.result; snapshotPanel(); return }
+    requireCurrentRequest(controller)
+    if (!force && !awaitingSelection) {
+      let cached
+      try {
+        const response = await fetch('/api/chart-result-cache/' + cacheKey, { signal })
+        if (response.ok) cached = await response.json()
+      } catch (e) {
+        if (signal.aborted) throw e
+      }
+      requireCurrentRequest(controller)
+      if (cached?.found && cached.result?.status && cached.result.status !== 'awaiting_selection') {
+        result.value = cached.result; snapshotPanel(); return
+      }
     }
     const form = new FormData()
     form.append('file', regionFile.value)
@@ -580,15 +593,17 @@ async function readRegion(candidate, page, signal, force = false) {
       review_required: Boolean(candidate.review_required),
       sibling_boxes,
     }))
-    result.value = await postForm('/regions/analyze', form, signal)
+    const response = await postForm('/regions/analyze', form, signal)
+    requireCurrentRequest(controller)
+    result.value = response
     snapshotPanel()
-    if (result.value?.status && result.value.status !== 'awaiting_selection') await saveCachedResult(cacheKey)
+    if (response.status === 'awaiting_selection') {
+      if (force) await updateCachedResult(cacheKey, null, signal)
+    } else if (response.status) await updateCachedResult(cacheKey, response, signal)
   } catch (e) {
-    error.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '子图读取失败')
+    if (runController === controller && !disposed) error.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '子图读取失败')
   } finally {
-    pendingOperation.value = ''
-    loading.value = false
-    persistHistory()
+    if (!parentController) finishChartRequest(controller)
   }
 }
 
@@ -831,7 +846,7 @@ function sourceLocation(row) {
     return `${filename} / 第 ${row.source_row} 条记录 · 第 ${row.source_column} 列（${row.source_column_name || ''}）`
   }
   if (!row?.source_sheet || !row?.source_cell) return '—'
-  return row.source_cell.startsWith(row.source_sheet + '!') ? row.source_cell : `${row.source_sheet}!${row.source_cell}`
+  return sourceCellLabel(row)
 }
 function geometryText(position, axis) {
   const parts = []
@@ -963,8 +978,8 @@ function geometryText(position, axis) {
               <div class="candidate-actions">
                 <button class="ghost" :disabled="busy" @click="readGeneral(selectedChartRegion.candidate, selectedChartRegion.page)">通用读图 CSV</button>
                 <button class="ghost" :disabled="busy" @click="readGeneral(selectedChartRegion.candidate, selectedChartRegion.page, true)">重新通用读图</button>
-                <button class="ghost" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page)">读取此候选</button>
-                <button class="ghost" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, true)">重新读取候选</button>
+                <button v-if="chartType === 'bar'" class="ghost" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page)">读取此候选</button>
+                <button v-if="chartType === 'bar'" class="ghost" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, true)">重新读取候选</button>
               </div>
             </details>
           </template>
@@ -1221,9 +1236,9 @@ function geometryText(position, axis) {
             <thead><tr><th>图表</th><th>类别</th><th>系列</th><th>图读值</th><th>单位</th><th>位置 / 轴刻度</th><th>读取方式</th><th>置信度</th><th>读图状态</th><th>标准值</th><th>标准来源</th><th>绝对误差</th><th>相对误差</th><th>状态</th><th>原因</th></tr></thead>
             <tbody><tr v-for="(r, i) in result.comparison" :key="i" :class="r.comparison_status">
               <td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td>
-              <td>{{ r.chart_unit || r.unit || '—' }}</td><td>{{ geometryText(r.chart_position ?? r.position, r.chart_axis ?? r.axis) }}</td><td>{{ readingMethodText(r.chart_value_source || r.value_source) }}</td><td>{{ confidenceText(r.chart_confidence ?? r.confidence) }}</td><td>{{ statusText(r.chart_read_status || r.status) }}</td>
+              <td>{{ r.chart_unit || r.unit || '—' }}</td><td>{{ geometryText(r.chart_position ?? r.position, r.chart_axis ?? r.axis) }}</td><td>{{ readingMethodText(r.chart_value_source || r.value_source) }}</td><td>{{ r.confidence_level || confidenceText(r.chart_confidence ?? r.confidence) }}</td><td>{{ statusText(chartReadStatus(r)) }}</td>
               <td class="mono">{{ fmt(r.value ?? r.source_value) }}</td><td class="mono">{{ sourceLocation(r) }}</td><td class="mono">{{ fmt(r.absolute_error) }}</td>
-              <td class="mono">{{ r.relative_error == null ? '—' : (r.relative_error * 100).toFixed(2) + '%' }}</td><td>{{ statusText(r.comparison_status) }}</td><td class="reason"><span v-if="r.chart_read_reason">读图：{{ r.chart_read_reason }}</span><span v-if="r.comparison_reason">{{ r.chart_read_reason ? '；' : '' }}对照：{{ r.comparison_reason }}</span><span v-if="!r.chart_read_reason && !r.comparison_reason">{{ r.reason || '—' }}</span></td>
+              <td class="mono">{{ r.relative_error == null ? '—' : (r.relative_error * 100).toFixed(2) + '%' }}</td><td>{{ statusText(r.comparison_status) }}</td><td class="reason">{{ comparisonReason(r) }}</td>
             </tr></tbody>
           </table></div>
         </section>
@@ -1232,7 +1247,7 @@ function geometryText(position, axis) {
       <section class="card" v-else-if="result.chart_rows?.length">
         <h2>{{ result.status === 'image_only' ? '图读结果（无标准源表；不进行准确率比较）' : '图读结果（尚未确认源表区域）' }}</h2>
         <div class="table-wrap"><table><thead><tr><th>图表</th><th>类别</th><th>系列</th><th>图读值</th><th>单位</th><th>位置 / 轴刻度</th><th>读取方式</th><th>置信度</th><th>状态</th><th>说明</th></tr></thead>
-          <tbody><tr v-for="r in result.chart_rows" :key="r.index"><td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td><td>{{ r.unit || '—' }}</td><td>{{ geometryText(r.position, r.axis) }}</td><td>{{ readingMethodText(r.value_source) }}</td><td>{{ confidenceText(r.confidence) }}</td><td>{{ statusText(r.status) }}</td><td>{{ r.reason || '—' }}</td></tr></tbody>
+          <tbody><tr v-for="r in result.chart_rows" :key="r.index"><td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td><td>{{ r.unit || '—' }}</td><td>{{ geometryText(r.position, r.axis) }}</td><td>{{ readingMethodText(r.value_source) }}</td><td>{{ r.confidence_level || confidenceText(r.confidence) }}</td><td>{{ statusText(r.status) }}</td><td>{{ r.reason || '—' }}</td></tr></tbody>
         </table></div>
       </section>
     </template>

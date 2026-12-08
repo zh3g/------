@@ -63,12 +63,12 @@ def _has_proportion_evidence(text):
 def _normalized_chart_unit(unit, axis_title):
     """Normalize only explicit axis semantics; never infer general units."""
     raw = str(unit or "").strip()
-    if _has_ratio_evidence(axis_title) and (not raw or _has_ratio_evidence(raw)):
+    if _has_ratio_evidence(axis_title) and (not raw or bar_tolerance.unit_key(raw) == "ratio"):
         return "ratio"
-    if _has_percent_evidence(axis_title) and (not raw or _has_percent_evidence(raw)):
+    if _has_percent_evidence(axis_title) and (not raw or bar_tolerance.unit_key(raw) == "%"):
         return "%"
     if _has_proportion_evidence(axis_title) and (
-            not raw or _has_proportion_evidence(raw) or raw.casefold() in {"unitless", "dimensionless", "无量纲"}):
+            not raw or raw.casefold() in {"proportion", "占比", "比例", "unitless", "dimensionless", "无量纲"}):
         return "proportion"
     return raw
 
@@ -86,7 +86,7 @@ def _numeric_category_key(value):
 
 def _label_match(text, label):
     """STRICT equality of normalized labels. No substring (Control != TreatedControl)."""
-    a, b = _norm(text), _norm(label)
+    a, b = bar_tolerance.label_key(text), bar_tolerance.label_key(label)
     return bool(a) and bool(b) and a == b
 
 
@@ -264,7 +264,7 @@ def _unit_conflict(img_unit, src_unit):
     """Require exact normalized unit agreement; conversions are not inferred."""
     if not img_unit or not src_unit:
         return None  # evidence lacking is reported separately
-    if _norm(img_unit) != _norm(src_unit):
+    if bar_tolerance.unit_key(img_unit) != bar_tolerance.unit_key(src_unit):
         return "单位不一致（未执行单位换算）：图=%s；源表=%s" % (img_unit, src_unit)
     return None
 
@@ -419,7 +419,7 @@ def analyze(image_bytes, xlsx_bytes=None):
                 rel = abs_err / abs(src_value) if abs(src_value) > 1e-12 else math.inf
                 rec["absolute_error"] = round(abs_err, 4)
                 rec["relative_error"] = None if math.isinf(rel) else round(rel, 6)
-                rec["within_5_percent"] = bool(abs_err <= ABS5 if abs(src_value) < NEAR_ZERO else rel <= REL5)
+                rec["within_5_percent"] = bar_tolerance.within_limit(abs_err, ABS5 if abs(src_value) < NEAR_ZERO else abs(src_value) * REL5)
                 rec["status"] = "matched"
             elif rejected:
                 rec["reason"] = "；".join(dict.fromkeys(c[2] for c in rejected if c[2]))
@@ -573,32 +573,14 @@ def _candidate_preview(blob, candidate, sheets):
             "range_note": "已由 Python 从原工作簿读取；公式缓存缺失/空值会保留为待复核"}
 
 
-def _signed_label(text):
-    return re.sub(r"[^a-z0-9\u4e00-\u9fff+-]", "", str(text or "").lower().replace("−", "-"))
-
-
-def _comparison_key_text(declared, ready):
-    """Only distinguish signs when two source keys would otherwise collapse."""
-    if declared:
-        return lambda text: str(text or "").strip()
-    seen = {}
-    for row in ready:
-        category, series = row["category"], row["series"]
-        key = (_norm(category), _norm(series))
-        signed = (_signed_label(category), _signed_label(series))
-        if seen.setdefault(key, signed) != signed:
-            return _signed_label
-    return _norm
-
-
-def _single_series_alignment_evidence(chart_rows, standard_rows, candidate, key_text=_norm):
+def _single_series_alignment_evidence(chart_rows, standard_rows, candidate, key_text=bar_tolerance.label_key):
     """Return auditable evidence for a structural one-series fallback, else None."""
     if not chart_rows or not standard_rows:
         return None
     if any(row.get("series") != "单系列" for row in chart_rows):
         return None
     chart_categories = [key_text(row.get("category")) for row in chart_rows]
-    if (not all(chart_categories) or len(set(chart_categories)) != len(chart_categories)
+    if (not all(chart_categories)
             or not all(key_text(row.get("category")) for row in standard_rows)):
         return None
 
@@ -622,7 +604,7 @@ def _single_series_alignment_evidence(chart_rows, standard_rows, candidate, key_
         structure = "标准候选无 series_col/value_cols（单值列结构）"
     return {
         "basis": "single_series_structure",
-        "evidence": "图像模型明确标记单系列；%s；图中类别唯一，源表按行检查重复键" % structure,
+        "evidence": "图像模型明确标记单系列；%s；按类别分别检查两侧键的唯一性" % structure,
     }
 
 
@@ -650,7 +632,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
     # Declarative rules have already mapped both labels. Preserve signs such as CyA + / CyA -.
     declared = bool(candidate.get("groups") or candidate.get("category_aliases") or candidate.get("series_aliases"))
     ready = [r for r in standard_rows if r["status"] == "ready"]
-    key_text = _comparison_key_text(declared, ready)
+    key_text = (lambda label: str(label or "").strip()) if declared else bar_tolerance.label_key
     keys = [(key_text(r["category"]), key_text(r["series"])) for r in ready]
     key_counts = Counter(keys)
     unique_keys = all(count == 1 for count in key_counts.values())
@@ -741,6 +723,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                 row["chart_value_source"] = chart.get("value_source")
                 row["chart_unit"] = chart.get("unit")
                 row["chart_confidence"] = chart.get("confidence")
+                row["confidence_level"] = chart.get("confidence_level")
                 row["chart_position"] = chart.get("position")
                 row["chart_axis"] = chart.get("axis")
                 row["chart_read_status"] = chart.get("status")
@@ -778,14 +761,14 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                         metric_complete = False
                         row["comparison_status"] = "review"
                         row["comparison_reason"] = "dimensionless ratio 标准化证据不完整：图轴与源表数值表头/单位必须双方明确含 ratio"
-                    elif axis_ratio and source_ratio and (_norm(chart_unit) != "ratio" or _norm(source_unit) != "ratio"):
+                    elif axis_ratio and source_ratio and (bar_tolerance.unit_key(chart_unit) != "ratio" or bar_tolerance.unit_key(source_unit) != "ratio"):
                         metric_complete = False
                         row["comparison_reason"] = "ratio 双边证据成立但单位字段未规范化为 ratio，保留复核"
                     elif not chart_unit or not source_unit:
                         metric_complete = False
                         row["comparison_status"] = "review"
                         row["comparison_reason"] = "该数据点缺少明确图表/标准表单位证据"
-                    elif _norm(chart_unit) != _norm(source_unit):
+                    elif bar_tolerance.unit_key(chart_unit) != bar_tolerance.unit_key(source_unit):
                         metric_complete = False
                         row["comparison_status"] = "review"
                         row["comparison_reason"] = "该数据点图表单位与标准表单位不一致，禁止直接比较"
@@ -802,7 +785,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                             row["comparison_reason"] = "纵轴刻度无法线性标定，待复核"
                         else:
                             row["tolerance"] = rule
-                            within = error <= rule["absolute_limit"]
+                            within = bar_tolerance.within_limit(error, rule["absolute_limit"])
                             hits += int(within)
                             row["comparison_status"] = "matched" if within else "different"
                             alignment = ("按明确单系列结构一对一对齐（非系列字符串等价）" if series_match_basis == "single_series_structure"
@@ -832,7 +815,7 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
     ) and (not unit or _has_ratio_evidence(unit)))
     if ratio_bilateral:
         image_unit, unit = "ratio", "ratio"
-    unit_conflict = bool(image_unit and unit and _norm(image_unit) != _norm(unit))
+    unit_conflict = bool(image_unit and unit and bar_tolerance.unit_key(image_unit) != bar_tolerance.unit_key(unit))
     unit_missing = not image_unit or not unit
     if unit_conflict or unit_missing or series_ambiguous:
         metric_complete = False
@@ -1123,7 +1106,7 @@ def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None
         comparison_rows = [dict(row, value=row.get("numeric_value")) for row in standard_rows]
         comparison, metric = _compare_rows(chart_rows, comparison_rows, candidate,
                                            range_complete, review_reason, selected_by)
-        return {"status": "ready" if range_complete else "review",
+        return {"status": "ready" if metric["state"] == "complete" else "review", "source_range_complete": range_complete,
                 "intermediate_json": _intermediate_json(chart_info, chart_rows, candidate=candidate),
                 "chart": chart_info, "chart_rows": chart_rows,
                 "candidate": candidate, "candidates": [], "candidate_count": 1,
@@ -1153,7 +1136,7 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
                 "intermediate_json": _intermediate_json(chart_info, chart_rows),
                 "chart": chart_info, "chart_rows": chart_rows, "chart_csv": chart_data_csv(chart_rows),
                 "standard_rows": [], "standard_csv": None, "excel_csv": None,
-                "candidates": [], "candidate_count": 0, "candidate_ranges": ranges,
+                "candidates": [], "candidate_count": 0, "candidate_ranges": ranges, "review_reason": str(exc),
                 "comparison": [], "diagnostics": diagnose(chart_info, chart_rows, []),
                 "metric": {"state": "review", "name": "待复核", "value": None, "numerator": 0, "denominator": 0,
                            "display": "请选择工作表和区间", "note": str(exc)}, "selection_source": None}
@@ -1164,7 +1147,7 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
     review_reason = None
     if candidate is not None:
         sheets = workbook_candidates.inspect_workbook(xlsx_bytes)
-        candidate = workbook_candidates.validate_candidate(candidate, sheets, blob=xlsx_bytes)
+        candidate = workbook_candidates.validate_candidate(candidate, sheets, allow_internal=True, blob=xlsx_bytes)
         selected_by = "用户确认候选"
     else:
         # Python opens the workbook after image reading; AI sees only masked
@@ -1179,19 +1162,22 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
             chart_title=title,
             value_axis_title=chart_info["value_axis_title"],
             chart_series=chart_info["chart_legend_series"],
-            chart_types=chart_info["chart_types"])
+            chart_types=chart_info["chart_types"],
+            chart_keys=[(r["category"], r["series"]) for r in chart_rows])
         if len(candidates) > 1 or review_reason:
             options = [_candidate_preview(xlsx_bytes, c, sheets) for c in candidates]
+            ranges = [{"sheet": sheet["sheet"], "range": address} for sheet in sheets
+                      for address in sheet.get("bar_structure", {}).get("numeric_ranges", [])] if not options else []
             return {"status": "awaiting_selection", "chart_snapshot": selection_token(), "chart": chart_info, "diagnostics": diagnose(chart_info, chart_rows, []),
                     "intermediate_json": _intermediate_json(chart_info, chart_rows, options=options),
-                    "chart_rows": chart_rows, "candidates": options,
-                    "candidate_count": len(options), "standard_rows": [],
+                    "chart_rows": chart_rows, "candidates": options, "review_reason": review_reason,
+                    "candidate_ranges": ranges, "candidate_count": len(options), "standard_rows": [],
                     "standard_csv": None, "chart_csv": chart_data_csv(chart_rows),
                     "comparison": [], "metric": {
                         "state": "review", "name": "待复核", "numerator": 0,
                         "denominator": 0, "value": None,
                         "display": ("请选择一个候选区域" if len(options) > 1
-                                    else "请确认唯一候选区域"),
+                                    else "请确认唯一候选区域" if options else "请核对源表区域与提取规则"),
                         "note": review_reason or "多个候选结构，未选定前不生成标准结果。"},
                     "selection_source": None}
         candidate = candidates[0]
@@ -1202,12 +1188,15 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
 
 def _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, review_reason, selected_by):
     from . import workbook_candidates
+    workbook_candidates.validate_group_coverage(candidate, [(r["category"], r["series"]) for r in chart_rows])
     candidate, standard_rows, range_complete = workbook_candidates.extract_standard_rows(
         xlsx_bytes, candidate, sheets)
+    if not candidate.get("unit") and standard_rows and all(r.get("unit") == "%" for r in standard_rows):
+        candidate = {**candidate, "unit": "%"}
     comparison, metric = _compare_rows(chart_rows, standard_rows, candidate,
                                        range_complete, review_reason, selected_by)
     excel_csv = workbook_candidates.standard_csv(standard_rows)
-    return {"status": "ready" if range_complete else "review",
+    return {"status": "ready" if metric["state"] == "complete" else "review", "source_range_complete": range_complete,
             "intermediate_json": _intermediate_json(chart_info, chart_rows, candidate=candidate),
             "chart": chart_info, "chart_rows": chart_rows,
             "candidate": candidate, "candidates": [], "candidate_count": 1,
@@ -1226,7 +1215,7 @@ def chart_data_csv(rows):
     out = _io.StringIO(newline="")
     writer = csv.writer(out)
     columns = ("index", "chart_id", "chart_title", "chart_type", "category", "series", "chart_value",
-               "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "status", "reason")
+               "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "status", "reason", "confidence_level")
     writer.writerow(columns)
     for row in rows:
         values = []

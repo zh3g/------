@@ -381,7 +381,8 @@ def test_vlm_gets_only_canonical_image_and_runs_before_workbook_inspection():
         events.append("xlsx")
         return original_inspect(blob)
 
-    def propose(blob, labels, unit, provider_id, *, chart_title, chart_series, chart_types, value_axis_title):
+    def propose(blob, labels, unit, provider_id, *, chart_title, chart_series, chart_types, value_axis_title, chart_keys):
+        assert chart_keys == list(zip(labels, [chart_series[0]] * len(labels)))
         events.append("xlsx-proposal")
         captured.update(chart_title=chart_title, chart_series=chart_series,
                         chart_types=chart_types, labels=labels, unit=unit,

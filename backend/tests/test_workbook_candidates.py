@@ -524,11 +524,10 @@ def test_provider_quota_error_is_returned_without_secret_material():
 def test_duplicate_standard_category_series_is_not_reused_for_scoring():
     blob = make_xlsx([("Data", [["Category", "Value"], ["A", 10], ["A", 11], ["B", 20]])])
     result = run_with_ai(blob, [proposal(start=2, end=4)], labels=["A", "B"], values=[10, 20])
-    duplicates = [r for r in result["comparison"]
-                  if r["category"] == "A" and r.get("source_cell")]
-    assert len(duplicates) == 2
-    assert all(r["comparison_status"] == "review" for r in duplicates)
-    assert all("重复" in r["comparison_reason"] for r in duplicates)
+    assert result["status"] == "awaiting_selection"
+    assert "重复" in result["review_reason"]
+    assert result["comparison"] == []
+    assert result["metric"]["numerator"] == 0
     assert result["metric"]["state"] == "review"
 
 
@@ -580,7 +579,7 @@ def test_chart_reading_csv_excludes_source_and_comparison_retains_provenance_and
     chart_rows = list(csv.DictReader(io.StringIO(result["chart_csv"])))
     assert set(chart_rows[0]) == {
         "index", "chart_id", "chart_title", "chart_type", "category", "series", "chart_value",
-        "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "status", "reason"
+        "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "confidence_level", "status", "reason"
     }
     assert chart_rows[0]["value_source"] == "printed"
     assert [row["chart_value"] for row in chart_rows] == ["60.3421", "85.0", "70.0"]

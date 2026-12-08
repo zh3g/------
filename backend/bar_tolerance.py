@@ -24,8 +24,9 @@ def linear_scale(ticks):
 
 
 def tolerance(source, method, calibration=None, *, relative=0.05, pixels=None, span_fraction=None):
+    pixel_floor = None
     if method == "printed":
-        floor, rule = 1e-6, "printed"
+        rule = "printed"
     elif calibration is not None:
         if pixels is None:
             pixels = float(os.getenv("CHARTAUDIT_BAR_TOL_PX", "1.5"))
@@ -34,10 +35,36 @@ def tolerance(source, method, calibration=None, *, relative=0.05, pixels=None, s
         if not all(math.isfinite(v) and v >= 0 for v in (pixels, span_fraction)):
             raise ValueError("柱状图像素和量程容差必须是有限非负数")
         slope, _, span, _, _ = calibration
-        floor, rule = max(pixels*abs(slope), span_fraction*span), "estimated_pixels"
+        pixel_floor, rule = max(pixels*abs(slope), span_fraction*span), "estimated_pixels"
     else:
-        floor, rule = (0.05 if abs(source) < 1 else 0.0), "legacy"
-    return {"rule": rule, "relative_limit": relative, "absolute_limit": max(relative*abs(source), floor),
+        rule = "legacy"
+    return {"rule": rule, "relative_limit": relative, "absolute_limit": absolute_limit(source, rule, relative, pixel_floor),
             "axis_span": calibration[2] if calibration else None,
             "value_per_px": abs(calibration[0]) if calibration else None,
-            "pixel_floor": floor if rule == "estimated_pixels" else None}
+            "pixel_floor": pixel_floor}
+
+
+def absolute_limit(source, rule, relative, pixel_floor):
+    if rule == "estimated_pixels":
+        floor = pixel_floor
+    elif rule == "printed":
+        floor = 1e-6
+    else:
+        floor = 0.05 if abs(source) < 1 else 0.0
+    return max(relative * abs(source), floor)
+
+
+def within_limit(error, limit):
+    """Include the closed boundary despite subtraction round-off."""
+    return error <= limit or math.isclose(error, limit, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def unit_key(unit):
+    key = str(unit or "").strip().replace("µ", "μ").replace("％", "%")
+    known = {"percent": "%", "percentage": "%", "百分比": "%", "百分数": "%", "ratio": "ratio"}
+    return known.get(key.casefold(), key)
+
+
+def label_key(label):
+    # Preserve scientific notation, signs, separators and non-Latin labels.
+    return "".join(str(label or "").casefold().split()).replace("−", "-")
