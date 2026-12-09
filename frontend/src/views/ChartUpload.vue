@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import ChartDiagnostics from '../components/ChartDiagnostics.vue'
 import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
+import PieOverlay from './PieOverlay.vue'
 import { sha256Hex } from '../utils/sha256.js'
 import { defaultProviderId, providers, loadProviders } from '../store'
 import { chartReadStatus, comparisonReason, continueSingleImageCandidate, sourceCellLabel } from './chartUploadRegionFlow.js'
@@ -30,9 +31,11 @@ function snapshotPanel() {
     generalSheet: generalSheet.value, generalHeader: generalHeader.value, generalCategoryColumn: generalCategoryColumn.value,
     generalValueColumn: generalValueColumn.value, generalSeriesColumn: generalSeriesColumn.value, generalTolerance: generalTolerance.value, generalExpected: generalExpected.value,
     generalConfirmUnits: generalConfirmUnits.value, generalSourceRows: generalSourceRows.value, generalAllRows: generalAllRows.value, generalMappingConfirmed: generalMappingConfirmed.value,
-    pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieComparison: pieComparison.value, pieError: pieError.value,
+    pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieImageRuleText: pieImageRuleText.value,
+    pieImageRuleError: pieImageRuleError.value, pieRulesConfirmed: pieRulesConfirmed.value,
+    pieComparison: pieComparison.value, pieError: pieError.value,
   }
-  if (mode === 'line') state = { lineResult: lineResult.value }
+  if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value, rulesVersion: lineRulesVersion.value }
   panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
 }
 
@@ -61,8 +64,13 @@ function restorePanel(key, mode) {
   generalSourceRows.value = general.generalSourceRows || ''; generalAllRows.value = Boolean(general.generalAllRows)
   generalMappingConfirmed.value = Boolean(general.generalMappingConfirmed)
   pieProposal.value = general.pieProposal || null; pieRuleText.value = general.pieRuleText || ''
+  pieImageRuleText.value = general.pieImageRuleText || ''; pieImageRuleError.value = general.pieImageRuleError || ''
+  pieRulesConfirmed.value = Boolean(general.pieRulesConfirmed)
   pieComparison.value = general.pieComparison || null; pieError.value = general.pieError || ''
   lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
+  lineRules.value = record.line?.lineRules || null
+  lineConfirmed.value = Boolean(record.line?.lineConfirmed)
+  lineRulesVersion.value = record.line?.rulesVersion || 0
   lineSheet.value = record.lineSheet || ''
   const detectedTypes = selectedChartRegion.value?.candidate.chart_types || []
   chartType.value = record.chartType || (mode === 'line' ? 'line' :
@@ -170,11 +178,17 @@ const regionLoading = ref(false)
 const selectedRegion = ref(null)
 const selectedChartRegion = ref(null)
 const lineResult = ref(null)
+const lineRules = ref(null)
+const lineConfirmed = ref(false)
+const lineSharedSelection = ref([])
+const lineRulesVersion = ref(0)
 const lineBusy = ref(false)
 const lineError = ref('')
 const lineSheet = ref('')
 const lineSheets = ref([])
 const lineSheetError = ref('')
+const recommendationBusy = ref(false)
+const recommendationError = ref('')
 let lineRequestId = 0
 let sheetRequestId = 0
 const cropPathCopyState = ref({})
@@ -198,6 +212,9 @@ const generalAllRows = ref(false)
 const generalMappingConfirmed = ref(false)
 const pieProposal = ref(null)
 const pieRuleText = ref('')
+const pieImageRuleText = ref('')
+const pieImageRuleError = ref('')
+const pieRulesConfirmed = ref(false)
 const pieComparison = ref(null)
 const pieBusy = ref(false)
 const pieError = ref('')
@@ -210,7 +227,7 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([lineResult, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
+watch([lineResult, lineRules, lineConfirmed, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
   generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed, pieProposal, pieRuleText, pieComparison], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
@@ -255,7 +272,7 @@ const providerId = computed(() => {
 })
 const provider = computed(() => providers.value.find(p => p.id === providerId.value))
 const workbookSelected = computed(() => /\.(xlsx|xlsm)$/i.test(source.value?.name || ''))
-const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value || pieBusy.value)
+const busy = computed(() => loading.value || regionLoading.value || generalBusy.value || scatterBusy.value || lineBusy.value || pieBusy.value || recommendationBusy.value)
 const validGeneralNumbers = computed(() => Number.isInteger(generalHeader.value) && generalHeader.value > 0
   && Number.isFinite(generalTolerance.value) && generalTolerance.value >= 0)
 
@@ -365,6 +382,28 @@ function pick(e, key) {
 
 async function findRegions() {
   return run(true)
+}
+
+async function refreshRecommendations() {
+  if (!regionFile.value || !workbookSelected.value || !regionResult.value) return
+  recommendationBusy.value = true
+  recommendationError.value = ''
+  try {
+    const candidates = (regionResult.value.pages || []).flatMap(page => (page.candidates || []).map(candidate => ({
+      id: candidate.id, label: candidate.label, box: candidate.box, chart_types: candidate.chart_types || [],
+    })))
+    const form = new FormData()
+    form.append('file', regionFile.value)
+    form.append('source', source.value)
+    form.append('candidates', JSON.stringify(candidates))
+    const recommendation = await postForm('/recommendations', form)
+    regionResult.value = { ...regionResult.value, source_recommendation: recommendation }
+    await persistHistory()
+  } catch (e) {
+    recommendationError.value = e.message || 'AI 推荐失败，请检查模型设置后重试。'
+  } finally {
+    recommendationBusy.value = false
+  }
 }
 
 async function postForm(path, form, signal) {
@@ -615,7 +654,7 @@ function scatterForm() {
   form.append('file', regionFile.value)
   form.append('source', source.value)
   form.append('candidate', JSON.stringify({
-    id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+    id: candidate.id, label: candidate.label, box: candidate.box, page: candidate.page ?? page.page,
     review_flags: candidate.review_flags || [], review_required: Boolean(candidate.review_required),
     sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })),
   }))
@@ -634,6 +673,59 @@ async function readGeneral(candidate, page, force = false) {
     generalResult.value = await postForm('/general/read', form)
   } catch (e) { generalError.value = e.message || '读图失败' }
   finally { generalBusy.value = false }
+}
+
+async function readPie(candidate, page, force = false) {
+  selectPanel(candidate, page, 'general')
+  if (!force && generalResult.value) { snapshotPanel(); await persistHistory(); return }
+  generalBusy.value = true; generalError.value = ''; generalResult.value = null; generalComparison.value = null
+  pieProposal.value = null; pieRuleText.value = ''; pieImageRuleText.value = ''; pieImageRuleError.value = ''
+  pieRulesConfirmed.value = false; pieComparison.value = null; pieError.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', regionFile.value)
+    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+      sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
+    generalResult.value = await postForm('/general/pie-read', form)
+    pieImageRuleText.value = buildPieImageRuleText(generalResult.value.chart)
+  } catch (e) { generalError.value = e.message || '饼图读图失败' }
+  finally { generalBusy.value = false }
+}
+
+function buildPieImageRuleText(chart) {
+  const rule = {
+    geometry: chart.geometry,
+    slices: (chart.points || []).map(p => ({
+      label: p.category,
+      start_angle: p.slice?.start_angle,
+      end_angle: p.slice?.end_angle,
+    })),
+  }
+  return JSON.stringify(rule, null, 2)
+}
+
+function applyPieImageRule() {
+  pieImageRuleError.value = ''
+  let rule
+  try { rule = JSON.parse(pieImageRuleText.value) }
+  catch { pieImageRuleError.value = '图片规则不是有效 JSON，请检查后再应用'; return }
+  const chart = generalResult.value?.chart
+  const g = rule.geometry
+  if (!chart || !g || !g.center || !g.radius || g.direction !== 'clockwise') {
+    pieImageRuleError.value = '图片规则缺少有效的 geometry（圆心/半径/顺时针）'; return
+  }
+  const angleByLabel = {}
+  for (const s of rule.slices || []) angleByLabel[String(s.label || '').toLowerCase()] = s
+  let matched = 0
+  const newPoints = chart.points.map(p => {
+    const s = angleByLabel[String(p.category).toLowerCase()]
+    if (!s || !isFinite(s.start_angle) || !isFinite(s.end_angle)) return p
+    matched += 1
+    return { ...p, slice: { start_angle: Number(s.start_angle), end_angle: Number(s.end_angle) } }
+  })
+  if (!matched) { pieImageRuleError.value = '图片规则的 slices 标签与读图扇区对不上'; return }
+  generalResult.value = { ...generalResult.value, chart: { ...chart, geometry: g, points: newPoints } }
+  pieComparison.value = null; pieRulesConfirmed.value = false
 }
 
 async function suggestGeneralSource() {
@@ -705,6 +797,7 @@ async function comparePieChart() {
     form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
     form.append('rule', JSON.stringify(rule)); form.append('tolerance', String(generalTolerance.value))
     pieComparison.value = await postForm('/general/pie-compare', form)
+    pieRulesConfirmed.value = true
   } catch (e) { pieError.value = e.message || '聚合比较失败' }
   finally { pieBusy.value = false }
 }
@@ -732,8 +825,8 @@ async function runLine() {
   const { candidate, page } = selectedChartRegion.value
   selectPanel(candidate, page, 'line')
   const requestId = ++lineRequestId
-  lineBusy.value = true; lineError.value = ''; lineResult.value = null
-  pendingOperation.value = '折线图自动识图和核验'
+  lineBusy.value = true; lineError.value = ''; lineResult.value = null; lineRules.value = null; lineConfirmed.value = false
+  pendingOperation.value = 'AI 生成折线图与源表规则'
   const controller = new AbortController()
   runController = controller
   emit('running-change', true)
@@ -741,9 +834,10 @@ async function runLine() {
     await persistHistory()
     const form = scatterForm()
     if (lineSheet.value) form.append('sheet', lineSheet.value)
-    const response = await postForm('/line/run', form, controller.signal)
+    const response = await postForm('/line/rules', form, controller.signal)
     if (requestId !== lineRequestId) return
-    lineResult.value = response
+    lineRules.value = { image: JSON.stringify(response.image_rule, null, 2), source: JSON.stringify(response.source_rule, null, 2) }
+    lineRulesVersion.value = 2
     snapshotPanel()
   } catch (e) {
     if (requestId === lineRequestId) lineError.value = e.name === 'AbortError' ? '已停止折线图核验。' : (e.message || '折线图核验失败')
@@ -752,6 +846,25 @@ async function runLine() {
     if (requestId === lineRequestId) { lineBusy.value = false; pendingOperation.value = ''; persistHistory() }
     emit('running-change', false)
   }
+}
+
+async function previewLine(confirmShared = false) {
+  if (lineRulesVersion.value !== 2) { lineError.value = '历史规则需要重新生成后才能预演。'; return }
+  const requestId = ++lineRequestId
+  lineBusy.value = true; lineError.value = ''; lineResult.value = null; lineConfirmed.value = false
+  pendingOperation.value = 'Python 读取图片与源表'
+  try {
+    const form = scatterForm()
+    form.append('image_rule', JSON.stringify(JSON.parse(lineRules.value.image)))
+    form.append('source_rule', JSON.stringify(JSON.parse(lineRules.value.source)))
+    if (confirmShared) form.append('shared_confirmations', JSON.stringify(lineSharedSelection.value.map(key => { const [category, series] = JSON.parse(key); return { category, series } })))
+    else lineSharedSelection.value = []
+    const response = await postForm('/line/compare', form)
+    if (requestId !== lineRequestId) return
+    lineResult.value = response
+    snapshotPanel()
+  } catch (e) { if (requestId === lineRequestId) lineError.value = e.message || '预演失败，请检查规则' }
+  finally { if (requestId === lineRequestId) { lineBusy.value = false; pendingOperation.value = ''; persistHistory() } }
 }
 
 async function proposeScatterRules(candidate, page) {
@@ -932,13 +1045,15 @@ function geometryText(position, axis) {
         <div class="candidate-detail">
           <div class="recommendation">
             <strong>AI 推荐结果</strong>
+            <button v-if="workbookSelected" type="button" class="recommendation-refresh" :class="{ 'is-loading': recommendationBusy }" :disabled="busy" :aria-label="recommendationBusy ? '正在重新推荐' : '重新推荐'" :title="recommendationBusy ? '正在重新推荐' : '重新推荐'" @click="refreshRecommendations"><AppIcon name="refresh" :size="17" /></button>
+            <p v-if="recommendationError" class="err" role="alert">{{ recommendationError }}</p>
             <p v-if="regionResult.source_recommendation?.panel_id">推荐关联源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
             <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
             <div v-if="recommendedMatches.length && selectedChartRegion" class="match-list">
               <p v-if="!selectedMatches.length">当前子图没有找到明确的表格推荐，可以手动选择工作表。</p>
               <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
-                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
-                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet">选择此表</button>
+                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · AI 估计区域 {{ match.range }}（请确认边界）</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
+                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; lineRules = null; lineResult = null; lineConfirmed = false">选择此表</button>
               </div>
             </div>
           </div>
@@ -949,14 +1064,15 @@ function geometryText(position, axis) {
               <select v-model="chartType" :disabled="busy" @change="onChartTypeChange"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
             <label v-if="chartType === 'line'" class="chart-type">对应 Excel 工作表
-              <select v-model="lineSheet" :disabled="lineBusy"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
+              <select v-model="lineSheet" :disabled="lineBusy" @change="lineRules = null; lineResult = null; lineConfirmed = false"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
             </label>
             <p v-if="chartType === 'line' && lineSheetError" class="err">{{ lineSheetError }}</p>
             <p v-if="chartType === 'bar'" class="sub">按柱顶和坐标轴读图；附上工作簿可逐柱核对。</p>
             <p v-else-if="chartType === 'pie'" class="sub">饼图可使用通用读图。</p>
             <p v-else-if="!workbookSelected" class="sub">请先上传 XLSX 或 XLSM 源表。</p>
             <button v-if="chartType === 'bar'" class="primary start-view" :disabled="busy" @click="readRegion(selectedChartRegion.candidate, selectedChartRegion.page, undefined, Boolean(result))">{{ result ? '重新读取柱状图' : '读取柱状图' }}</button>
-            <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '识图中…' : (lineResult ? '重新读取折线图' : '读取折线图') }}</button>
+            <button v-else-if="chartType === 'line'" class="primary start-view" :disabled="busy || !workbookSelected" @click="runLine">{{ lineBusy ? '处理中…' : (lineRules ? '重新生成规则' : '开始识图') }}</button>
+            <button v-else-if="chartType === 'pie'" class="primary start-view" :disabled="busy" @click="readPie(selectedChartRegion.candidate, selectedChartRegion.page)">{{ generalBusy ? '读图中…' : (generalResult ? '重新读取饼图' : '开始读图') }}</button>
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
             <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
@@ -1005,26 +1121,63 @@ function geometryText(position, axis) {
       <p v-if="source && !workbookSelected">通用源表比较需要 XLSX 或 XLSM 工作簿。</p>
       <div v-if="workbookSelected">
         <template v-if="generalResult.chart.chart_type === 'pie'">
-          <p>这是聚合型饼图：源表按分组列分组、再按每组数量分桶得到扇区，不做逐行匹配。</p>
-          <button class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
-          <p v-if="pieProposal"><strong>AI 初步建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需要确认，请核对分组列与分桶）' : '' }}</p>
-          <label>聚合规则（可直接修改）<textarea v-model="pieRuleText" rows="14" @input="pieComparison = null" placeholder="点击上方按钮由 AI 生成，或手动填写" /></label>
-          <label>允许误差 <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null" /></label>
-          <button class="ghost" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">按规则聚合并比较</button>
-          <p v-if="pieError" class="err">{{ pieError }}</p>
-          <div v-if="pieComparison" class="general-comparison">
-            <h4>图表与聚合源表比较</h4>
-            <p>{{ pieComparison.message }}</p>
-            <div v-if="pieComparison.score" class="general-score">
-              <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
-              <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
-              <small>{{ pieComparison.score.note }}</small>
+          <div class="pie-flow">
+            <h4>① 饼图几何识别（请核对）</h4>
+            <p class="sub">模型定位圆心、外半径和每个扇区的边界，编号按顺时针从 12 点钟方向开始。请核对红圈与扇区分界线是否对齐。</p>
+            <PieOverlay
+              :image="generalResult.reader_image_data_url"
+              :size="generalResult.crop_size"
+              :chart="generalResult.chart"
+              :comparison="null" />
+
+            <h4>② 规则确认</h4>
+            <p class="sub">左为图片规则（圆心/半径/扇区角度），右为源表聚合规则，均可修改。图片规则改动后点「应用图片规则」重画。</p>
+            <div class="scatter-rules">
+              <label>图片规则 JSON
+                <textarea v-model="pieImageRuleText" rows="14" @input="pieImageRuleError = ''" />
+                <button type="button" class="ghost" :disabled="pieBusy" @click="applyPieImageRule">应用图片规则</button>
+                <small v-if="pieImageRuleError" class="general-review">{{ pieImageRuleError }}</small>
+              </label>
+              <label>源表规则 JSON（聚合规则）
+                <button type="button" class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
+                <p v-if="pieProposal" class="sub"><strong>AI 建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需确认，请核对分组列与分桶）' : '' }}</p>
+                <textarea v-model="pieRuleText" rows="14" @input="pieComparison = null; pieRulesConfirmed = false" placeholder="点击上方按钮由 AI 生成，或手动填写" />
+              </label>
             </div>
-            <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
-            <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
-            <div class="table-wrap"><table><thead><tr><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
-              <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
-            </table></div>
+
+            <label class="pie-tolerance">允许误差（百分点）
+              <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null; pieRulesConfirmed = false" />
+            </label>
+            <p v-if="pieError" class="err">{{ pieError }}</p>
+            <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? '比较中…' : '确认规则并比较' }}</button>
+
+            <div v-if="pieComparison" class="general-comparison">
+              <h4>③ 扇区覆盖与逐扇区对照</h4>
+              <p>{{ pieComparison.message }}</p>
+              <div v-if="pieComparison.score" class="general-score">
+                <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
+                <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
+                <small>{{ pieComparison.score.note }}</small>
+              </div>
+              <PieOverlay
+                :image="generalResult.reader_image_data_url"
+                :size="generalResult.crop_size"
+                :chart="generalResult.chart"
+                :comparison="pieComparison" />
+              <ul class="pie-legend">
+                <li><span class="pie-dot" style="background:#16a34a"></span>符合</li>
+                <li><span class="pie-dot" style="background:#dc2626"></span>差异</li>
+                <li><span class="pie-dot" style="background:#ea580c"></span>多读</li>
+                <li><span class="pie-dot" style="background:#ca8a04"></span>待确认</li>
+              </ul>
+              <div class="candidate-actions">
+                <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
+                <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
+              </div>
+              <div class="table-wrap"><table><thead><tr><th>扇区编号</th><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
+                <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ i + 1 }}</td><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
+              </table></div>
+            </div>
           </div>
         </template>
         <template v-else><p>让 AI 推荐源表位置，或手动填写：</p>
@@ -1053,23 +1206,45 @@ function geometryText(position, axis) {
     </section>
 
     <div v-if="lineError && chartType === 'line'" class="err" role="alert">{{ lineError }}</div>
-    <section v-if="lineResult && chartType === 'line'" class="card line-result">
+    <section v-if="lineRules && chartType === 'line'" class="card">
+      <h3>折线图识别规则</h3>
+      <p v-if="lineRulesVersion !== 2" class="err" role="alert">这是旧版历史规则，请点击上方“重新生成规则”以检查图号和单位。</p>
+      <p class="sub">AI 分别生成图片与源表规则。可修改后预演，Python 根据规则找点并读取源表。</p>
+      <div class="scatter-rules"><label>图片规则 JSON<textarea v-model="lineRules.image" rows="12" @input="lineResult = null; lineConfirmed = false" /></label><label>源表规则 JSON<textarea v-model="lineRules.source" rows="12" @input="lineResult = null; lineConfirmed = false" /></label></div>
+      <button class="ghost" :disabled="busy || lineRulesVersion !== 2" @click="previewLine()">{{ lineBusy ? '预演中…' : '预演找点和源表' }}</button>
+    </section>
+    <section v-if="lineResult && chartType === 'line' && lineRulesVersion === 2" class="card line-result">
       <h3>折线图自动核验结果</h3>
-      <p class="sub">Python 在所选子图中按像素寻找圆形标记；图像找点与源表数值分开处理。结果表示本次读数一致情况，不是独立盲测准确率。</p>
+      <p class="sub">Python 在所选子图中按颜色、形状和位置寻找标记；图像找点与源表数值分开处理。容差为 8% 相对误差与 0.05 近零下限，不随结果调整。结果不是独立盲测准确率。</p>
       <p><strong>{{ lineResult.metric?.name }}：{{ lineResult.metric?.display }}</strong></p>
       <p class="sub">{{ lineResult.metric?.note }}</p>
       <div v-if="lineResult.crop_preview_data_url && lineResult.crop_size" class="scatter-overlay line-overlay">
         <img :src="lineResult.crop_preview_data_url" alt="折线图裁剪及自动识别点" />
         <svg :viewBox="`0 0 ${lineResult.crop_size[0]} ${lineResult.crop_size[1]}`" preserveAspectRatio="none" aria-label="Python 自动找到的数据点">
-          <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ i + 1 }}</text></g>
+          <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ point.shared ? `${point.series_count} 条线共用` : i + 1 }}</text></g>
         </svg>
       </div>
-      <p class="sub">红圈标出 Python 自动找到的点；没有找到或存在多个候选的点不会被猜测。</p>
-      <div class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
+      <p class="sub">红圈标出 Python 找到的点。标注“共用”的系列使用同一图像位置；靠近坐标轴的点可能存在较大的相对误差。</p>
+      <div v-if="lineResult.chart_rows?.some(row => row.shared_visible_point && row.status === 'review')" class="card">
+        <strong>疑似共用起点，请确认</strong>
+        <p class="sub">AI 判断线条可能汇聚，Python 找到同一处可见标记。确认后才会用该位置分别计算，结果仍按原容差比较。</p>
+        <label v-for="row in lineResult.chart_rows.filter(r => r.shared_visible_point && r.status === 'review')" :key="row.series + ':' + row.category" style="display:block">
+          <input v-model="lineSharedSelection" type="checkbox" :value="JSON.stringify([row.category, row.series])" />
+          {{ row.category }}：{{ row.series }} 与 {{ row.shared_visible_point.series }} 共用此位置
+        </label>
+        <button class="ghost" :disabled="!lineSharedSelection.length || lineBusy" @click="previewLine(true)">确认所选共用点并重新比较</button>
+      </div>
+      <button v-if="!lineConfirmed" class="primary" @click="lineConfirmed = true; snapshotPanel()">确认预演并生成 CSV</button>
+      <div v-if="lineConfirmed" class="candidate-actions"><button class="ghost" @click="downloadCsv(lineResult.chart_csv, 'line_chart_readings.csv')">下载图像读数 CSV</button><button class="ghost" @click="downloadCsv(lineResult.standard_csv, 'line_source_data.csv')">下载源表数据 CSV</button></div>
       <p class="sub">源表：{{ lineResult.source_rule?.sheet }}；{{ lineResult.source_rule?.reason }}</p>
       <div class="table-wrap"><table><thead><tr><th>横轴</th><th>系列</th><th>图像读数</th><th>源表均值</th><th>相对误差</th><th>结果</th><th>源表单元格</th></tr></thead><tbody>
-        <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}</td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>
+        <tr v-for="(row, i) in lineResult.comparison" :key="i" :class="{ 'line-difference': row.comparison_status !== 'matched' }"><td>{{ row.category }}</td><td>{{ row.series }}</td><td>{{ fmt(row.chart_value) }}</td><td>{{ fmt(row.value) }}</td><td>{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td><td :title="row.comparison_reason">{{ row.comparison_status === 'matched' ? '一致' : (row.comparison_status === 'different' ? '超出容差' : '未能确定') }}<span v-if="lineResult.chart_rows?.some(r => r.category === row.category && r.series === row.series && r.shared_visible_point && r.status === 'recognized')">（共用点）</span></td><td>{{ row.source_sheet }} {{ row.source_cell }}</td></tr>
       </tbody></table></div>
+      <details v-if="lineResult.rejected_image_proposals?.length">
+        <summary>{{ lineResult.rejected_image_proposals.length }} 个未纳入比对的识图候选</summary>
+        <p class="sub">程序没有确认这些候选的像素读数，源表也没有对应数据。</p>
+        <ul><li v-for="row in lineResult.rejected_image_proposals" :key="`${row.series}:${row.category}`">{{ row.category }} · {{ row.series }} · {{ row.reason }}</li></ul>
+      </details>
       <details><summary>查看识别规则</summary><pre class="line-rule">{{ JSON.stringify({ 图片规则: lineResult.image_rule, 源表规则: lineResult.source_rule }, null, 2) }}</pre></details>
     </section>
 
@@ -1308,6 +1483,11 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .general-score small { flex-basis: 100%; }
 .general-ok { color: #168047; font-weight: 600; }
 .general-review { color: #bd3c2c; font-weight: 600; }
+.pie-flow h4 { margin: 16px 0 6px; font-size: 13px; }
+.pie-tolerance { max-width: 260px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.pie-legend { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; padding: 0; margin: 10px 0; font-size: 12px; color: var(--text-2); }
+.pie-legend li { display: flex; align-items: center; gap: 6px; }
+.pie-dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .region-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .region-form > label { min-width: 0; max-width: 100%; }
 .region-form input { max-width: 100%; min-width: 0; }
@@ -1367,6 +1547,13 @@ tr.different { background: var(--fail-soft); }
 .candidate-choice small { color: var(--muted); }
 .candidate-detail { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .recommendation { background: #eef5ff; border: 1px solid #d0e0fa; border-radius: 10px; padding: 13px 15px; color: #244a81; }
+.recommendation-refresh { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: 6px; padding: 0; vertical-align: middle; border: 0; border-radius: 50%; background: transparent; color: currentColor; opacity: .55; cursor: pointer; transition: opacity .2s; }
+.recommendation-refresh:hover, .recommendation-refresh:focus-visible { opacity: 1; }
+.recommendation-refresh:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.recommendation-refresh:disabled { cursor: default; opacity: .35; }
+.recommendation-refresh.is-loading :deep(svg) { animation: recommendation-spin 1s linear infinite; }
+@keyframes recommendation-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .recommendation-refresh.is-loading :deep(svg) { animation: none; } }
 .recommendation p { margin: 6px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .detail-head h3 { margin: 0 0 4px; }
 .detail-preview { display: flex; justify-content: center; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }

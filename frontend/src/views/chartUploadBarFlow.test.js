@@ -46,7 +46,7 @@ function panel(t, fetch) {
     DOMException, AbortController, FormData, Blob, defaultProviderId: ref('p'), providers: ref([{ id: 'p', model: 'm' }]),
     onMounted() {}, onBeforeUnmount(callback) { onExit = callback },
     saveHistoryRecord(record) { history.push(record); return Promise.resolve() },
-    sessionStorage: { setItem() {} }, AppIcon: {}, ChartDiagnostics: {}, ScatterCoverageOverlay: {},
+    sessionStorage: { setItem() {} }, AppIcon: {}, ChartDiagnostics: {}, ScatterCoverageOverlay: {}, PieOverlay: {},
     sha256Hex() { throw Error('native hash expected') }, historyFile() {}, loadProviders() {} }
   const component = vm.runInNewContext(script.content.replace(/^import .*$/gm, '') + '\nComponent', context)
   const state = scope.run(() => component.setup({}, { expose() {}, emit() {} }))

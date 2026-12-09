@@ -1,0 +1,20 @@
+﻿子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式
+D,line,time post-CHPV infection,0,h,0.2 MOI,2.44140625,pg/mL,图像,"(336.00,314.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,6,h,0.2 MOI,26.85546875,pg/mL,图像,"(371.00,289.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,12,h,0.2 MOI,33.69140625,pg/mL,图像,"(406.00,282.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,24,h,0.2 MOI,36.62109375,pg/mL,图像,"(475.00,279.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,36,h,0.2 MOI,56.15234375,pg/mL,图像,"(545.00,259.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,48,h,0.2 MOI,62.98828125,pg/mL,图像,"(615.00,252.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,60,h,0.2 MOI,62.98828125,pg/mL,图像,"(684.00,252.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,72,h,0.2 MOI,37.59765625,pg/mL,图像,"(754.00,278.00)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,0,h,2 MOI,,pg/mL,图像,,"像素点检测+线性刻度换算；与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+D,line,time post-CHPV infection,6,h,2 MOI,49.8046875,pg/mL,图像,"(371.50,265.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,12,h,2 MOI,133.7890625,pg/mL,图像,"(405.50,179.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,24,h,2 MOI,152.34375,pg/mL,图像,"(475.50,160.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,36,h,2 MOI,180.6640625,pg/mL,图像,"(544.50,131.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,48,h,2 MOI,149.4140625,pg/mL,图像,"(614.50,163.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,0,h,20 MOI,,pg/mL,图像,,"像素点检测+线性刻度换算；与其他系列的可见点共用同一位置，无法独立确认本系列读数（另一系列 0.2 MOI 已在 (336.0,314.0) 识别）"
+D,line,time post-CHPV infection,6,h,20 MOI,169.921875,pg/mL,图像,"(371.50,142.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,12,h,20 MOI,209.9609375,pg/mL,图像,"(405.50,101.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,18,h,20 MOI,204.1015625,pg/mL,图像,"(440.50,107.50)",像素点检测+线性刻度换算；recognized
+D,line,time post-CHPV infection,24,h,20 MOI,167.96875,pg/mL,图像,"(475.50,144.50)",像素点检测+线性刻度换算；recognized

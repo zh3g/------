@@ -1,0 +1,35 @@
+{
+  "http_status": 200,
+  "seconds": 16.8,
+  "error": null,
+  "image_point_counts": {
+    "2 MOI": 3,
+    "20 MOI": 3
+  },
+  "image_units": {
+    "x": "h",
+    "y": "%"
+  },
+  "source_series": [
+    {
+      "name": "2 MOI",
+      "row_start": 5,
+      "row_end": 7,
+      "cols": [
+        "AH",
+        "AI",
+        "AJ"
+      ]
+    },
+    {
+      "name": "20 MOI",
+      "row_start": 5,
+      "row_end": 7,
+      "cols": [
+        "AK",
+        "AL",
+        "AM"
+      ]
+    }
+  ]
+}

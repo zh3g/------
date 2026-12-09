@@ -1,0 +1,2841 @@
+{
+  "C": {
+    "rules": {
+      "crop_size": [
+        566,
+        514
+      ],
+      "image_rule": {
+        "model_plot_box": [
+          137,
+          127,
+          410,
+          380
+        ],
+        "plot_box": [
+          167,
+          127,
+          425,
+          390
+        ],
+        "position_check": "Python依据图中轴线和刻度线校准像素位置",
+        "series": [
+          {
+            "color_rgb": [
+              0,
+              0,
+              255
+            ],
+            "marker": "hollow_circle",
+            "name": "2 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                368.86758893280626,
+                389.49999999999994
+              ],
+              "24": [
+                214.1245059288537,
+                245.0731225296442
+              ],
+              "36": [
+                152.2272727272727,
+                183.17588932806316
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 74.61685823754789,
+              "new_value_per_pixel": -0.19157088122605365,
+              "old_intercept": 75.09881422924902,
+              "old_value_per_pixel": -0.1976284584980237,
+              "to": "Python calibrated crop pixels"
+            }
+          },
+          {
+            "color_rgb": [
+              0,
+              128,
+              0
+            ],
+            "marker": "hollow_circle",
+            "name": "20 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                358.5513833992094,
+                389.49999999999994
+              ],
+              "24": [
+                286.33794466403157,
+                317.28656126482207
+              ],
+              "36": [
+                265.7055335968379,
+                296.6541501976284
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 74.61685823754789,
+              "new_value_per_pixel": -0.19157088122605365,
+              "old_intercept": 75.09881422924902,
+              "old_value_per_pixel": -0.1976284584980237,
+              "to": "Python calibrated crop pixels"
+            }
+          }
+        ],
+        "x_discontinuous": false,
+        "x_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 150,
+            "pixel": 166.5,
+            "value": "0"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 172,
+            "pixel": 189.0,
+            "value": "8"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 194,
+            "pixel": 211.5,
+            "value": "12"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 283,
+            "pixel": 316.5,
+            "value": "24"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 372,
+            "pixel": 421.0,
+            "value": "36"
+          }
+        ],
+        "x_title": "time post-CHPV infection",
+        "x_unit": "h",
+        "y_scale": "linear",
+        "y_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 127,
+            "pixel": 128.5,
+            "value": 50
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 178,
+            "pixel": 180.5,
+            "value": 40
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 228,
+            "pixel": 233.0,
+            "value": 30
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 279,
+            "pixel": 285.0,
+            "value": 20
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 329,
+            "pixel": 337.5,
+            "value": 10
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 380,
+            "pixel": 389.5,
+            "value": 0
+          }
+        ],
+        "y_title": "progeny virus (pfu/mL)",
+        "y_unit": "pfu/mL"
+      },
+      "source_rule": {
+        "reason": "图中 Fig 1c 对应源表 P2 标注的 Fig 1d 区域；P 列为时间点，Q/S 为 0.2 MOI 重复，T/U/V 为 2 MOI 重复，W/X/Y 为 20 MOI 重复。遮蔽结构显示 2 MOI 与 20 MOI 的连续测量块均从第 4 行开始，且完整时间序列延伸至第 16 行，因此 row_start=4、row_end=16，不能从第 5 行起算或截断到第 12 行。",
+        "rows": [
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "series": [
+          {
+            "aggregate": "mean",
+            "name": "2 MOI",
+            "row_end": 16,
+            "row_start": 4,
+            "value_columns": [
+              "T",
+              "U",
+              "V"
+            ]
+          },
+          {
+            "aggregate": "mean",
+            "name": "20 MOI",
+            "row_end": 16,
+            "row_start": 4,
+            "value_columns": [
+              "W",
+              "X",
+              "Y"
+            ]
+          }
+        ],
+        "sheet": "Experimental replicates",
+        "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+        "value_scale": 1,
+        "x_column": "P",
+        "x_unit": "h",
+        "y_unit": "pfu/mL"
+      }
+    },
+    "result": {
+      "chart_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\npanel-c,line,time post-CHPV infection,12,h,2 MOI,1.5325670498084278,pfu/mL,图像,\"(211.50,381.50)\",像素点检测+线性刻度换算；recognized\r\npanel-c,line,time post-CHPV infection,24,h,2 MOI,30.268199233716476,pfu/mL,图像,\"(316.50,231.50)\",像素点检测+线性刻度换算；recognized\r\npanel-c,line,time post-CHPV infection,36,h,2 MOI,37.547892720306514,pfu/mL,图像,\"(420.50,193.50)\",像素点检测+线性刻度换算；recognized\r\npanel-c,line,time post-CHPV infection,12,h,20 MOI,3.9272030651341012,pfu/mL,图像,\"(212.00,369.00)\",像素点检测+线性刻度换算；recognized\r\npanel-c,line,time post-CHPV infection,24,h,20 MOI,14.559386973180075,pfu/mL,图像,\"(316.50,313.50)\",像素点检测+线性刻度换算；recognized\r\npanel-c,line,time post-CHPV infection,36,h,20 MOI,16.85823754789272,pfu/mL,图像,\"(420.50,301.50)\",像素点检测+线性刻度换算；recognized\r\n",
+      "chart_rows": [
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.719
+              },
+              "x": 211.5,
+              "y": 381.5
+            }
+          ],
+          "category": "12",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 1.5325670498084278,
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.719
+            },
+            "x": 211.5,
+            "y": 381.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            198,
+            368,
+            225,
+            390
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.658
+              },
+              "x": 316.5,
+              "y": 231.5
+            }
+          ],
+          "category": "24",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 30.268199233716476,
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.658
+            },
+            "x": 316.5,
+            "y": 231.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            303,
+            214,
+            330,
+            246
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "reference_ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.627
+              },
+              "ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.627
+              },
+              "x": 420.5,
+              "y": 193.5
+            }
+          ],
+          "category": "36",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 37.547892720306514,
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.627
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.627
+            },
+            "x": 420.5,
+            "y": 193.5
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            408,
+            152,
+            435,
+            184
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "component",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "method": "intensity_ring",
+              "radius": 4.0,
+              "reference_ring_evidence": {
+                "hole_fraction": 1.0,
+                "ring_fraction": 0.544
+              },
+              "ring_evidence": {
+                "center_gray": 245.2,
+                "rim_gray": 97.1
+              },
+              "score": 1.0,
+              "x": 212.0,
+              "y": 369.0
+            }
+          ],
+          "category": "12",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 3.9272030651341012,
+          "image_unit": "pfu/mL",
+          "position": {
+            "method": "intensity_ring",
+            "radius": 4.0,
+            "reference_ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.544
+            },
+            "ring_evidence": {
+              "center_gray": 245.2,
+              "rim_gray": 97.1
+            },
+            "score": 1.0,
+            "x": 212.0,
+            "y": 369.0
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            198,
+            358,
+            225,
+            390
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "hough+component",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 1.0,
+                "ring_fraction": 0.627
+              },
+              "x": 316.5,
+              "y": 313.5
+            }
+          ],
+          "category": "24",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 14.559386973180075,
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.627
+            },
+            "x": 316.5,
+            "y": 313.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            303,
+            286,
+            330,
+            318
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "reference_ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.596
+              },
+              "ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.596
+              },
+              "x": 420.5,
+              "y": 301.5
+            }
+          ],
+          "category": "36",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 16.85823754789272,
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.596
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.596
+            },
+            "x": 420.5,
+            "y": 301.5
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            408,
+            265,
+            435,
+            297
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "component",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        }
+      ],
+      "comparison": [
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "0",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            2.634615,
+            2.25,
+            1.865385
+          ],
+          "series": "2 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "T4,U4,V4",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 2.25,
+          "value_scale": 1,
+          "x_cell": "P4"
+        },
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "6",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            40.5961538,
+            50.32692308,
+            58.01923077
+          ],
+          "series": "2 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "T5,U5,V5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 49.64743588333334,
+          "value_scale": 1,
+          "x_cell": "P5"
+        },
+        {
+          "absolute_error": 132.5379,
+          "aggregate": "mean",
+          "category": "12",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-c",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.719
+            },
+            "x": 211.5,
+            "y": 381.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "pfu/mL",
+          "chart_value": 1.5325670498084278,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+          "comparison_status": "different",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.988569,
+          "replicates": [
+            115.211538,
+            149.75,
+            137.25
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "T6,U6,V6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 10.725641013333334,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "progeny virus (pfu/mL)",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "T6,U6,V6",
+            "source_ratio_explicit": false,
+            "source_unit": "pfu/mL",
+            "source_value_header": ""
+          },
+          "value": 134.07051266666667,
+          "value_scale": 1,
+          "x_cell": "P6"
+        },
+        {
+          "absolute_error": 121.9818,
+          "aggregate": "mean",
+          "category": "24",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-c",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.658
+            },
+            "x": 316.5,
+            "y": 231.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "pfu/mL",
+          "chart_value": 30.268199233716476,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+          "comparison_status": "different",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.801194,
+          "replicates": [
+            150.326923,
+            157.2884615,
+            149.1346154
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "T8,U8,V8",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 12.179999997333335,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "progeny virus (pfu/mL)",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "T8,U8,V8",
+            "source_ratio_explicit": false,
+            "source_unit": "pfu/mL",
+            "source_value_header": ""
+          },
+          "value": 152.24999996666668,
+          "value_scale": 1,
+          "x_cell": "P8"
+        },
+        {
+          "absolute_error": 143.5226,
+          "aggregate": "mean",
+          "category": "36",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-c",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.627
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.627
+            },
+            "x": 420.5,
+            "y": 193.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "pfu/mL",
+          "chart_value": 37.547892720306514,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+          "comparison_status": "different",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.792634,
+          "replicates": [
+            205.711538,
+            155.4423077,
+            182.0576923
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "T10,U10,V10",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 14.485641013333334,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "progeny virus (pfu/mL)",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "T10,U10,V10",
+            "source_ratio_explicit": false,
+            "source_unit": "pfu/mL",
+            "source_value_header": ""
+          },
+          "value": 181.07051266666667,
+          "value_scale": 1,
+          "x_cell": "P10"
+        },
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "48",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            166.75,
+            146.25,
+            134.4038462
+          ],
+          "series": "2 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "T12,U12,V12",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 149.1346154,
+          "value_scale": 1,
+          "x_cell": "P12"
+        },
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "0",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            2.634615,
+            2.25,
+            1.865385
+          ],
+          "series": "20 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "W4,X4,Y4",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 2.25,
+          "value_scale": 1,
+          "x_cell": "P4"
+        },
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "6",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            152.75,
+            171.0192308,
+            187.2884615
+          ],
+          "series": "20 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "W5,X5,Y5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 170.3525641,
+          "value_scale": 1,
+          "x_cell": "P5"
+        },
+        {
+          "absolute_error": 205.9125,
+          "aggregate": "mean",
+          "category": "12",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-c",
+          "chart_position": {
+            "method": "intensity_ring",
+            "radius": 4.0,
+            "reference_ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.544
+            },
+            "ring_evidence": {
+              "center_gray": 245.2,
+              "rim_gray": 97.1
+            },
+            "score": 1.0,
+            "x": 212.0,
+            "y": 369.0
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "20 MOI",
+          "chart_series_original": "20 MOI",
+          "chart_unit": "pfu/mL",
+          "chart_value": 3.9272030651341012,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+          "comparison_status": "different",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.981285,
+          "replicates": [
+            195.2115385,
+            225.0961538,
+            209.2115385
+          ],
+          "series": "20 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "W6,X6,Y6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 16.787179488,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "progeny virus (pfu/mL)",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "W6,X6,Y6",
+            "source_ratio_explicit": false,
+            "source_unit": "pfu/mL",
+            "source_value_header": ""
+          },
+          "value": 209.8397436,
+          "value_scale": 1,
+          "x_cell": "P6"
+        },
+        {
+          "absolute_error": null,
+          "aggregate": "mean",
+          "category": "18",
+          "chart_series_original": null,
+          "chart_value": null,
+          "comparison_reason": "图上未读到此标准类别/系列；该点仍计入期望点分母",
+          "comparison_status": "not_read",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": null,
+          "replicates": [
+            191.8269231,
+            200.9423077,
+            220.557692
+          ],
+          "series": "20 MOI",
+          "series_match_basis": null,
+          "series_match_evidence": null,
+          "source_cell": "W7,X7,Y7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 204.4423076,
+          "value_scale": 1,
+          "x_cell": "P7"
+        },
+        {
+          "absolute_error": 153.947,
+          "aggregate": "mean",
+          "category": "24",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-c",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.627
+            },
+            "x": 316.5,
+            "y": 313.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "20 MOI",
+          "chart_series_original": "20 MOI",
+          "chart_unit": "pfu/mL",
+          "chart_value": 14.559386973180075,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；误差超过逐点容差",
+          "comparison_status": "different",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.913597,
+          "replicates": [
+            145.634615,
+            190.5576923,
+            169.3269231
+          ],
+          "series": "20 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "W8,X8,Y8",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 13.480512810666667,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "progeny virus (pfu/mL)",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "W8,X8,Y8",
+            "source_ratio_explicit": false,
+            "source_unit": "pfu/mL",
+            "source_value_header": ""
+          },
+          "value": 168.50641013333333,
+          "value_scale": 1,
+          "x_cell": "P8"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "reference_ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.596
+              },
+              "ring_evidence": {
+                "hole_fraction": 0.92,
+                "ring_fraction": 0.596
+              },
+              "x": 420.5,
+              "y": 301.5
+            }
+          ],
+          "category": "36",
+          "chart_id": "panel-c",
+          "chart_type": "line",
+          "chart_value": 16.85823754789272,
+          "comparison_reason": "图读点未映射到标准数据",
+          "comparison_status": "unmatched_chart",
+          "image_unit": "pfu/mL",
+          "position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.596
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.92,
+              "ring_fraction": 0.596
+            },
+            "x": 420.5,
+            "y": 301.5
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            408,
+            265,
+            435,
+            297
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "component",
+          "unit": "pfu/mL",
+          "value_axis_title": "progeny virus (pfu/mL)",
+          "value_source": "python_pixel_marker"
+        }
+      ],
+      "crop_artifact": {
+        "artifact_id": "87e4aee7e07db5d58fd4a0d4",
+        "crop_absolute_path": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\.runtime\\chart_region_crops\\c4ea5f95a8aa589e1dfff6d9\\94beee6a9ab49fd8\\87e4aee7e07db5d58fd4a0d4\\crop.png",
+        "crop_path": "chart_region_crops/c4ea5f95a8aa589e1dfff6d9/94beee6a9ab49fd8/87e4aee7e07db5d58fd4a0d4/crop.png",
+        "crop_sha256": "0185c90afa2add0c58fc3db82c5f8e7fff745488f6d067403815d8187c56ceba",
+        "preview_path": "chart_region_crops/c4ea5f95a8aa589e1dfff6d9/94beee6a9ab49fd8/87e4aee7e07db5d58fd4a0d4/preview.jpg",
+        "preview_sha256": "0bb185980eefa60db228c9cf587a87b8971bf16c04a5aaeb35f5093c0c9b3d1a"
+      },
+      "crop_preview_data_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAICAjYDASIAAhEBAxEB/8QAHQABAAMAAwEBAQAAAAAAAAAAAAYHCAEEBQMCCf/EAFoQAAEDAwIDAwQNCAYFCwIHAAEAAgMEBREGBxIhMQgTQRQiUWEVFxgyN1ZxdYGUlbPSFiNCUlORktMzYnKhsbIkNDaC0TU4Q0RUVXN0g5OiJWMoZaPBxOHi/8QAGwEBAAIDAQEAAAAAAAAAAAAAAAMEAQUGAgf/xAA3EQEAAgECBAMFCAECBwAAAAAAAQIDBBEFEiExQVFhBhNxgZEVIzJCobHR8BQiwSYzUnOSsuH/2gAMAwEAAhEDEQA/ANUr4V9HFcaKoo5uLuqiN0T+E4PC4EHB+Qr7ogo09jvbU9XXz6438Ce4621/Wvn1xv4FeSIKN9x1tr+tfPrjfwJ7jrbX9a+fXG/gV5Igo33HW2v618+uN/AnuOttf1r59cb+BXkiCjfcdba/rXz6438Ce4621/Wvn1xv4FeSIKN9x1tr+tfPrjfwJ7jrbX9a+fXG/gV5IggG2myWltqaytq9Pm4GStjbFL5TOJBhpyMANGFP0RAREQEREBERAREQEREBfOppoaynlpqiJksMrDHJG8Za9pGCCPEEL6Igh42c25Ax+Qumvs6L8Ke05tz8RdNfZ0X4VMEQQ/2nNufiLpr7Oi/CntObc/EXTX2dF+FTBEEP9pzbn4i6a+zovwp7Tm3PxF019nRfhUwRBD/ac25+Iumvs6L8Ke05tz8RdNfZ0X4VMEQQ/wBpzbn4i6a+zovwp7Tm3PxF019nRfhUwRBD/ac25+Iumvs6L8Ke05tz8RdNfZ0X4VMEQQ/2nNufiLpr7Oi/CntObc/EXTX2dF+FTBEEP9pzbn4i6a+zovwp7Tm3PxF019nRfhUwRBD/AGnNufiLpr7Oi/CntObc/EXTX2dF+FTBEEP9pzbn4i6a+zovwp7Tm3PxF019nRfhUwRBD/ac25+Iumvs6L8Ke05tz8RdNfZ0X4VMEQQ/2nNufiLpr7Oi/CntObc/EXTX2dF+FTBEEP8Aac25+Iumvs6L8Ke05tz8RdNfZ0X4VMEQQ/2nNufiLpr7Oi/CntObc/EXTX2dF+FTBEEP9pzbn4i6a+zovwp7Tm3PxF019nRfhUwRBD/ac25+Iumvs6L8Ke05tz8RdNfZ0X4VMEQQ/wBpzbn4i6a+zovwp7Tm3PxF019nRfhUwRB4+ntG6c0l3/sBYrbavKOHvvI6dsXecOccXCBnGT+8r2ERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBF0Ky/wBot84p6y6UNNM7pHNUMY4/QTld5j2vaHNcHAjIIOQQg5REQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQFTHag3SuO3WjaalskxprpeJXQR1DffQRNAL3N9DubQD4ZJ6gK51mHtu2eomtmlrwxjnU9NPUU0hA5NdI1jm5+Xu3fuQRfbXsrz7iaOi1Ve9SVNJV3Vrp6djYRMQ0kgPkc45Jd1wPDHPJU27OWmN1NvNTVen77aquTSru9a2eSZhjhlYTwyRgu4uB+MYA8QfAqfdnzV9ou+0FiMVfTNfa6RtLWMfIGmndHkZdnoCAHZ9BXk6F7SlFr3cR+kLXp2oki72cMuTKlro3Qx5xKW8IIDsDAyffBBdA6IgzjmiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAvJ1Tpa06ysdVZL3SMq6GqbwyRu5esEEcw4HmCOhC9ZEGYbl2JKKSuc+260qqajcf6KeiEsgGenEHtB/crc2l2T05tJSTexhmrLjVNDaivqccb2g54GgcmtzzwOp6k4GLCRAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEXBcAOoC8+j1Dabhc6210dxpKivoOHyqmjlDpKfiGW8bRzbnwyg9FF4lLrbTNbe5LFS6gtU91iyH0UdUx0zSOo4Ac5HiPBeLdt3NOWfVQ01N7ITVLZYYKieno3yU9HLN/RMlkHJpf4fLzwgmqIDkIgIiICIiAiIgL5mqgEwgM0fenoziHF+7qvoszdoJn5F76bfa1YBHDNIynqH+kMkAdn/05cfQg0rPVQU2O+mji4unG4Nz+9fp80ccZkfIxrAM8RIAx8qyN2o212vtzH6dtp42aZsc1wnGM4PD3j/pLRGF6W4G4fsl2SbE4TA1VyNPa5B+kTA48f7xC3+JBqA3OhGCaynGRkfnW8/71x7K0H/bab/3W/wDFUS/st6PvGkrTW3h91iuNHZ4YpG00zI2cbY+I8iw8+InPNVX2cdjNK7sWG7V9/kuUc1HVNhj8kmawcJYHcwWnnlBtNrg9oc0ggjIIPVcrqWi2QWS00VrpS8wUcEdPGXnLuFjQ0ZPicBdtAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERARfiWaOFhkke1jB1c44A+lfOmrqWsBNNUwzgde7eHY/cg+6JlEBFVu53aH01tZqGKw3S3Xetq5KZtVmijjc1rXOcADxPBz5pPyL09Ab0af1/pm6ajggrbVb7U9zal9xa1nC0MDy7zXO5AFBP0VR6a7TmidS3+ktDIbvQNr5TDQ1tbTCOnqn5xhruIkZOBzA5kA4Vi1WsNOUFQ+mq7/AGmnnjOHxS1kbHsPoILshB66pneXcnVe0GoqHUL2RXXR9Yx1NJRtjYyanqeAlhD+pa4tzzzjDv6qsr8u9KY/2msf1+L8SgustovbV1jQ3fUV3grdJ0lK/wAjtlLxDvJJG4750gOD1yMfqt9eQ7OiqfcPVG1zqq86ip7bqC7sbUU09PRsc23wuLSAGj37yzJyTyLh6OdWbYUE2hNTb2U1HX1lZUWygbIyrqX8c0ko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EBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREH//2Q==",
+      "crop_size": [
+        566,
+        514
+      ],
+      "image_rule": {
+        "model_plot_box": [
+          137,
+          127,
+          410,
+          380
+        ],
+        "plot_box": [
+          167,
+          127,
+          425,
+          390
+        ],
+        "position_check": "Python依据图中轴线和刻度线校准像素位置",
+        "series": [
+          {
+            "color_rgb": [
+              0,
+              0,
+              255
+            ],
+            "marker": "hollow_circle",
+            "name": "2 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                368.86758893280626,
+                389.49999999999994
+              ],
+              "24": [
+                214.1245059288537,
+                245.0731225296442
+              ],
+              "36": [
+                152.2272727272727,
+                183.17588932806316
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 74.61685823754789,
+              "new_value_per_pixel": -0.19157088122605365,
+              "old_intercept": 75.09881422924902,
+              "old_value_per_pixel": -0.1976284584980237,
+              "to": "Python calibrated crop pixels"
+            }
+          },
+          {
+            "color_rgb": [
+              0,
+              128,
+              0
+            ],
+            "marker": "hollow_circle",
+            "name": "20 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                358.5513833992094,
+                389.49999999999994
+              ],
+              "24": [
+                286.33794466403157,
+                317.28656126482207
+              ],
+              "36": [
+                265.7055335968379,
+                296.6541501976284
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 74.61685823754789,
+              "new_value_per_pixel": -0.19157088122605365,
+              "old_intercept": 75.09881422924902,
+              "old_value_per_pixel": -0.1976284584980237,
+              "to": "Python calibrated crop pixels"
+            }
+          }
+        ],
+        "x_discontinuous": false,
+        "x_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 150,
+            "pixel": 166.5,
+            "value": "0"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 172,
+            "pixel": 189.0,
+            "value": "8"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 194,
+            "pixel": 211.5,
+            "value": "12"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 283,
+            "pixel": 316.5,
+            "value": "24"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 372,
+            "pixel": 421.0,
+            "value": "36"
+          }
+        ],
+        "x_title": "time post-CHPV infection",
+        "x_unit": "h",
+        "y_scale": "linear",
+        "y_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 127,
+            "pixel": 128.5,
+            "value": 50
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 178,
+            "pixel": 180.5,
+            "value": 40
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 228,
+            "pixel": 233.0,
+            "value": 30
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 279,
+            "pixel": 285.0,
+            "value": 20
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 329,
+            "pixel": 337.5,
+            "value": 10
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 380,
+            "pixel": 389.5,
+            "value": 0
+          }
+        ],
+        "y_title": "progeny virus (pfu/mL)",
+        "y_unit": "pfu/mL"
+      },
+      "markings": [
+        {
+          "category": "12",
+          "series": "2 MOI",
+          "x": 211.5,
+          "y": 381.5
+        },
+        {
+          "category": "24",
+          "series": "2 MOI",
+          "x": 316.5,
+          "y": 231.5
+        },
+        {
+          "category": "36",
+          "series": "2 MOI",
+          "x": 420.5,
+          "y": 193.5
+        },
+        {
+          "category": "12",
+          "series": "20 MOI",
+          "x": 212.0,
+          "y": 369.0
+        },
+        {
+          "category": "24",
+          "series": "20 MOI",
+          "x": 316.5,
+          "y": 313.5
+        },
+        {
+          "category": "36",
+          "series": "20 MOI",
+          "x": 420.5,
+          "y": 301.5
+        }
+      ],
+      "metric": {
+        "chart_expected_count": 6,
+        "denominator": 11,
+        "display": "0/11（含未读/待复核点）",
+        "name": "暂定一致率（±8%及近零规则；漏读/待复核不计为一致）",
+        "near_zero_absolute_tolerance": 0.05,
+        "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+        "numerator": 0,
+        "relative_tolerance": 0.08,
+        "source_expected_count": 11,
+        "state": "review",
+        "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+        "unmapped_chart_count": 1,
+        "value": 0.0
+      },
+      "source_rule": {
+        "reason": "图中 Fig 1c 对应源表 P2 标注的 Fig 1d 区域；P 列为时间点，Q/S 为 0.2 MOI 重复，T/U/V 为 2 MOI 重复，W/X/Y 为 20 MOI 重复。遮蔽结构显示 2 MOI 与 20 MOI 的连续测量块均从第 4 行开始，且完整时间序列延伸至第 16 行，因此 row_start=4、row_end=16，不能从第 5 行起算或截断到第 12 行。",
+        "rows": [
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "series": [
+          {
+            "aggregate": "mean",
+            "name": "2 MOI",
+            "row_end": 16,
+            "row_start": 4,
+            "value_columns": [
+              "T",
+              "U",
+              "V"
+            ]
+          },
+          {
+            "aggregate": "mean",
+            "name": "20 MOI",
+            "row_end": 16,
+            "row_start": 4,
+            "value_columns": [
+              "W",
+              "X",
+              "Y"
+            ]
+          }
+        ],
+        "sheet": "Experimental replicates",
+        "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+        "value_scale": 1,
+        "x_column": "P",
+        "x_unit": "h",
+        "y_unit": "pfu/mL"
+      },
+      "standard_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\npanel-c,line,time post-CHPV infection,0,h,2 MOI,2.25,pfu/mL,Excel,\"Experimental replicates!P4; T4,U4,V4\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,6,h,2 MOI,49.64743588333334,pfu/mL,Excel,\"Experimental replicates!P5; T5,U5,V5\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,12,h,2 MOI,134.07051266666667,pfu/mL,Excel,\"Experimental replicates!P6; T6,U6,V6\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,24,h,2 MOI,152.24999996666668,pfu/mL,Excel,\"Experimental replicates!P8; T8,U8,V8\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,36,h,2 MOI,181.07051266666667,pfu/mL,Excel,\"Experimental replicates!P10; T10,U10,V10\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,48,h,2 MOI,149.1346154,pfu/mL,Excel,\"Experimental replicates!P12; T12,U12,V12\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,0,h,20 MOI,2.25,pfu/mL,Excel,\"Experimental replicates!P4; W4,X4,Y4\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,6,h,20 MOI,170.3525641,pfu/mL,Excel,\"Experimental replicates!P5; W5,X5,Y5\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,12,h,20 MOI,209.8397436,pfu/mL,Excel,\"Experimental replicates!P6; W6,X6,Y6\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,18,h,20 MOI,204.4423076,pfu/mL,Excel,\"Experimental replicates!P7; W7,X7,Y7\",重复值算术平均；ready\r\npanel-c,line,time post-CHPV infection,24,h,20 MOI,168.50641013333333,pfu/mL,Excel,\"Experimental replicates!P8; W8,X8,Y8\",重复值算术平均；ready\r\n",
+      "standard_rows": [
+        {
+          "aggregate": "mean",
+          "category": "0",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            2.634615,
+            2.25,
+            1.865385
+          ],
+          "series": "2 MOI",
+          "source_cell": "T4,U4,V4",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 2.25,
+          "value_scale": 1,
+          "x_cell": "P4"
+        },
+        {
+          "aggregate": "mean",
+          "category": "6",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            40.5961538,
+            50.32692308,
+            58.01923077
+          ],
+          "series": "2 MOI",
+          "source_cell": "T5,U5,V5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 49.64743588333334,
+          "value_scale": 1,
+          "x_cell": "P5"
+        },
+        {
+          "aggregate": "mean",
+          "category": "12",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            115.211538,
+            149.75,
+            137.25
+          ],
+          "series": "2 MOI",
+          "source_cell": "T6,U6,V6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 134.07051266666667,
+          "value_scale": 1,
+          "x_cell": "P6"
+        },
+        {
+          "aggregate": "mean",
+          "category": "24",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            150.326923,
+            157.2884615,
+            149.1346154
+          ],
+          "series": "2 MOI",
+          "source_cell": "T8,U8,V8",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 152.24999996666668,
+          "value_scale": 1,
+          "x_cell": "P8"
+        },
+        {
+          "aggregate": "mean",
+          "category": "36",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            205.711538,
+            155.4423077,
+            182.0576923
+          ],
+          "series": "2 MOI",
+          "source_cell": "T10,U10,V10",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 181.07051266666667,
+          "value_scale": 1,
+          "x_cell": "P10"
+        },
+        {
+          "aggregate": "mean",
+          "category": "48",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            166.75,
+            146.25,
+            134.4038462
+          ],
+          "series": "2 MOI",
+          "source_cell": "T12,U12,V12",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 149.1346154,
+          "value_scale": 1,
+          "x_cell": "P12"
+        },
+        {
+          "aggregate": "mean",
+          "category": "0",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            2.634615,
+            2.25,
+            1.865385
+          ],
+          "series": "20 MOI",
+          "source_cell": "W4,X4,Y4",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 2.25,
+          "value_scale": 1,
+          "x_cell": "P4"
+        },
+        {
+          "aggregate": "mean",
+          "category": "6",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            152.75,
+            171.0192308,
+            187.2884615
+          ],
+          "series": "20 MOI",
+          "source_cell": "W5,X5,Y5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 170.3525641,
+          "value_scale": 1,
+          "x_cell": "P5"
+        },
+        {
+          "aggregate": "mean",
+          "category": "12",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            195.2115385,
+            225.0961538,
+            209.2115385
+          ],
+          "series": "20 MOI",
+          "source_cell": "W6,X6,Y6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 209.8397436,
+          "value_scale": 1,
+          "x_cell": "P6"
+        },
+        {
+          "aggregate": "mean",
+          "category": "18",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            191.8269231,
+            200.9423077,
+            220.557692
+          ],
+          "series": "20 MOI",
+          "source_cell": "W7,X7,Y7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 204.4423076,
+          "value_scale": 1,
+          "x_cell": "P7"
+        },
+        {
+          "aggregate": "mean",
+          "category": "24",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            145.634615,
+            190.5576923,
+            169.3269231
+          ],
+          "series": "20 MOI",
+          "source_cell": "W8,X8,Y8",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "pfu/mL",
+          "unit_evidence": "Fig 1c；x轴标题 time post-CHPV infection，单位 h；y轴标题 progeny virus (pfu/mL)，单位 pfu/mL；源表 P2 为 Fig 1d，P3 为 Time points，P4 为时间数值，Q2 为 0.2 MOI，T2 为 2 MOI，W2 为 20 MOI。",
+          "value": 168.50641013333333,
+          "value_scale": 1,
+          "x_cell": "P8"
+        }
+      ]
+    }
+  },
+  "D": {
+    "rules_error": "{\"error\":\"\\u6298\\u7ebf\\u56fe\\u89c4\\u5219\\u751f\\u6210\\u5931\\u8d25\\uff1a\\u6e90\\u8868\\u89c4\\u5219\\u6ca1\\u6709\\u8986\\u76d6\\u56fe\\u4e2d\\u5168\\u90e8\\u7cfb\\u5217\\uff0c\\u8bf7\\u68c0\\u67e5\\u6216\\u91cd\\u65b0\\u9009\\u62e9\\u5de5\\u4f5c\\u8868\"}\n"
+  },
+  "F": {
+    "rules": {
+      "crop_size": [
+        566,
+        420
+      ],
+      "image_rule": {
+        "model_plot_box": [
+          168,
+          80,
+          450,
+          366
+        ],
+        "plot_box": [
+          167,
+          75,
+          423,
+          338
+        ],
+        "position_check": "Python依据图中轴线和刻度线校准像素位置",
+        "series": [
+          {
+            "color_rgb": [
+              0,
+              0,
+              255
+            ],
+            "marker": "hollow_circle",
+            "name": "2 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                112.57342657342653,
+                140.0034965034965
+              ],
+              "24": [
+                149.14685314685315,
+                176.57692307692307
+              ],
+              "36": [
+                176.57692307692307,
+                213.15034965034963
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 129.06309751434034,
+              "new_value_per_pixel": -0.3824091778202677,
+              "old_intercept": 127.97202797202797,
+              "old_value_per_pixel": -0.34965034965034963,
+              "to": "Python calibrated crop pixels"
+            }
+          },
+          {
+            "color_rgb": [
+              0,
+              128,
+              0
+            ],
+            "marker": "hollow_circle",
+            "name": "20 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                258.86713286713285,
+                286.2972027972028
+              ],
+              "24": [
+                295.4405594405594,
+                322.87062937062933
+              ],
+              "36": [
+                304.58391608391605,
+                332.01398601398597
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 129.06309751434034,
+              "new_value_per_pixel": -0.3824091778202677,
+              "old_intercept": 127.97202797202797,
+              "old_value_per_pixel": -0.34965034965034963,
+              "to": "Python calibrated crop pixels"
+            }
+          }
+        ],
+        "x_discontinuous": true,
+        "x_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 168,
+            "pixel": 166.5,
+            "value": "0"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 196,
+            "pixel": 189.0,
+            "value": "8"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 224,
+            "pixel": 211.5,
+            "value": "12"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 336,
+            "pixel": 315.5,
+            "value": "24"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 448,
+            "pixel": 419.5,
+            "value": "36"
+          }
+        ],
+        "x_title": "time post-CHPV infection",
+        "x_unit": "h",
+        "y_scale": "linear",
+        "y_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 80,
+            "pixel": 76.0,
+            "value": 100
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 151,
+            "pixel": 141.5,
+            "value": 75
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 223,
+            "pixel": 206.5,
+            "value": 50
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 294,
+            "pixel": 272.0,
+            "value": 25
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 366,
+            "pixel": 337.5,
+            "value": 0
+          }
+        ],
+        "y_title": "% live cells",
+        "y_unit": "%"
+      },
+      "source_rule": {
+        "reason": "Fig 1f 位于 AG2，AG4 为 Time points，AG5:AG7 为横轴实际数据；AH2/AK2 分别为 2 MOI、20 MOI，AH3/AK3 为 MOI 表头，AH4:AM4 为 Set 重复编号，AH5:AM7 为各系列实际数值行；因此横轴取 AG5:AG7，两个系列分别取 AH:AJ 与 AK:AM 的重复值列求平均。",
+        "rows": [
+          5,
+          6,
+          7
+        ],
+        "series": [
+          {
+            "aggregate": "mean",
+            "name": "2 MOI",
+            "row_end": 7,
+            "row_start": 5,
+            "value_columns": [
+              "AH",
+              "AI",
+              "AJ"
+            ]
+          },
+          {
+            "aggregate": "mean",
+            "name": "20 MOI",
+            "row_end": 7,
+            "row_start": 5,
+            "value_columns": [
+              "AK",
+              "AL",
+              "AM"
+            ]
+          }
+        ],
+        "sheet": "Experimental replicates",
+        "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+        "value_scale": 1,
+        "x_column": "AG",
+        "x_unit": "h",
+        "y_unit": "%"
+      }
+    },
+    "result": {
+      "chart_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\npanel-f,line,time post-CHPV infection,12,h,2 MOI,86.04206500956023,%,图像,\"(211.50,112.50)\",像素点检测+线性刻度换算；recognized\r\npanel-f,line,time post-CHPV infection,24,h,2 MOI,68.83365200764818,%,图像,\"(315.50,157.50)\",像素点检测+线性刻度换算；recognized\r\npanel-f,line,time post-CHPV infection,36,h,2 MOI,52.39005736137667,%,图像,\"(419.50,200.50)\",像素点检测+线性刻度换算；recognized\r\npanel-f,line,time post-CHPV infection,12,h,20 MOI,35.18164435946463,%,图像,\"(211.50,245.50)\",像素点检测+线性刻度换算；recognized\r\npanel-f,line,time post-CHPV infection,24,h,20 MOI,9.560229445506693,%,图像,\"(315.50,312.50)\",像素点检测+线性刻度换算；recognized\r\npanel-f,line,time post-CHPV infection,36,h,20 MOI,7.265774378585093,%,图像,\"(419.50,318.50)\",像素点检测+线性刻度换算；recognized\r\n",
+      "chart_rows": [
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "reference_ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.605
+              },
+              "ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.605
+              },
+              "x": 211.5,
+              "y": 112.5
+            }
+          ],
+          "category": "12",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 86.04206500956023,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.605
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.605
+            },
+            "x": 211.5,
+            "y": 112.5
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            198,
+            112,
+            225,
+            141
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "component",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 1.0,
+                "ring_fraction": 0.68
+              },
+              "x": 315.5,
+              "y": 157.5
+            }
+          ],
+          "category": "24",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 68.83365200764818,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.68
+            },
+            "x": 315.5,
+            "y": 157.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            302,
+            149,
+            329,
+            177
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.618
+              },
+              "x": 419.5,
+              "y": 200.5
+            }
+          ],
+          "category": "36",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 52.39005736137667,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.618
+            },
+            "x": 419.5,
+            "y": 200.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            406,
+            176,
+            433,
+            214
+          ],
+          "series": "2 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "reference_ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.575
+              },
+              "ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.575
+              },
+              "x": 211.5,
+              "y": 245.5
+            }
+          ],
+          "category": "12",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 35.18164435946463,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.575
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.575
+            },
+            "x": 211.5,
+            "y": 245.5
+          },
+          "range_fallback": true,
+          "reason": "",
+          "search_window": [
+            198,
+            258,
+            225,
+            287
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "component",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 1.0,
+                "ring_fraction": 0.627
+              },
+              "x": 315.5,
+              "y": 312.5
+            }
+          ],
+          "category": "24",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 9.560229445506693,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.627
+            },
+            "x": 315.5,
+            "y": 312.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            302,
+            295,
+            329,
+            323
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        },
+        {
+          "candidates": [
+            {
+              "radius": 7.400000095367432,
+              "ring_evidence": {
+                "hole_fraction": 0.96,
+                "ring_fraction": 0.596
+              },
+              "x": 419.5,
+              "y": 318.5
+            }
+          ],
+          "category": "36",
+          "chart_id": "panel-f",
+          "chart_type": "line",
+          "chart_value": 7.265774378585093,
+          "image_unit": "%",
+          "position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.596
+            },
+            "x": 419.5,
+            "y": 318.5
+          },
+          "range_fallback": false,
+          "reason": "",
+          "search_window": [
+            406,
+            304,
+            433,
+            333
+          ],
+          "series": "20 MOI",
+          "status": "recognized",
+          "threshold": "hough",
+          "unit": "%",
+          "value_axis_title": "% live cells",
+          "value_source": "python_pixel_marker"
+        }
+      ],
+      "comparison": [
+        {
+          "absolute_error": 1.1079,
+          "aggregate": "mean",
+          "category": "12",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.605
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.605
+            },
+            "x": 211.5,
+            "y": 112.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "%",
+          "chart_value": 86.04206500956023,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.012713,
+          "replicates": [
+            88.78,
+            86.76,
+            85.91
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AH5,AI5,AJ5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 6.972,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AH5,AI5,AJ5",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 87.15,
+          "value_scale": 1,
+          "x_cell": "AG5"
+        },
+        {
+          "absolute_error": 0.1155,
+          "aggregate": "mean",
+          "category": "24",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.68
+            },
+            "x": 315.5,
+            "y": 157.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "%",
+          "chart_value": 68.83365200764818,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.001675,
+          "replicates": [
+            68.65809,
+            64.38419,
+            73.80515
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AH6,AI6,AJ6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 5.515931466666667,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AH6,AI6,AJ6",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 68.94914333333334,
+          "value_scale": 1,
+          "x_cell": "AG6"
+        },
+        {
+          "absolute_error": 0.044,
+          "aggregate": "mean",
+          "category": "36",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.618
+            },
+            "x": 419.5,
+            "y": 200.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "2 MOI",
+          "chart_series_original": "2 MOI",
+          "chart_unit": "%",
+          "chart_value": 52.39005736137667,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.000839,
+          "replicates": [
+            46.93423,
+            60.53512,
+            49.83278
+          ],
+          "series": "2 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AH7,AI7,AJ7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 4.194723466666667,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AH7,AI7,AJ7",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 52.434043333333335,
+          "value_scale": 1,
+          "x_cell": "AG7"
+        },
+        {
+          "absolute_error": 2.0384,
+          "aggregate": "mean",
+          "category": "12",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "reference_ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.575
+            },
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.575
+            },
+            "x": 211.5,
+            "y": 245.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "20 MOI",
+          "chart_series_original": "20 MOI",
+          "chart_unit": "%",
+          "chart_value": 35.18164435946463,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.054765,
+          "replicates": [
+            43.07,
+            36.44,
+            32.15
+          ],
+          "series": "20 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AK5,AL5,AM5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 2.9776,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AK5,AL5,AM5",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 37.22,
+          "value_scale": 1,
+          "x_cell": "AG5"
+        },
+        {
+          "absolute_error": 0.1521,
+          "aggregate": "mean",
+          "category": "24",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 1.0,
+              "ring_fraction": 0.627
+            },
+            "x": 315.5,
+            "y": 312.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "20 MOI",
+          "chart_series_original": "20 MOI",
+          "chart_unit": "%",
+          "chart_value": 9.560229445506693,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.015665,
+          "replicates": [
+            17.4498,
+            5.852962,
+            5.834371
+          ],
+          "series": "20 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AK6,AL6,AM6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 0.7769902133333334,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AK6,AL6,AM6",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 9.712377666666667,
+          "value_scale": 1,
+          "x_cell": "AG6"
+        },
+        {
+          "absolute_error": 0.0937,
+          "aggregate": "mean",
+          "category": "36",
+          "chart_axis": null,
+          "chart_confidence": null,
+          "chart_id": "panel-f",
+          "chart_position": {
+            "radius": 7.400000095367432,
+            "ring_evidence": {
+              "hole_fraction": 0.96,
+              "ring_fraction": 0.596
+            },
+            "x": 419.5,
+            "y": 318.5
+          },
+          "chart_read_reason": "",
+          "chart_read_status": "recognized",
+          "chart_series": "20 MOI",
+          "chart_series_original": "20 MOI",
+          "chart_unit": "%",
+          "chart_value": 7.265774378585093,
+          "chart_value_source": "python_pixel_marker",
+          "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+          "comparison_status": "matched",
+          "formula_cells": [],
+          "reason": "",
+          "relative_error": 0.013067,
+          "replicates": [
+            2.898551,
+            11.92865,
+            6.688963
+          ],
+          "series": "20 MOI",
+          "series_match_basis": "exact_category_series",
+          "series_match_evidence": "类别与模型原始系列标签分别按规范化全等匹配",
+          "source_cell": "AK7,AL7,AM7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "tolerance": {
+            "absolute_limit": 0.5737643733333333,
+            "axis_span": null,
+            "pixel_floor": null,
+            "relative_limit": 0.08,
+            "rule": "legacy",
+            "value_per_px": null
+          },
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "unit_normalization_evidence": {
+            "axis_ratio_explicit": false,
+            "axis_title": "% live cells",
+            "normalized_unit": null,
+            "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+            "source_cell": "AK7,AL7,AM7",
+            "source_ratio_explicit": false,
+            "source_unit": "%",
+            "source_value_header": ""
+          },
+          "value": 7.172054666666666,
+          "value_scale": 1,
+          "x_cell": "AG7"
+        }
+      ],
+      "crop_artifact": {
+        "artifact_id": "042d73513152a27cdded537a",
+        "crop_absolute_path": "E:\\zh3g\\Desktop\\Soochow_University\\graduate_third_one\\机器视觉\\机器视觉项目\\.runtime\\chart_region_crops\\c4ea5f95a8aa589e1dfff6d9\\9f9c60e691f06b0b\\042d73513152a27cdded537a\\crop.png",
+        "crop_path": "chart_region_crops/c4ea5f95a8aa589e1dfff6d9/9f9c60e691f06b0b/042d73513152a27cdded537a/crop.png",
+        "crop_sha256": "94a12e6065c93de9e2d05876c6ccc4ac040ccdce9cbf87b362641cbad1f1c6df",
+        "preview_path": "chart_region_crops/c4ea5f95a8aa589e1dfff6d9/9f9c60e691f06b0b/042d73513152a27cdded537a/preview.jpg",
+        "preview_sha256": "361c039ab81833b076cd81879899c17d69869619d4d01cbb29983dc3ffac034c"
+      },
+      "crop_preview_data_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAGkAjYDASIAAhEBAxEB/8QAHAABAAIDAQEBAAAAAAAAAAAAAAcIBAUGAwIB/8QAYBAAAQMDAgMDBgYNBgoHBQkAAQACAwQFEQYHEiExCBNBFCIyUWFxFRg3dYGzFiMzQlRWcoKRk5TR0hdSYqGxsiQ0NURjc3SSosEmNjhDRVPCdoSVtNQoRlVkw9Ph8PH/xAAbAQEAAwEBAQEAAAAAAAAAAAAAAwQFAQIGB//EADURAQACAQIEAwYEBgIDAAAAAAABAgMEEQUSITETQVEGMmFxgaEVIpHhFDNCUrHRc8EkYvD/2gAMAwEAAhEDEQA/ALUoiICIiAiIgImR60QEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBcTvNr2bbbby6aipIY56yEMjp2S54O8e8NBdjqBknHjjC7ZVe7XlDrwwy1kNURooRU7JoO9j51PeOweH0v5vsQc7txqbtCblON+st+e+3x1YgldJ5OyPPmlwbG5vPDXA/Srht6Km/Zjtm6E77ZV2OuMejY7oRXw99E3iIDe880jiPLh6K5A6BAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQFDXa2+Ri4f7XTfWBTKo8340Jdtxtu6rT9lNMKyWeGRpqJCxmGvyeYB/sQcX2NPknqfnef6uJTuow7PO3d52x0LNY766kdVvr5alpppDIzgcxgHMgc8tKk9AREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAJwFr7PqG0ahglns9zorjDFIYZJKWZsrWPHVpLScEZHL2rkN2NO601VSU1p0zfaexW2ZsvwrV8BdUd3gcLIvVnzsnI8Ofgo77HMgptr7zJjLY7tM7Huhj/cgmqv1npu1XOK1V9/tVJcJcd3Sz1cbJX56YaTnmtpUVUFHTyVNTLHDDG0ufJI4NawDqSTyAVP8ARGiLNuNstuHr2/03ll/kqKuoirJHEvhMUTZQG88YJcQfZgeAWVrPWFy1R2fttbVU1c2b3XtoayXiPFLHDIYwCfH7w8/FqC01i1VYdTtlfY7zbrm2I4kNHUsl4D7eEnC2qrXedOWjaXtFaFj0pSNttHead9HV00TncEoyWgnJPP0D7259az9faj7QtJrG6waVsbKixsmxRymmgdxR4HPLnZPPPVBYVFUDVm73aG0NbWXPUdvpbdRySiBsslHCQXkEhvmuJ6NP6FaTQ90qr5oyxXWux5XW2+nqJuEYHG+NrjgDpzKDdoiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiAiIgIiICIiDyqwTSygAkljgAPcoT7J+nbrYNvbrRXy1V1tmlusrxDVwOie5hijGQHAHHI8/YpxRBUuktO4W2mktX7WUWhrpeI71UTC3XSkbxQCKVoY4uOMNPAByJGCTnour1zslfqXZHSNqscLKy/aXnZXOgjOe+e4l0rWHxIcRj1hvrwrE4CYCCvFho9V7v7y6f1fdtIXLTFn03TO8y4AtfPUHiOGAgEjicOeMYb1ycKwwaAMYX7hEEA9tID+S63cv/GIvqZlLe23yd6X+aaT6lqiTtpfJbbvniL6mZS3tt8nml/mmk+pag6NCcDKIehQcdrXc+zaSs1/q4ZIrrcLFAyoqrbTTtE7GuLQC4dWjDgSccgtrZNYWm8ywUTKqGK6vo4q6W2vlb5RTxvaCONg5jHEB/wD6oS3js1bTX3VWp59K0NmtlBb8O1DFMTV3IvYGCERh3BglwY4yMcAB4nGOn2jsFwtWr7jXz6Wt0lHcqNlXBquKZ7p69sha4MlZI9zmvIOSG4aC3kMYwHZ6z3Ms2k7RfqmKSK53Gx0zaqptlPO0TtYSMFw6tGDknHIfQtjYtZ2i9upKRtXBBdZ6GKvktkkrfKII3tB89o5jHEAVDG8llrYr/qfU02laC0W23Wwl2oo5nGruBdGGCBsYdwYJcGEyNcA0Z58lv9pLBcLbq+suc2lbfPR3SgZV0+q453GorWycLmxyske4tcQckNw3zRgYwAHVXnd2z0dVptlnjF/pr5dTavKaCZr46aQdeI+OBk45cgSurs2orRqGOeS0XKjuDKeZ1PM6mlEgjkb1aSOhCrVWWGus9xtouFhodBSaivTqOjt1DNJIJ3d3I0Szlr8MaTI2Md1wP4ZHHIAAUxbJWausGmaqguGibfpKaKse3uaGbvY6oYH24Eku59BxEnAHTogkRERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERBAPbS+S23fPEX1Mylvbb5PNL/ADTSfUtUSdtL5Lbd88RfUzKW9tvk80v800n1LUHRoiIPGsoqa4U0lLWU8NTTyjhkimYHsePUQeRC0Gt4tUw6eczRLLY26NewMbWDEYjHUADkD0x4dV0q4ndzcWLbPSM157hlRVySNp6SF5w18pBOXePCACT7seKtaHHkyajHTFWLWmY2ie0/P4erzaYiJmUQTaz3mumrqrQVTTaUqK8UvlE0E0DXQviOORJOD1HLCnbQsWootM0bNVMtzLq0ObI2gGImtBPAAPycdOSq7neK3zu3ifSxZmpwZHuZH/ipAwTCOYZgDn1xz9qsptdr2n3G0dSX2KHyeV5dFUQB2RFK30gD4jmCPYQvq/aXSeHgpfDTHyxtFpp3i+3WJ+Hogw23naZn6+jpam3UdZJBJU0lPO+nf3sLpIw4xPxjiaT0PtCyMIi+KWRERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERAREQEREBERBAPbS+S23fPEX1Mylvbb5PNL/NNJ9S1RJ20vktt3zxF9TMpb22+TzS/zTSfUtQdGiIgKMO0JoCv1/ofye0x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",
+      "crop_size": [
+        566,
+        420
+      ],
+      "image_rule": {
+        "model_plot_box": [
+          168,
+          80,
+          450,
+          366
+        ],
+        "plot_box": [
+          167,
+          75,
+          423,
+          338
+        ],
+        "position_check": "Python依据图中轴线和刻度线校准像素位置",
+        "series": [
+          {
+            "color_rgb": [
+              0,
+              0,
+              255
+            ],
+            "marker": "hollow_circle",
+            "name": "2 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                112.57342657342653,
+                140.0034965034965
+              ],
+              "24": [
+                149.14685314685315,
+                176.57692307692307
+              ],
+              "36": [
+                176.57692307692307,
+                213.15034965034963
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 129.06309751434034,
+              "new_value_per_pixel": -0.3824091778202677,
+              "old_intercept": 127.97202797202797,
+              "old_value_per_pixel": -0.34965034965034963,
+              "to": "Python calibrated crop pixels"
+            }
+          },
+          {
+            "color_rgb": [
+              0,
+              128,
+              0
+            ],
+            "marker": "hollow_circle",
+            "name": "20 MOI",
+            "point_x_values": [
+              "12",
+              "24",
+              "36"
+            ],
+            "point_y_ranges": {
+              "12": [
+                258.86713286713285,
+                286.2972027972028
+              ],
+              "24": [
+                295.4405594405594,
+                322.87062937062933
+              ],
+              "36": [
+                304.58391608391605,
+                332.01398601398597
+              ]
+            },
+            "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+            "point_y_ranges_transform": {
+              "from": "AI crop pixels",
+              "new_intercept": 129.06309751434034,
+              "new_value_per_pixel": -0.3824091778202677,
+              "old_intercept": 127.97202797202797,
+              "old_value_per_pixel": -0.34965034965034963,
+              "to": "Python calibrated crop pixels"
+            }
+          }
+        ],
+        "x_discontinuous": true,
+        "x_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 168,
+            "pixel": 166.5,
+            "value": "0"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 196,
+            "pixel": 189.0,
+            "value": "8"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 224,
+            "pixel": 211.5,
+            "value": "12"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 336,
+            "pixel": 315.5,
+            "value": "24"
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 448,
+            "pixel": 419.5,
+            "value": "36"
+          }
+        ],
+        "x_title": "time post-CHPV infection",
+        "x_unit": "h",
+        "y_scale": "linear",
+        "y_ticks": [
+          {
+            "alignment": "affine",
+            "model_pixel": 80,
+            "pixel": 76.0,
+            "value": 100
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 151,
+            "pixel": 141.5,
+            "value": 75
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 223,
+            "pixel": 206.5,
+            "value": 50
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 294,
+            "pixel": 272.0,
+            "value": 25
+          },
+          {
+            "alignment": "affine",
+            "model_pixel": 366,
+            "pixel": 337.5,
+            "value": 0
+          }
+        ],
+        "y_title": "% live cells",
+        "y_unit": "%"
+      },
+      "markings": [
+        {
+          "category": "12",
+          "series": "2 MOI",
+          "x": 211.5,
+          "y": 112.5
+        },
+        {
+          "category": "24",
+          "series": "2 MOI",
+          "x": 315.5,
+          "y": 157.5
+        },
+        {
+          "category": "36",
+          "series": "2 MOI",
+          "x": 419.5,
+          "y": 200.5
+        },
+        {
+          "category": "12",
+          "series": "20 MOI",
+          "x": 211.5,
+          "y": 245.5
+        },
+        {
+          "category": "24",
+          "series": "20 MOI",
+          "x": 315.5,
+          "y": 312.5
+        },
+        {
+          "category": "36",
+          "series": "20 MOI",
+          "x": 419.5,
+          "y": 318.5
+        }
+      ],
+      "metric": {
+        "chart_expected_count": 6,
+        "denominator": 6,
+        "display": "6/6（100.0%）",
+        "name": "标准点读数一致率（±8%及近零规则；非盲测准确率）",
+        "near_zero_absolute_tolerance": 0.05,
+        "note": "分母为规则范围内有实际测量值或公式的全部应比较源表数据点；系列自身全空白的格点不当作必读点，公式无缓存、图上漏读、重叠和无法区分点均计入。绝对误差须不超过max(8%×|源表值|, 0.05)，未扩大容差。范围由AI提出，不是独立盲测准确率。",
+        "numerator": 6,
+        "relative_tolerance": 0.08,
+        "source_expected_count": 6,
+        "state": "complete",
+        "tolerance_rule": "绝对误差 <= max(0.08×|源表值|, 0.05)",
+        "unmapped_chart_count": 0,
+        "value": 1.0
+      },
+      "source_rule": {
+        "reason": "Fig 1f 位于 AG2，AG4 为 Time points，AG5:AG7 为横轴实际数据；AH2/AK2 分别为 2 MOI、20 MOI，AH3/AK3 为 MOI 表头，AH4:AM4 为 Set 重复编号，AH5:AM7 为各系列实际数值行；因此横轴取 AG5:AG7，两个系列分别取 AH:AJ 与 AK:AM 的重复值列求平均。",
+        "rows": [
+          5,
+          6,
+          7
+        ],
+        "series": [
+          {
+            "aggregate": "mean",
+            "name": "2 MOI",
+            "row_end": 7,
+            "row_start": 5,
+            "value_columns": [
+              "AH",
+              "AI",
+              "AJ"
+            ]
+          },
+          {
+            "aggregate": "mean",
+            "name": "20 MOI",
+            "row_end": 7,
+            "row_start": 5,
+            "value_columns": [
+              "AK",
+              "AL",
+              "AM"
+            ]
+          }
+        ],
+        "sheet": "Experimental replicates",
+        "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+        "value_scale": 1,
+        "x_column": "AG",
+        "x_unit": "h",
+        "y_unit": "%"
+      },
+      "standard_csv": "子图,图表类型,横轴名称,横轴值,横轴单位,系列,数值,数值单位,来源,来源位置,处理方式\r\npanel-f,line,time post-CHPV infection,12,h,2 MOI,87.15,%,Excel,\"Experimental replicates!AG5; AH5,AI5,AJ5\",重复值算术平均；ready\r\npanel-f,line,time post-CHPV infection,24,h,2 MOI,68.94914333333334,%,Excel,\"Experimental replicates!AG6; AH6,AI6,AJ6\",重复值算术平均；ready\r\npanel-f,line,time post-CHPV infection,36,h,2 MOI,52.434043333333335,%,Excel,\"Experimental replicates!AG7; AH7,AI7,AJ7\",重复值算术平均；ready\r\npanel-f,line,time post-CHPV infection,12,h,20 MOI,37.22,%,Excel,\"Experimental replicates!AG5; AK5,AL5,AM5\",重复值算术平均；ready\r\npanel-f,line,time post-CHPV infection,24,h,20 MOI,9.712377666666667,%,Excel,\"Experimental replicates!AG6; AK6,AL6,AM6\",重复值算术平均；ready\r\npanel-f,line,time post-CHPV infection,36,h,20 MOI,7.172054666666666,%,Excel,\"Experimental replicates!AG7; AK7,AL7,AM7\",重复值算术平均；ready\r\n",
+      "standard_rows": [
+        {
+          "aggregate": "mean",
+          "category": "12",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            88.78,
+            86.76,
+            85.91
+          ],
+          "series": "2 MOI",
+          "source_cell": "AH5,AI5,AJ5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 87.15,
+          "value_scale": 1,
+          "x_cell": "AG5"
+        },
+        {
+          "aggregate": "mean",
+          "category": "24",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            68.65809,
+            64.38419,
+            73.80515
+          ],
+          "series": "2 MOI",
+          "source_cell": "AH6,AI6,AJ6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 68.94914333333334,
+          "value_scale": 1,
+          "x_cell": "AG6"
+        },
+        {
+          "aggregate": "mean",
+          "category": "36",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            46.93423,
+            60.53512,
+            49.83278
+          ],
+          "series": "2 MOI",
+          "source_cell": "AH7,AI7,AJ7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 52.434043333333335,
+          "value_scale": 1,
+          "x_cell": "AG7"
+        },
+        {
+          "aggregate": "mean",
+          "category": "12",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            43.07,
+            36.44,
+            32.15
+          ],
+          "series": "20 MOI",
+          "source_cell": "AK5,AL5,AM5",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 37.22,
+          "value_scale": 1,
+          "x_cell": "AG5"
+        },
+        {
+          "aggregate": "mean",
+          "category": "24",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            17.4498,
+            5.852962,
+            5.834371
+          ],
+          "series": "20 MOI",
+          "source_cell": "AK6,AL6,AM6",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 9.712377666666667,
+          "value_scale": 1,
+          "x_cell": "AG6"
+        },
+        {
+          "aggregate": "mean",
+          "category": "36",
+          "formula_cells": [],
+          "reason": "",
+          "replicates": [
+            2.898551,
+            11.92865,
+            6.688963
+          ],
+          "series": "20 MOI",
+          "source_cell": "AK7,AL7,AM7",
+          "source_sheet": "Experimental replicates",
+          "status": "ready",
+          "uncached_formula_cells": [],
+          "unit": "%",
+          "unit_evidence": "Fig 1f；x轴标题 time post-CHPV infection，单位 h；y轴标题 % live cells，单位 %；源表 AG4 为 Time points，AH4/AK4 为 2 MOI/20 MOI 系列，AH3/AK3 为 MOI 表头，AH5:AM7 为数值区。",
+          "value": 7.172054666666666,
+          "value_scale": 1,
+          "x_cell": "AG7"
+        }
+      ]
+    }
+  }
+}

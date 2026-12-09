@@ -58,7 +58,13 @@ def chat(provider, api_key, messages, max_tokens=900, timeout=None, *, compact=F
         "max_tokens": max_tokens,
         "stream": False,
     }
-    if compact and provider.get("id") == config.ECLOUD_PROVIDER_ID:
+    # Compact structured extraction must not spend the token budget on hidden
+    # reasoning. Apply the same protocol to a local profile pointed at a
+    # DeepSeek-compatible endpoint; unrelated OpenAI-compatible providers keep
+    # their original payload and can still opt in through `thinking`.
+    compact_provider = provider.get("id") == config.ECLOUD_PROVIDER_ID
+    compact_model = str(provider.get("model") or "").strip().lower().startswith("deepseek")
+    if compact and (compact_provider or compact_model):
         payload["thinking"] = {"type": "disabled"}
     if thinking is not None:
         payload["thinking"] = thinking

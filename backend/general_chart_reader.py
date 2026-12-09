@@ -10,6 +10,9 @@ import json
 import math
 import csv
 import io
+import re
+
+from PIL import Image
 
 from . import ai, providers
 from .vlm_chart_reader import VLMChartReaderError, _model_failure, _safe_image_png
@@ -257,3 +260,158 @@ def read_categorical_bubble(image_bytes: bytes, *, chart_id="C", provider_id=Non
         return _validate(ai.model_object(text), chart_id)
     except (ValueError, TypeError, KeyError) as exc:
         raise VLMChartReaderError("invalid_response", "分类气泡图读数无效：" + type(exc).__name__) from None
+
+
+def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
+    """Transcribe a pie chart's printed values and its slice geometry in one call.
+
+    The returned chart keeps the same ``points`` contract as ``read_chart_direct``
+    (so the pie aggregation module can reuse it) and adds a pixel-space ``geometry``
+    block plus per-slice start/end angles measured clockwise from 12 o'clock.
+    """
+    png = _safe_image_png(image_bytes)
+    with Image.open(io.BytesIO(png)) as opened:
+        width, height = opened.size
+    provider = providers.get_config(provider_id)
+    key = providers.get_api_key(provider["id"]) if provider else None
+    if not provider or not key:
+        raise VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
+    prompt = (
+        "只观察这张裁剪图，转录一张饼图，不要参考任何外部数据。像素坐标以输入图左上角为(0,0)，"
+        f"输入图尺寸为宽 {width} 像素、高 {height} 像素。角度以 12 点钟方向为 0°，顺时针增加，单位为度，范围 0 到 360。"
+        "只转录图上直接印出的百分比数字，不猜测源表、标准值或缺失数值。返回严格 JSON："
+        '{"chart_title":"图中可见标题或空字符串","value_name":"数值含义，如 占比","value_unit":"单位，如 %",'
+        '"geometry":{"center":{"x":圆心像素,"y":圆心像素},"radius":外半径像素,"start_angle":0,'
+        '"direction":"clockwise","angle_convention":"12点钟为0度，顺时针，单位度"},'
+        '"slices":[{"label":"扇区标签原文","printed_value":图上印刷的百分比数字或null,'
+        '"label_position":{"x":扇区标签处像素,"y":扇区标签处像素},'
+        '"start_angle":起始角度,"end_angle":结束角度,"confidence":0到1或null}]}. '
+        "slices 按顺时针顺序排列，相邻扇区角度应连续，最后一个扇区 end_angle 接近 360。"
+        "无法辨认的标签 printed_value 填 null，不要编造。除上述字段外不要增加字段。"
+    )
+    response = ai.chat(provider, key, [{"role": "user", "content": [
+        {"type": "text", "text": prompt}, ai.image_part(png)]}],
+        max_tokens=8000, timeout=180, compact=True)
+    if not response.get("ok"):
+        raise _model_failure(response)
+    if response.get("finish_reason") == "length":
+        raise VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
+    raw = response.get("content") or ""
+    if len(raw) > MAX_RESPONSE_CHARS:
+        raise VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
+    try:
+        payload = ai.model_object(raw)
+        return _validate_pie_payload(payload, width, height, chart_id)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc)) from None
+
+
+def _coerce_printed_value(raw):
+    """Accept a numeric printed value, or extract the number from '25.16 %' etc."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
+        return float(raw)
+    if isinstance(raw, str):
+        cleaned = raw.strip().replace('−', '-').replace('–', '-').replace(' ', '')
+        match = re.search(r'[-+]?\d+(?:,\d{3})*(?:\.\d+)?', cleaned)
+        if match:
+            try:
+                return float(match.group(0).replace(',', ''))
+            except ValueError:
+                return None
+    return None
+
+
+def _validate_pie_payload(payload, width, height, chart_id):
+    if not isinstance(payload, dict):
+        raise ValueError("返回必须是 JSON 对象")
+    geometry = payload.get("geometry")
+    slices = payload.get("slices")
+    if not isinstance(geometry, dict):
+        raise ValueError("缺少 geometry 几何信息")
+    if not isinstance(slices, list) or not slices or len(slices) > MAX_POINTS:
+        raise ValueError("slices 必须是非空数组")
+
+    center = geometry.get("center")
+    if not isinstance(center, dict) or not _finite(center.get("x")) or not _finite(center.get("y")):
+        raise ValueError("圆心坐标无效")
+    cx, cy = float(center["x"]), float(center["y"])
+    if not (0 <= cx <= width and 0 <= cy <= height):
+        raise ValueError("圆心超出图像范围")
+    radius = geometry.get("radius")
+    if not _finite(radius) or not 0 < float(radius) <= max(width, height):
+        raise ValueError("半径无效")
+    if geometry.get("direction") != "clockwise":
+        raise ValueError("当前仅支持顺时针排列的饼图")
+    start_angle = geometry.get("start_angle")
+    if not _finite(start_angle):
+        raise ValueError("起始角度无效")
+
+    value_unit = str(payload.get("value_unit") or "%")
+    if not isinstance(value_unit, str):
+        raise ValueError("数值单位无效")
+    points = []
+    seen_labels = set()
+    for index, item in enumerate(slices):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index + 1} 个扇区格式无效")
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"第 {index + 1} 个扇区缺少标签")
+        label = label.strip()
+        if label.casefold() in seen_labels:
+            raise ValueError(f"扇区标签重复：{label}")
+        seen_labels.add(label.casefold())
+
+        position = item.get("label_position")
+        if not isinstance(position, dict) or not _finite(position.get("x")) or not _finite(position.get("y")):
+            raise ValueError(f"扇区 {label} 缺少标签位置")
+        px, py = float(position["x"]), float(position["y"])
+        if not (0 <= px <= width and 0 <= py <= height):
+            raise ValueError(f"扇区 {label} 标签位置超出图像范围")
+
+        a0, a1 = item.get("start_angle"), item.get("end_angle")
+        if not _finite(a0) or not _finite(a1):
+            raise ValueError(f"扇区 {label} 起止角度无效")
+        a0, a1 = float(a0), float(a1)
+        if not (0 <= a0 <= 360 and 0 <= a1 <= 360) or a1 < a0:
+            raise ValueError(f"扇区 {label} 角度范围无效")
+
+        raw_value = item.get("printed_value")
+        value = _coerce_printed_value(raw_value)
+        review_reason = None
+        if raw_value is not None and value is None:
+            review_reason = "印刷数值无法解析，需人工核对"
+        confidence = item.get("confidence")
+        if not _unit(confidence) and confidence is not None:
+            confidence = None
+
+        points.append({
+            "category": label,
+            "series": "",
+            "value": value,
+            "unit": value_unit,
+            "value_source": "printed" if value is not None else "unknown",
+            "confidence": confidence,
+            "position": {"x": px, "y": py},
+            "status": "recognized" if value is not None else "review",
+            "review_reason": review_reason,
+            "slice": {"start_angle": a0, "end_angle": a1},
+        })
+
+    return {
+        "chart_id": str(chart_id),
+        "chart_type": "pie",
+        "chart_title": str(payload.get("chart_title") or ""),
+        "value_name": str(payload.get("value_name") or "占比"),
+        "value_unit": value_unit,
+        "geometry": {
+            "center": {"x": cx, "y": cy},
+            "radius": float(radius),
+            "start_angle": float(start_angle),
+            "direction": "clockwise",
+            "angle_convention": "12点钟为0度，顺时针，单位度",
+        },
+        "points": points,
+    }

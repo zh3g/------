@@ -1,0 +1,156 @@
+{
+  "plot_box": [
+    167,
+    127,
+    425,
+    390
+  ],
+  "x_title": "time post-CHPV infection",
+  "x_unit": "h",
+  "x_ticks": [
+    {
+      "value": "0",
+      "pixel": 166.5,
+      "model_pixel": 137
+    },
+    {
+      "value": "8",
+      "pixel": 189.0,
+      "model_pixel": 160
+    },
+    {
+      "value": "12",
+      "pixel": 211.5,
+      "model_pixel": 183
+    },
+    {
+      "value": "24",
+      "pixel": 316.5,
+      "model_pixel": 270
+    },
+    {
+      "value": "36",
+      "pixel": 421.0,
+      "model_pixel": 357
+    }
+  ],
+  "x_discontinuous": false,
+  "y_title": "progeny virus (pfu/mL)",
+  "y_unit": "pfu/mL",
+  "y_scale": "linear",
+  "y_ticks": [
+    {
+      "value": 50,
+      "pixel": 128.5,
+      "model_pixel": 126
+    },
+    {
+      "value": 40,
+      "pixel": 180.5,
+      "model_pixel": 176
+    },
+    {
+      "value": 30,
+      "pixel": 233.0,
+      "model_pixel": 227
+    },
+    {
+      "value": 20,
+      "pixel": 285.0,
+      "model_pixel": 278
+    },
+    {
+      "value": 10,
+      "pixel": 337.5,
+      "model_pixel": 329
+    },
+    {
+      "value": 0,
+      "pixel": 389.5,
+      "model_pixel": 380
+    }
+  ],
+  "series": [
+    {
+      "name": "2 MOI",
+      "color_rgb": [
+        0,
+        0,
+        255
+      ],
+      "marker": "hollow_circle",
+      "point_x_values": [
+        "12",
+        "24",
+        "36"
+      ],
+      "point_y_ranges": {
+        "12": [
+          368.94881889763775,
+          389.49999999999994
+        ],
+        "24": [
+          214.81496062992122,
+          245.64173228346453
+        ],
+        "36": [
+          163.4370078740157,
+          194.26377952755902
+        ]
+      },
+      "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+      "point_y_ranges_transform": {
+        "from": "AI crop pixels",
+        "to": "Python calibrated crop pixels",
+        "old_value_per_pixel": -0.1968503937007874,
+        "new_value_per_pixel": -0.19157088122605365,
+        "old_intercept": 74.80314960629921,
+        "new_intercept": 74.61685823754789
+      }
+    },
+    {
+      "name": "20 MOI",
+      "color_rgb": [
+        0,
+        128,
+        0
+      ],
+      "marker": "hollow_circle",
+      "point_x_values": [
+        "12",
+        "24",
+        "36"
+      ],
+      "point_y_ranges": {
+        "12": [
+          358.6732283464567,
+          384.36220472440937
+        ],
+        "24": [
+          297.01968503937,
+          327.84645669291336
+        ],
+        "36": [
+          286.7440944881889,
+          317.57086614173227
+        ]
+      },
+      "point_y_ranges_coordinate_space": "calibrated_crop_pixels",
+      "point_y_ranges_transform": {
+        "from": "AI crop pixels",
+        "to": "Python calibrated crop pixels",
+        "old_value_per_pixel": -0.1968503937007874,
+        "new_value_per_pixel": -0.19157088122605365,
+        "old_intercept": 74.80314960629921,
+        "new_intercept": 74.61685823754789
+      }
+    }
+  ],
+  "model_plot_box": [
+    137,
+    126,
+    400,
+    380
+  ],
+  "position_check": "Python依据图中轴线和刻度线校准像素位置"
+}

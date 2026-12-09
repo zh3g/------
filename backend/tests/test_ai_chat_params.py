@@ -80,6 +80,18 @@ def test_local_entry_loads_profile_without_changing_ecloud(monkeypatch, tmp_path
     assert "test-local" not in str(providers.list_public())
 
 
+def test_local_deepseek_profile_disables_thinking_for_compact_json():
+    captured = {}
+    provider = {"id": "local-env", "model": "deepseek-v4.1-flash",
+                "base_url": "https://example.invalid/v1"}
+    with mock.patch.object(ai.netguard, "validate_request_url"), \
+         mock.patch.object(ai.requests, "Session", side_effect=lambda: FakeSession(captured)):
+        result = ai.chat(provider, "test-key", [{"role": "user", "content": "json"}],
+                         max_tokens=321, compact=True)
+    assert result["ok"] is True
+    assert captured["json"]["thinking"] == {"type": "disabled"}
+
+
 def test_explicit_thinking_and_json_mode_are_added_only_when_requested():
     assert _chat_payload(thinking={"type": "disabled"},
                          response_format={"type": "json_object"}) == {

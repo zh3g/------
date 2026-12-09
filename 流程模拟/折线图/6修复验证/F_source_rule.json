@@ -1,0 +1,38 @@
+{
+  "sheet": "Experimental replicates",
+  "x_column": "AG",
+  "rows": [
+    5,
+    6,
+    7
+  ],
+  "x_unit": "h",
+  "y_unit": "%",
+  "value_scale": 1,
+  "unit_evidence": "Fig 1f 面板位于 AG2:AM7；AG4 为 Time points，AG5 为数值时间点；AH3 为 2 MOI，AK3 为 20 MOI；图轴标题为 % live cells，源表表头未说明 0–1 比例，故 value_scale=1。",
+  "series": [
+    {
+      "name": "2 MOI",
+      "row_start": 5,
+      "row_end": 7,
+      "value_columns": [
+        "AH",
+        "AI",
+        "AJ"
+      ],
+      "aggregate": "mean"
+    },
+    {
+      "name": "20 MOI",
+      "row_start": 5,
+      "row_end": 7,
+      "value_columns": [
+        "AK",
+        "AL",
+        "AM"
+      ],
+      "aggregate": "mean"
+    }
+  ],
+  "reason": "图例系列为 2 MOI 与 20 MOI，对应 Fig 1f 区域 AG2:AM7；AG 列为时间点，AH-AJ 为 2 MOI 的三个重复，AK-AM 为 20 MOI 的三个重复；occupied_rows 显示 AG、AH、AI、AJ、AK、AL、AM 均在 5-7 行有数据。"
+}
