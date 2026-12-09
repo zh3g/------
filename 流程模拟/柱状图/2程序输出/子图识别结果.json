@@ -1,0 +1,20 @@
+{
+  "说明": "整图多子图定位与候选推荐结果（用于 Python 安全裁剪 B 子图；严格不含 Excel 数值）。",
+  "图片": "1用户输入/642752v2_fig1.png",
+  "图片尺寸": [1600, 868],
+  "关联工作簿": "1用户输入/642752_file02.xlsx",
+  "推荐子图": {
+    "candidate_id": "panel-2",
+    "panel_id": "p1-panel-2",
+    "panel_label": "B",
+    "chart_type": "grouped_bar",
+    "coordinates": "normalized_xyxy_0_1",
+    "original_box": [0.225, 0.011, 0.419, 0.509],
+    "original_pixel_box": [360, 9, 671, 442],
+    "crop_pixel_box": [344, 0, 687, 464],
+    "crop_size": [343, 464],
+    "margin_px": [16, 22],
+    "crop_file": "2程序输出/裁剪子图_B.png",
+    "recommend_reason": "B 子图横轴类别（AON/LV、AON/AAR、AAR/LV）与图例（SCoR2+/+、SCoR2-/-）和 Sheet1 中 Figure=1B 的 Condition 标签逐一对应。"
+  }
+}

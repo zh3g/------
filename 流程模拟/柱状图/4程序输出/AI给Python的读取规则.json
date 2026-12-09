@@ -1,0 +1,133 @@
+{
+  "说明": "B 子图纯看图 VLM 初始读取规则：坐标为增强后子图（686×928）的归一化比例 [0, 1]；严格不含任何 Excel 源表数据。运行 读取柱状图.py 时将由 Python 执行裁剪、cwh-auto 增强、OpenCV 刻度与柱顶精修及线性标定。",
+  "图片": "1用户输入/642752v2_fig1.png",
+  "图片尺寸": [1600, 868],
+  "子图": "B",
+  "裁剪像素范围_xyxy": [344, 0, 687, 464],
+  "增强预设": "auto",
+  "观察结果": {
+    "panel_id": "p1-panel-2",
+    "panel_label": "B",
+    "chart_type": "grouped_bar",
+    "title": "",
+    "x_label": "",
+    "y_label": "Percentage",
+    "y_unit": "%",
+    "categories": [
+      "AON/LV",
+      "AON/AAR",
+      "AAR/LV"
+    ],
+    "series": [
+      "SCoR2+/+",
+      "SCoR2-/-"
+    ],
+    "legend": [
+      {
+        "series": "SCoR2+/+",
+        "color_or_marker": "黑色圆点"
+      },
+      {
+        "series": "SCoR2-/-",
+        "color_or_marker": "品红色方块"
+      }
+    ],
+    "x_axis": {
+      "scale": "categorical",
+      "ticks": []
+    },
+    "y_axis": {
+      "scale": "linear",
+      "baseline_value": 0,
+      "ticks": [
+        { "value": 100, "y_ratio": 0.1794 },
+        { "value": 80,  "y_ratio": 0.2805 },
+        { "value": 60,  "y_ratio": 0.3815 },
+        { "value": 40,  "y_ratio": 0.4828 },
+        { "value": 20,  "y_ratio": 0.5836 },
+        { "value": 0,   "y_ratio": 0.6843 }
+      ]
+    },
+    "y_axes": {},
+    "points": [
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/LV",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.3185,
+        "position_y_ratio": 0.5808,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": ""
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/LV",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.4074,
+        "position_y_ratio": 0.6526,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "短柱顶边与部分方块重叠"
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/AAR",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.5547,
+        "position_y_ratio": 0.438,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": ""
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/AAR",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.6436,
+        "position_y_ratio": 0.6088,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "由柱顶两侧定位"
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AAR/LV",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.7908,
+        "position_y_ratio": 0.4661,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": ""
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AAR/LV",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.8797,
+        "position_y_ratio": 0.4645,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "由可见横边定位"
+      }
+    ]
+  }
+}

@@ -1,1 +1,0 @@
-"E:\zh3g\Desktop\Soochow_University\graduate_third_one\机器视觉\机器视觉项目\新的项目目标\ChartAudit基础流程与进阶创新.md" 严格按照这个方案，哪些不清楚直接问我，我一直都在线，做完一个看一下 文档，符不符合要求，注意 哪些是用python做的，哪些是要用配置的ai完成的，用我的这种方法，基本没有带待复核 的

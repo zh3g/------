@@ -1,0 +1,64 @@
+{
+  "说明": "由 AI 仅查看数字遮蔽后的 Excel 结构预览生成的 B 子图源表提取规则，已核对单元格映射；由 Python 读取原始工作簿提取真实数值。",
+  "sheet": "Sheet1",
+  "mode": "aggregate",
+  "header_rows": [1],
+  "unit": "%",
+  "reason": "B列图号后缀与面板B一致，C2:C7的组合标签逐一对应图上的类别和图例系列。每根柱映射至D列Mean表头下的对应单格，单位依据图上的Percentage数值轴。",
+  "groups": [
+    {
+      "category": "AON/LV",
+      "series": "SCoR2+/+",
+      "range": "D2:D2",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C2",
+      "series_cell": "C2"
+    },
+    {
+      "category": "AON/LV",
+      "series": "SCoR2-/-",
+      "range": "D3:D3",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C3",
+      "series_cell": "C3"
+    },
+    {
+      "category": "AON/AAR",
+      "series": "SCoR2+/+",
+      "range": "D4:D4",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C4",
+      "series_cell": "C4"
+    },
+    {
+      "category": "AON/AAR",
+      "series": "SCoR2-/-",
+      "range": "D5:D5",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C5",
+      "series_cell": "C5"
+    },
+    {
+      "category": "AAR/LV",
+      "series": "SCoR2+/+",
+      "range": "D6:D6",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C6",
+      "series_cell": "C6"
+    },
+    {
+      "category": "AAR/LV",
+      "series": "SCoR2-/-",
+      "range": "D7:D7",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C7",
+      "series_cell": "C7"
+    }
+  ]
+}
