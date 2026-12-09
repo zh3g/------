@@ -576,7 +576,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 4
+const barReaderVersion = 5
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -969,6 +969,9 @@ function candidateValueColumns(candidate) {
   return `${candidateColumn(candidate, 'value_col')}（${candidate?.headers?.value || '数值'}）`
 }
 function sourceLocation(row) {
+  if (row?.source_rows?.length && result.value?.candidate?.id_col) {
+    return `${row.source_sheet}!${result.value.candidate.id_col}${row.source_rows[0]} 等 ${row.source_rows.length} 个单元格`
+  }
   if (row?.source_location_type === 'csv_record' || row?.source_row !== undefined) {
     const filename = row.source_file || source.value?.name || 'CSV'
     return `${filename} / 第 ${row.source_row} 条记录 · 第 ${row.source_column} 列（${row.source_column_name || ''}）`
@@ -1369,10 +1372,16 @@ function geometryText(position, axis) {
                     :aria-label="`第 ${number} 项读数明细`" @click="barDetail = barDetail === number ? null : number">{{ number }}</button></td>
                   <td class="bar-label">{{ row.category || '—' }}<small v-if="(row.chart_series || row.series) && (row.chart_series || row.series) !== '单系列'">{{ row.chart_series || row.series }}</small></td>
                   <td class="mono">{{ fmt(row.chart_value) }} <small v-if="row.chart_value != null">{{ row.chart_unit || row.image_unit || (!hasComparison ? row.unit : '') }}</small></td>
-                  <td v-if="hasComparison" class="mono">{{ fmt(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></td>
+                  <td v-if="hasComparison" class="mono">
+                    <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ a.statistic === 'mean' ? '均值' : '中位数' }} {{ fmt(a.value) }}</div></template>
+                    <template v-else>{{ fmt(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
+                  </td>
                   <td v-if="hasComparison" class="mono">{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td>
                   <td><strong class="bar-status" :class="status">{{ statusText(status) }}</strong></td>
-                  <td v-if="hasComparison" class="bar-cell">{{ sourceLocation(row) }}</td>
+                  <td v-if="hasComparison" class="bar-cell">
+                    <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ sourceLocation(a) }}</div></template>
+                    <template v-else>{{ sourceLocation(row) }}</template>
+                  </td>
                 </tr>
                 <tr v-if="barDetail === number" class="bar-detail"><td :colspan="hasComparison ? 7 : 4">
                   <dl>
@@ -1382,6 +1391,7 @@ function geometryText(position, axis) {
                     <div><dt>读取方式</dt><dd>{{ readingMethodText(row.chart_value_source || row.value_source) }}</dd></div>
                     <div><dt>置信度</dt><dd>{{ row.confidence_level || confidenceText(row.chart_confidence ?? row.confidence) }}</dd></div>
                     <div v-if="hasComparison"><dt>绝对误差</dt><dd>{{ fmt(row.absolute_error) }}</dd></div>
+                    <div v-if="row.source_rows?.length && result.candidate?.id_col" class="wide"><dt>计数来源 · {{ row.source_sheet }}</dt><dd>{{ row.source_rows.map(n => result.candidate.id_col + n).join('、') }}</dd></div>
                     <div class="wide"><dt>位置 / 轴刻度</dt><dd>{{ geometryText(row.chart_position ?? row.position, row.chart_axis ?? row.axis) }}</dd></div>
                     <div class="wide"><dt>说明</dt><dd>{{ comparisonReason(row) }}</dd></div>
                   </dl>

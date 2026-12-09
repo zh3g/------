@@ -764,6 +764,9 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                     metric_complete = False
                     row["comparison_status"] = "review"
                     row["comparison_reason"] = chart.get("reason") or "图读值或标签待复核，暂不计入一致率"
+                elif src["value"] is None:
+                    metric_complete = False
+                    row["comparison_reason"] = "已定位源表行，尚无唯一可比较的标准值"
                 else:
                     chart_unit = chart.get("unit")
                     source_unit = src.get("unit") or unit
@@ -1101,6 +1104,18 @@ def _auto_source_rule(candidates, extract, chart, points, review_reason):
         evidence.extend(r.get("source_category", r.get("category")) for r in rows)
         terms = set(re.findall(r"[^\W_]+", " ".join(str(x) for x in evidence if x).casefold()))
         eligible.append((rule, chart_terms & terms))
+    if eligible and all(r.get("mode") == "count_distinct" for r, _ in eligible):
+        schemas = {(r["sheet"], r["header_row"], r["category_col"], r["id_col"]) for r, _ in eligible}
+        if len(schemas) == 1:
+            scope = axis_title + " " + str(chart.get("chart_title") or "")
+            if re.search(r"\ball (?:the )?genes\b|全部基因|所有基因", scope, re.I):
+                scoped = [r for r, _ in eligible if not r.get("filter_col")]
+            else:
+                scoped = [r for r, _ in eligible if re.fullmatch(
+                    r"(?:with )?experimental evidence|实验证据", r["headers"].get("filter") or "", re.I)]
+            if len(scoped) == 1:
+                # _complete_workbook labels this subset as provisional without a caption.
+                return scoped[0], None
     if len(eligible) == 1 and (not review_reason or len(candidates) > 1):
         return eligible[0][0], None
     if len(eligible) > 1:
@@ -1269,6 +1284,27 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
                 xlsx_bytes, c, sheets), chart_info, chart_rows, review_reason)
             if candidate is None:
                 return _no_auto_source(chart_info, chart_rows, why)
+            summary = _summary_columns(candidate, sheets)
+            if summary:
+                panel_label = str(panel_label or "").strip()
+                if re.fullmatch(r"[A-Za-z]", panel_label):
+                    sheet = next(s for s in sheets if s["sheet"] == candidate["sheet"])
+                    header = next(r for r in sheet["preview"] if r["row"] == candidate["header_row"])
+                    figure = next(c for c in header["cells"] if c["text"].casefold() == "figure")
+                    col = re.sub(r"\d+$", "", figure["cell"])
+                    marks = [c["text"] for r in sheet["preview"]
+                             if candidate["data_start_row"] <= r["row"] <= candidate["data_end_row"]
+                             for c in r["cells"] if c["cell"] == col + str(r["row"])]
+                    letters = {m[-1].upper() for m in marks if re.fullmatch(r"(?:<numeric>|\d+)[A-Za-z]", m)}
+                    if letters and letters != {panel_label.upper()}:
+                        return _no_auto_source(chart_info, chart_rows, "图上面板字母与候选源表 Figure 列不一致。")
+                titles = " ".join(str(chart_info.get(k) or "") for k in ("chart_title", "value_axis_title"))
+                explicit = [name for name, pattern in (("mean", r"\bmean\b|均值|平均"),
+                                                       ("median", r"\bmedian\b|中位数")) if re.search(pattern, titles, re.I)]
+                if len(explicit) == 1:
+                    candidate = {**candidate, "value_col": summary[explicit[0]]}
+                else:
+                    return _summary_comparison(chart_info, chart_rows, xlsx_bytes, candidate, sheets, summary)
             selected_by, review_reason = "AI自动匹配", None
         elif len(candidates) > 1 or review_reason:
             options = [_candidate_preview(xlsx_bytes, c, sheets) for c in candidates]
@@ -1291,6 +1327,52 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
             selected_by = "AI唯一候选"
 
     return _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, review_reason, selected_by)
+
+
+def _summary_columns(candidate, sheets):
+    if (not candidate.get("category_aliases") or candidate.get("series_col")
+            or candidate.get("headers", {}).get("category", "").casefold() != "condition"):
+        return {}
+    sheet = next(s for s in sheets if s["sheet"] == candidate["sheet"])
+    headers = next((r["cells"] for r in sheet["preview"] if r["row"] == candidate["header_row"]), [])
+    if not any(c["text"].casefold() == "figure" for c in headers):
+        return {}
+    cols = {}
+    for name in ("mean", "median"):
+        matches = [c["cell"] for c in headers if c["text"].casefold() == name]
+        if len(matches) != 1:
+            return {}
+        cols[name] = re.sub(r"\d+$", "", matches[0])
+    return cols if candidate.get("value_col") in cols.values() else {}
+
+
+def _summary_comparison(chart, points, blob, candidate, sheets, columns):
+    """Rows are identifiable even when the figure does not identify its statistic."""
+    from . import workbook_candidates as wc
+    options = {}
+    standards, rules = [], []
+    for name, col in columns.items():
+        rule, rows, _ = wc.extract_standard_rows(blob, {**candidate, "value_col": col}, sheets)
+        rules.append(rule)
+        for src in rows:
+            key = (src["category"], src["series"])
+            options.setdefault(key, []).append(dict(statistic=name, value=src["value"],
+                                                   source_sheet=src["source_sheet"], source_cell=src["source_cell"]))
+            standards.append({**src, "statistic": name})
+    result = _no_auto_source(chart, points, "")
+    blank = [{**r, "value": None, "source_cell": None} for r in standards if r["statistic"] == "mean"]
+    comparison, _ = _compare_rows(points, blank, candidate, False)
+    reason = "已按图上标签定位源表行。图中未标明柱高采用均值还是中位数，两列分别列出。"
+    for row in comparison:
+        row.update(source_alternatives=options.get((row["category"], row["series"]), []),
+                   comparison_reason=reason, comparison_status="review")
+    result.update(status="review", review_reason=reason, standard_rows=standards,
+                  standard_csv=wc.standard_csv(standards), comparison=comparison, candidate_count=len(rules),
+                  diagnostics=diagnose(chart, points, []),
+                  intermediate_json=_intermediate_json(chart, points, options=[{"candidate": r} for r in rules]),
+                  metric=dict(state="review", name="源表行匹配", value=None, numerator=0, denominator=len(points),
+                              display=f"已定位 {len(options)} 行 · 统计量待证实", note=reason))
+    return result
 
 
 def _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, review_reason, selected_by):

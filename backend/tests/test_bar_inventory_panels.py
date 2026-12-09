@@ -151,3 +151,50 @@ def test_real_inventory_count_matches_audited_records():
     _, rows, complete = wc.extract_standard_rows(blob, inventory_rule(CLASSES), sheets)
     assert complete and [r["value"] for r in rows] == COUNTS
     assert all(len(set(r["source_rows"])) == r["value"] for r in rows)
+
+
+def test_online_signed_axis_with_shifted_x_and_two_summary_columns(monkeypatch, tmp_path):
+    from backend.cwh_reader.chart_reader import refine_bar_y_ratios_with_cv
+    labels = ["+/+ sham", "-/- sham", "+/+ I/R", "-/- I/R"]
+    path = tmp_path / "panel.png"
+    with Image.open(local_sample(DATA / "figures" / "642752v2_fig1.png")) as image:
+        image.crop((1232, 0, 1600, 444)).save(path)
+    path = enhance_image(path, tmp_path / "enhanced")["enhanced_path"]
+    points = [dict(category=c, series="", value_source="axis_position", confidence="high",
+                   review_status="ok", position_x_ratio=x, position_y_ratio=y)
+              for c,x,y in zip(labels, [.27,.45,.63,.81], [.54,.55,.36,.48])]
+    payload = dict(chart_type="bar", points=points, y_axis=dict(scale="linear", ticks=[
+        dict(value=v, y_ratio=r) for v,r in zip([1.5,1,.5,0,-.5],[.125,.27,.415,.56,.705])]))
+    cv = refine_bar_y_ratios_with_cv(path, payload)
+    assert cv["ticks_refined"] == 5 and cv["points_refined"] == 3
+    assert [p["position_x_ratio"] for p in points] == pytest.approx([.378,.537,.697,.858], abs=.01)
+    assert points[0]["cv_position_y_ratio"] == pytest.approx((503-.0617*255)/888, abs=.004)
+    assert points[1]["position_y_ratio"] is None and points[1]["review_status"] == "review"
+
+    blob = local_sample(DATA / "source" / "642752_file02.xlsx").read_bytes()
+    info = dict(chart_title="未知", value_axis_title="Troponin-I", chart_types=["bar"],
+                image_unit="ng/mL", chart_legend_series=[], observation={"panel_label": "E"})
+    bars = [{**p,"unit":"ng/mL","image_unit":"ng/mL"} for p in chart_points(labels, [.06,None,.71,.25])]
+    rule = dict(sheet="Sheet1", header_row=1, data_start_row=14, data_end_row=17, category_col="C",
+                value_col="D", category_aliases={c:"Troponin-1 SCoR2"+c for c in labels}, unit="ng/mL", reason="面板E")
+    monkeypatch.setattr(wc.providers, "get_config", lambda _: {"id":"codex-session"})
+    monkeypatch.setattr(wc.providers, "get_api_key", lambda _: "")
+    def propose(provider, key, messages):
+        prompt = messages[-1]["content"]
+        assert "图未标明统计量也要定位行" in prompt and "0.7063" not in prompt
+        return {"candidates":[rule], "review_reason":None}
+    monkeypatch.setattr(wc, "_request_structure", propose)
+    result = chart_upload._analyze_workbook(info, bars, blob, None, None, None, True)
+    assert result["metric"]["value"] is None and len(result["comparison"]) == 4
+    for i, r in enumerate(result["comparison"],14):
+        assert [a["source_cell"] for a in r["source_alternatives"]] == [f"D{i}", f"F{i}"]
+        assert r["absolute_error"] is None and r["relative_error"] is None
+    assert "statistic" in result["standard_csv"]
+
+
+def test_inventory_resolves_unique_header_names_from_model():
+    blob = local_sample(DATA / "source" / "617125_file31.xlsx").read_bytes()
+    sheets = wc.inspect_workbook(blob, chart_labels=CLASSES, bar_labels=set(CLASSES))
+    rule = dict(inventory_rule(CLASSES), category_col="Class", id_col="Gene", filter_col="With experimental evidence")
+    confirmed = wc.validate_candidate(rule, sheets)
+    assert [confirmed[k] for k in ("id_col","category_col","filter_col")] == ["A","C","D"]

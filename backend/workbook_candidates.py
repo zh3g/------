@@ -374,14 +374,37 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
             context["workbook_sheets"] = inventories
             return ("为单系列基因计数柱状图提出可执行的计数规则。只返回 JSON："
                     '{"candidates":[{"mode":"count_distinct","sheet":"表名","header_row":表头行号,'
-                    '"id_col":"基因标识列","category_col":"分类列","categories":["图中所有类别原文"],'
-                    '"filter_col":"纳入条件列或null","filter_equals":"Y或null","reason":"范围依据"}],"review_reason":null}。'
+                    '"id_col":"A","category_col":"C","categories":["图中所有类别原文"],'
+                    '"filter_col":null,"filter_equals":null,"reason":"范围依据"}],"review_reason":null}。'
+                    "上述列字母只是格式示例，每个列字段必须按本表表头地址填写实际 Excel 列字母。"
                     "Python 拆分多类别成员关系，在每类中按基因标识去重。EC number 是标识符，不能当作柱高。"
                     "用图上明确的统计人群选择过滤条件；整表计数时两个 filter 字段都传 JSON null。"
                     "如果图中只说基因数，表中有独立的实验验证标记，可提出验证子集作为有条件的计数方案，"
                     "在 reason 中说明图中没有指明这一条件。Python 会将未被图文独立证明的口径标为暂定。"
                     "存在多个同样有根据的口径时返回多个候选，不得依据读数选择。\n" +
                     json.dumps(context, ensure_ascii=False, separators=(",", ":")))
+    summaries = []
+    for sheet in sheets:
+        for row in sheet["preview"]:
+            headers = {c["text"].casefold(): c["cell"] for c in row["cells"]}
+            if {"figure", "condition", "mean", "median"} <= headers.keys():
+                cols = {k: re.sub(r"\d+$", "", headers[k]) for k in ("figure", "condition", "mean", "median")}
+                records = [{"row": r["row"], **{k: c["text"] for c in r["cells"]
+                            for k in ("figure", "condition") if c["cell"] == cols[k]+str(r["row"])}}
+                           for r in sheet["preview"] if r["row"] > row["row"]]
+                summaries.append(dict(sheet=sheet["sheet"], header_row=row["row"], columns=cols, records=records))
+    if (summaries and len(summaries) == len(sheets) and chart_types and "bar" in chart_types
+            and not legends - {"", "单系列"}):
+        context["workbook_sheets"] = summaries
+        return ("仅定位本子图对应的 Condition 行。表含 Mean、Median；这两个统计量由 Python 分别取数。"
+                "请返回一个普通行结构候选，以 Mean 列作为行定位的 value_col；这不代表图一定画均值。"
+                "图未标明统计量也要定位行。结合印刷面板字母与 Figure、项目名称、每个标签及符号；"
+                "例如同一面板内 +/+ sham 只对应一个带相同基因型和处理的完整标签。不得混合不同面板。"
+                "给每个图上标签填写 category_aliases，值是原表 Condition 的精确全文。"
+                '只输出 {"candidates":[{"sheet":"原表名","header_row":行号,"data_start_row":首行,"data_end_row":末行,'
+                '"category_col":"类别列字母","value_col":"均值列字母","category_aliases":{"图标签":"原标签"},'
+                '"unit":"图示单位","reason":"行定位依据"}],"review_reason":null}。'
+                "只有行本身不可定位时才返回空候选。\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":")))
     def represented(wanted, labels):
         return bool(wanted) and all(any(x == y or (x in {"+", "-", "−"} and y.endswith(x.replace("−", "-")))
                                         for y in labels) for x in wanted)
@@ -628,10 +651,15 @@ def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
                 raise WorkbookCandidateError("分类计数过滤条件必须为明确的肯定标记")
         elif candidate.get("filter_equals") is not None:
             raise WorkbookCandidateError("分类计数缺少过滤列")
-        cols = [_column_index(candidate[k], k) for k in fields]
+        header = next((r for r in sheet["preview"] if r["row"] == row), {})
+        cols = []
+        for field in fields:
+            ref = candidate[field]
+            matches = [re.sub(r"\d+$", "", c["cell"]) for c in header.get("cells", [])
+                       if isinstance(ref, str) and ref.strip().casefold() == c["text"].casefold()]
+            cols.append(_column_index(matches[0] if len(matches) == 1 else ref, field))
         if len(set(cols)) != len(cols) or max(cols)>sheet["max_column"]:
             raise WorkbookCandidateError("分类计数列重叠或超出工作表")
-        header = next((r for r in sheet["preview"] if r["row"] == row), {})
         by_cell = {c["cell"]: c["text"] for c in header.get("cells", [])}
         names = [by_cell.get(f"{get_column_letter(col)}{row}", "") for col in cols]
         if (not re.fullmatch(r"(?:metabolic )?(?:class|category)|类别|分类", names[0], re.I)
@@ -1040,6 +1068,8 @@ def standard_csv(rows):
     columns = ("category", "series", "value", "unit", "source_sheet", "source_cell",
                "category_cell", "series_cell", "status", "reason", "source_category", "source_series",
                "raw_value", "raw_values", "number_format", "value_scale", "source_rows")
+    if any("statistic" in row for row in rows):
+        columns += ("statistic",)
     writer.writerow(list(columns))
     for row in rows:
         writer.writerow([row.get(k, "") if row.get(k) is not None else "" for k in columns])

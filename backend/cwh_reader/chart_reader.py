@@ -927,6 +927,30 @@ def _solid_bar_tips(gray, frame, points):
     return tips
 
 
+def _category_tick_centers(gray, frame, points, centers):
+    """Verify one projecting x tick per single-series category below a signed plot."""
+    if (len(points) < 3 or len(centers) != len(points) or len(set(centers.values())) != len(points)
+            or len({p.get("category") for p in points}) != len(points)
+            or any(p.get("series") not in (None, "", "单系列") for p in points)):
+        return {}
+    left, right = frame["x_plot_span"]
+    base = round(frame["y_baseline"])
+    stroke = max(1, base - frame["y_baseline_top"])
+    band = gray[base+stroke+1:base+2*stroke+4, left+1:right]
+    if len(band) < 3:
+        return {}
+    cols = np.flatnonzero((band < 155).mean(axis=0) >= .85) + left+1
+    ticks = [g for g in np.split(cols, np.flatnonzero(np.diff(cols) > 1)+1) if len(g)]
+    if len(ticks) != len(points) or any(len(g) > max(5, 3*stroke) for g in ticks):
+        return {}
+    xs = [float(g.mean()) for g in ticks]
+    gaps = np.diff(xs)
+    if (gaps.min() < 5 or gaps.max() > 1.18*gaps.min()
+            or max(xs[0]-left, right-xs[-1]) > gaps.max()):
+        return {}
+    return dict(zip(sorted(centers, key=centers.get), xs))
+
+
 def refine_bar_y_ratios_with_cv(image_path, chart_data):
     """Refine image-only positions with the local spine and linear ticks for each bar."""
     chart_type = chart_data.get("chart_type")
@@ -954,6 +978,12 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
     points = chart_data.get("points") or []
     centers = _bar_centers(points, w)
     _align_bar_columns(img, detected, centers, points)
+    tick_centers = {}
+    if len(detected) == 1 and not named:
+        signed_values = [parse_number(t.get("value")) for t in main.get("ticks", []) if isinstance(t, dict)]
+        if any(v is not None and v < 0 for v in signed_values) and any(v is not None and v > 0 for v in signed_values):
+            tick_centers = _category_tick_centers(gray, detected[0], points, centers)
+            centers.update(tick_centers)
     ordered_x = [-math.inf, *sorted(set(centers.values())), math.inf]
     neighbors = {x: (left, right) for left, x, right in zip(ordered_x, ordered_x[1:], ordered_x[2:])}
     # An implicit shared scale can be split only when its ticks can actually be
@@ -1052,6 +1082,9 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
             skipped += 1
             continue
         frame = bindings[key]
+        if i in tick_centers:
+            pt["vlm_position_x_ratio"] = pt["position_x_ratio"]
+            pt["position_x_ratio"] = round(tick_centers[i] / w, 7)
         base = frame.get("bar_origin_px", frame["y_baseline"])
         axis_top = frame.get("bar_origin_top", frame["y_baseline_top"])
         hint = round(yr*h)
@@ -1070,8 +1103,15 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
             down = _detect_bar_top_and_center(img[::-1], x, flipped, min(flipped,h-1-hint),
                                               _baseline_top(gray[::-1], flipped, frame["x_plot_span"]),
                                               neighbors[centers[i]], min_width)
+            if i in tick_centers:
+                tolerance = max(2, .08 * min(gaps))
+                if up and abs(up[1] - x) > tolerance:
+                    up = None
+                if down and abs(down[1] - x) > tolerance:
+                    down = None
             if bool(up) == bool(down):
                 pt["review_status"] = "review"
+                pt["position_y_ratio"] = None
                 pt["note"] = "; ".join(filter(None, [pt.get("note"), "零线附近无法唯一分辨柱体顶边和误差棒"]))
                 skipped += 1
                 continue
@@ -1101,7 +1141,7 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
         original_x = parse_ratio(pt["position_x_ratio"])
         left, right = bindings[key]["x_plot_span"]
         if left <= center_x <= right and (i in solid_tips or abs(center_x / w - original_x) <= .08):
-            pt["vlm_position_x_ratio"] = original_x
+            pt.setdefault("vlm_position_x_ratio", original_x)
             pt["position_x_ratio"] = round(center_x / w, 7)
         pt["note"] = "; ".join(filter(None, [pt.get("note"), f"CV 精修柱顶比例 {yr:.4f}->{ratio:.4f}"]))
         points_refined += 1
