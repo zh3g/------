@@ -289,21 +289,33 @@ def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
         "slices 按顺时针顺序排列，相邻扇区角度应连续，最后一个扇区 end_angle 接近 360。"
         "无法辨认的标签 printed_value 填 null，不要编造。除上述字段外不要增加字段。"
     )
-    response = ai.chat(provider, key, [{"role": "user", "content": [
-        {"type": "text", "text": prompt}, ai.image_part(png)]}],
-        max_tokens=8000, timeout=180, compact=True)
-    if not response.get("ok"):
-        raise _model_failure(response)
-    if response.get("finish_reason") == "length":
-        raise VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
-    raw = response.get("content") or ""
-    if len(raw) > MAX_RESPONSE_CHARS:
-        raise VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
-    try:
-        payload = ai.model_object(raw)
-        return _validate_pie_payload(payload, width, height, chart_id)
-    except (ValueError, TypeError, KeyError) as exc:
-        raise VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc)) from None
+    # 视觉模型偶发返回截断或无法通过校验的 JSON（如某个扇区缺标签）。硬错误
+    # （配额/认证/网络）不重试；可恢复错误带反馈最多重试 3 次，与折线图一致。
+    feedback = ""
+    for attempt in range(3):
+        response = ai.chat(provider, key, [{"role": "user", "content": [
+            {"type": "text", "text": prompt + feedback}, ai.image_part(png)]}],
+            max_tokens=8000, timeout=180, compact=True)
+        if not response.get("ok"):
+            raise _model_failure(response)
+        if response.get("finish_reason") == "length":
+            retry_error = VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
+        else:
+            raw = response.get("content") or ""
+            if len(raw) > MAX_RESPONSE_CHARS:
+                retry_error = VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
+            else:
+                try:
+                    payload = ai.model_object(raw)
+                    return _validate_pie_payload(payload, width, height, chart_id)
+                except (ValueError, TypeError, KeyError) as exc:
+                    retry_error = VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc))
+        if attempt == 2:
+            raise retry_error
+        feedback = (
+            "\n上次回答不完整或未通过校验。请只返回一个完整 JSON 对象，确保每个扇区都有"
+            "非空 label、标签位置和连续角度，不要输出 Markdown 或额外文字。"
+        )
 
 
 def _coerce_printed_value(raw):
