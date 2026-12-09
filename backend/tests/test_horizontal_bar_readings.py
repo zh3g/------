@@ -59,6 +59,27 @@ def test_exact_zero_tick_is_zero_even_when_other_printed_ticks_have_pixel_roundo
     assert rows[0]["chart_value"] == 0
 
 
+def test_zero_height_follows_its_own_cv_tick_across_an_imperfect_affine_fit():
+    image = Image.new("RGB", (240, 200), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line((40, 30, 40, 150), fill="black", width=2)
+    draw.line((40, 150, 215, 150), fill="black", width=2)
+    for y in (30, 70, 110, 150):
+        draw.line((34, y, 40, y), fill="black", width=2)
+    encoded = BytesIO()
+    image.save(encoded, format="PNG")
+    ratios = (.78, .565, .379, .17)
+    obs = {"chart_type": "bar", "y_axis": {"scale": "linear", "ticks": [
+        {"value": i * 20, "y_ratio": y} for i, y in enumerate(ratios)
+    ]}, "points": [{"category": "None", "position_x_ratio": .5,
+                    "position_y_ratio": ratios[0], "value_source": "axis_position",
+                    "confidence": "high", "review_status": "ok"}]}
+    rows, _, result = cwh_integration.read_observation(encoded.getvalue(), "C", obs)
+    assert result["cv_refinement"]["ticks_refined"] == 4
+    assert rows[0]["chart_value"] == 0
+    assert rows[0]["position"]["y"] == pytest.approx(obs["y_axis"]["ticks"][0]["y_ratio"])
+
+
 def test_auxiliary_numbers_inside_bars_are_checked_against_physical_caps():
     image = Image.new("RGB",(320,240),"white")
     d = ImageDraw.Draw(image)

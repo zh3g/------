@@ -1265,7 +1265,13 @@ def _refine_vertical_bar_geometry(image_path, chart_data):
             continue
         pt["vlm_position_y_ratio"] = yr
         if key in transforms:
-            yr = float(np.polyval(transforms[key], yr))
+            # A model point exactly on its labeled zero follows that measured
+            # tick. Fitting all ticks can shift it a fraction of a pixel.
+            zero_tick = next((t for t in axis.get("ticks", []) if isinstance(t, dict)
+                              and parse_number(t.get("value")) == 0
+                              and (old_zero := parse_ratio(t.get("vlm_y_ratio"))) is not None
+                              and abs(yr - old_zero) <= 1e-7), None)
+            yr = zero_tick["y_ratio"] if zero_tick else float(np.polyval(transforms[key], yr))
             if not 0 <= yr <= 1 and i not in solid_tips:
                 pt["review_status"] = "review"
                 skipped += 1
