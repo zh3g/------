@@ -114,6 +114,13 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
     formulas, values = _open_pair(blob)
     sheets, previews = [], []
     target_labels = {_display(label).casefold() for label in (chart_labels or []) if _display(label)}
+    # A numeric treatment label printed on the chart can identify a header.
+    # Restore only the complete chart phrase, never unobserved sheet values.
+    chart_phrases = [x for x in (bar_labels or ()) if isinstance(x, str)
+                     and re.search(r"[a-zA-Z]", x) and re.search(r"\d", x)]
+    phrase_pattern = (re.compile(r"(?<![\w.+-])(?:" + "|".join(re.escape(x) for x in
+                                 sorted(chart_phrases, key=len, reverse=True)) + r")(?![\w.+/-])", re.I)
+                      if chart_phrases else None)
     try:
         for fs, vs in zip(formulas.worksheets, values.worksheets):
             rows, cols = sheet_dimensions(fs)
@@ -121,6 +128,7 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                 raise WorkbookCandidateError(
                     "工作表“%s”超过处理范围（最多 %d 行、%d 列）" % (fs.title, MAX_ROWS, MAX_COLS))
             first_rows, priority = [], {}
+            response_blocks, response_block = [], None
             text_columns, vocabulary, numeric_runs, header_cells = set(), {}, {}, []
             repeated_labels, sample_rows = {}, {}
             visible_labels = set(bar_labels or ())
@@ -148,6 +156,14 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                     else:
                         label = _display(val)
                         shown = _mask_numeric_text(val)
+                        if phrase_pattern and "<numeric>" in shown:
+                            fragments, offset = [], 0
+                            for match in phrase_pattern.finditer(label):
+                                fragments.extend((_mask_numeric_text(label[offset:match.start()]), match.group()))
+                                offset = match.end()
+                            if fragments:
+                                fragments.append(_mask_numeric_text(label[offset:]))
+                                shown = " ".join(part for part in fragments if part)[:PREVIEW_TEXT_CHARS]
                         if (bar_labels is not None and _number(val) is None
                                 and shown != "<numeric>" and
                                 (label in visible_labels or (cell.column_letter in text_columns
@@ -198,6 +214,23 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                                 (safe and (label.casefold() in _HEADER_TERMS
                                            or re.fullmatch(r"[\w -]{1,32}[+-]", label)))):
                             header_cells.append({"cell": cell.coordinate, "text": label})
+                if bar_labels is not None:
+                    by_col = {re.sub(r"\d+$", "", c["cell"]): c["text"] for c in cells}
+                    labels = {v.casefold(): k for k,v in by_col.items()}
+                    if {"options", "responses"} <= labels.keys() and previous and len(previous["cells"]) == 1:
+                        response_block = {"header_row": row_number, "question": previous["cells"][0]["text"],
+                                          "category_col": labels["options"], "value_col": labels["responses"], "options":[]}
+                    elif response_block:
+                        option = by_col.get(response_block["category_col"], "")
+                        count = by_col.get(response_block["value_col"], "")
+                        if count not in ("<numeric>", "<formula>") or not option:
+                            response_block = None
+                        elif option.casefold() == "total":
+                            if response_block["options"]:
+                                response_blocks.append(dict(response_block, total_row=row_number))
+                            response_block = None
+                        else:
+                            response_block["options"].append(option)
                 if not cells:
                     continue
                 item = {"row": row_number, "cells": cells}
@@ -254,6 +287,7 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                                                if re.fullmatch(col + r"[0-9]+", h["cell"])
                                                and 0 < first-int(h["cell"][len(col):]) <= 8]})
                 sheets[-1]["bar_structure"] = {
+                    "response_blocks": response_blocks,
                     "header_labels": header_cells, "text_values_by_column": {
                         col: list(terms) for col, terms in vocabulary.items()},
                     "observation_blocks": blocks[:MAX_COLS],
@@ -371,6 +405,41 @@ def _inventory_rules(sheets, labels, title):
     return choices
 
 
+def _response_rules(sheets, labels, unit, title):
+    """List only complete answer blocks whose question is independently identifiable."""
+    if unit not in ("%", "％") or not labels or len(labels) != len(set(labels)):
+        return {}
+    def terms(text):
+        return {w for w in re.findall(r"[a-z]{3,}", str(text).lower())
+                if w not in {"the","and","for","are","with","this","that","numeric"}}
+    choices = {}
+    for i,sheet in enumerate(sheets):
+        for block in sheet.get("bar_structure", {}).get("response_blocks", ()):
+            options = block["options"]
+            lookup = {v.casefold(): v for v in options}
+            if len(options) != len(labels) or len(lookup) != len(options):
+                continue
+            aliases = {}
+            for label in labels:
+                source = lookup.get(label.casefold())
+                if not source and label.casefold() == "neither":
+                    source = lookup.get("neither agree nor disagree")
+                if source:
+                    aliases[label] = source
+            tokens = terms(block["question"])
+            # Titles may spell out an abbreviation or omit a questionnaire
+            # number. Require substantial shared wording, never numeric agreement.
+            overlap = terms(title) & tokens
+            if (len(set(aliases.values())) == len(options) and len(overlap) >= 4
+                    and len(overlap) >= .65 * len(tokens)):
+                row = block["header_row"]
+                choices[f"Q{i}-{row}"] = {"sheet":sheet["sheet"], "mode":"response_percent",
+                    "header_row":row, "data_start_row":row+1, "data_end_row":block["total_row"]-1,
+                    "category_col":block["category_col"], "value_col":block["value_col"],
+                    "category_aliases":aliases, "unit":"%", "reason":block["question"]}
+    return choices
+
+
 def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
             chart_series=None, chart_types=None, value_axis_title="未知", chart_keys=None):
     context = {"chart_title_read_from_image": chart_title or "未知",
@@ -380,12 +449,22 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
                "chart_types_read_from_image": chart_types or [],
                "chart_unit_read_from_image": chart_unit,
                 "value_axis_title_read_from_image": value_axis_title or "未知",
-               "workbook_sheets": [{**s, "preview": masked_preview_rows(s["preview"], chart_series or [], semantic="bar_structure" in s)} for s in sheets]}
+               "workbook_sheets": [{**s, **({"bar_structure": {k:v for k,v in s["bar_structure"].items()
+                                                               if k != "response_blocks"}} if "bar_structure" in s else {}),
+                                    "preview": masked_preview_rows(s["preview"], chart_series or [],
+                                                                   semantic="bar_structure" in s)} for s in sheets]}
     # Repeated observation sheets have a compact, independent catalog of concrete
     # blocks. Give it priority when the image's two dimensions are represented.
     # The model must still select the sheet and assign every chart key itself.
     targets = {str(t).strip() for t in chart_labels or []}
     legends = {str(t).strip() for t in chart_series or []}
+    survey = _response_rules(sheets, chart_labels, chart_unit, chart_title)
+    if survey:
+        menu = {key: {"sheet":rule["sheet"], "header_row":rule["header_row"], "question":rule["reason"]}
+                for key,rule in survey.items()}
+        return ("图像中的调查题目与哪个选项计数表对应？根据题干与图中类别选择，Python 使用同题总人数算百分比。"
+                "若题目不符或不唯一，返回空候选。只输出 JSON {\"candidates\":[{\"rule_id\":\"所选ID\"}],\"review_reason\":null}。"
+                + json.dumps({"图题":chart_title,"图类别":chart_labels,"问题目录":menu}, ensure_ascii=False))
     inventory = _inventory_rules(sheets, chart_labels, value_axis_title)
     if inventory:
         # For gene inventories only the header coordinates are necessary. Never
@@ -404,7 +483,7 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
                     '{"candidates":[{"rule_id":"复制目录中的一个ID"}],"review_reason":null}。'
                     "不写列号、类别或源值。Python 按规则拆分多重分类，对每个类别按基因标识去重。"
                     "明确全部基因时选整表。若图未写明统计范围，且整表与经实验验证子集均有可能，列出两项。"
-                    "Python 将未获图文证实的统计范围标为暂定。\n" +
+                    "Python 将列出采用的原表单元格。\n" +
                     json.dumps(context, ensure_ascii=False, separators=(",", ":")))
     summaries = []
     for sheet in sheets:
@@ -697,6 +776,15 @@ def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
         if isinstance(groups, list) and any(isinstance(g, dict) and "block_id" in g for g in groups):
             candidate = _expand_block_selection(candidate, sheet, blob)
         return _check_aggregate(candidate, sheet)
+    if candidate.get("mode") == "response_percent":
+        raw = {k:v for k,v in candidate.items() if k != "mode"}
+        rule = validate_candidate(raw, sheets, allow_internal=allow_internal, blob=blob)
+        if (rule["unit"] != "%" or rule["series_col"] or rule["value_cols"]
+                or rule["headers"]["value"].casefold() != "responses"
+                or rule["headers"]["category"].casefold() != "options"
+                or rule["data_start_row"] != rule["header_row"]+1 or rule["data_end_row"] >= sheet["max_row"]):
+            raise WorkbookCandidateError("问卷百分比需要同题的选项、回答数及合计行")
+        return {**rule,"mode":"response_percent"}
     allowed = {"sheet", "header_row", "header_rows", "data_start_row", "data_end_row",
                "category_col", "series_col", "value_col", "value_cols", "unit", "reason",
                "category_aliases", "series_aliases"}
@@ -1038,6 +1126,19 @@ def extract_standard_rows(blob, candidate, sheets):
                              "status": "ready" if not reason else "review", "reason": reason})
         if categories.keys() - found_categories or series_names.keys() - found_series:
             raise WorkbookCandidateError("候选中的类别/系列别名在指定源表范围内没有精确匹配")
+        if candidate.get("mode") == "response_percent":
+            end = candidate["data_end_row"] + 1
+            total_cell = vws[f"{candidate['value_col']}{end}"]
+            total = _number(total_cell.value)
+            if (_display(vws[f"{candidate['category_col']}{end}"].value).casefold() != "total"
+                    or total is None or total <= 0 or int(total) != total or not complete
+                    or len(rows) != end-candidate["data_start_row"]
+                    or any(r["value"] is None or r["value"] < 0 or int(r["value"]) != r["value"] for r in rows)
+                    or sum(r["value"] for r in rows) != total):
+                raise WorkbookCandidateError("问卷选项人数与同题合计不符，无法验证百分比")
+            for r in rows:
+                r.update(raw_value=r["value"], value=100*r["value"]/total,
+                         source_cell=f"{r['source_cell']} / {total_cell.coordinate}", value_scale="percent_of_total")
     finally:
         formulas.close()
         values.close()
@@ -1118,14 +1219,17 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                     value_axis_title=value_axis_title, chart_keys=chart_keys)}]
     try:
         parsed = _request_structure(provider, key, messages)
-        inventory = _inventory_rules(sheets, chart_labels, value_axis_title) if bar_labels is not None else {}
+        if any(isinstance(c, dict) and c.get("mode") == "response_percent" for c in parsed["candidates"]):
+            raise WorkbookCandidateError("问卷统计需选择已验证的题干和完整合计范围")
+        inventory = (_response_rules(sheets, chart_labels, chart_unit, chart_title)
+                     or _inventory_rules(sheets, chart_labels, value_axis_title)) if bar_labels is not None else {}
         if inventory:
             rules = []
             for item in parsed["candidates"]:
                 if isinstance(item, dict) and set(item) == {"rule_id"}:
                     ident = item["rule_id"]
                     if not isinstance(ident, str) or ident not in inventory:
-                        raise WorkbookCandidateError("AI 提出的基因计数规则不在源表目录中")
+                        raise WorkbookCandidateError("AI 提出的统计规则不在源表目录中")
                     rules.append(inventory[ident])
                 else:
                     rules.append(item)

@@ -1,0 +1,112 @@
+from io import BytesIO
+
+import pytest
+from openpyxl import Workbook
+from PIL import Image, ImageDraw
+
+from backend import cwh_integration, workbook_candidates
+from backend.app import _graphics_continuing_at_crop_edges
+
+
+def picture():
+    img = Image.new("RGB", (400, 170), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((40, 40, 119, 56), fill="#758ea4")
+    draw.rectangle((240, 90, 319, 106), fill="#758ea4")
+    stream = BytesIO()
+    img.save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def test_horizontal_endpoints_use_their_own_x_ticks_and_original_display_coordinates():
+    def axis(left, right, upper):
+        return {"scale":"linear", "ticks":[{"value":0,"x_ratio":left},{"value":upper,"x_ratio":right}]}
+    def point(key, x, y):
+        return {"axis_id":key, "category":"Group", "series":key, "value_source":"axis_position",
+                "position_x_ratio":x, "position_y_ratio":y, "review_status":"ok","confidence":"high"}
+    observation = {"chart_type":"bar","bar_orientation":"horizontal","x_unit":"%",
+                   "y_label":"Methods","x_axes":{"ARI":axis(.1,.45,70),"NMI":axis(.6,.95,35)},
+                   "points":[point("ARI",.31,.28),point("NMI",.79,.58),point("absent",.3,.6)]}
+    rows, _, result = cwh_integration.read_observation(picture(), "B", observation)
+    assert result["cv_refinement"]["points_refined"] == 2
+    for row, x, value, title in zip(rows, [.3,.8], [40,20], ["ARI","NMI"]):
+        assert row["chart_value"] == pytest.approx(value)
+        assert row["position"]["x"] == x
+        assert row["axis"]["value_axis"] == "x"
+        assert row["value_axis_title"] == title and row["unit"] == "%"
+    assert rows[2]["chart_value"] is None
+
+
+def test_horizontal_outside_ticks_and_invalid_scales_do_not_produce_measurements():
+    axis = {"scale":"linear","ticks":[{"value":0,"x_ratio":.1},{"value":1,"x_ratio":.4}]}
+    pt = {"value_source":"axis_position","category":"one","position_y_ratio":.5,"position_x_ratio":.8,
+          "review_status":"ok","confidence":"medium"}
+    observation = {"chart_type":"bar","bar_orientation":"horizontal","x_axis":axis,"points":[pt]}
+    rows, _, _ = cwh_integration.read_observation(picture(), "B", observation)
+    assert rows[0]["chart_value"] is None
+    axis["ticks"].append({"value":1.001,"x_ratio":.4})
+    pt["position_x_ratio"] = .3
+    rows, _, _ = cwh_integration.read_observation(picture(), "B", observation)
+    assert rows[0]["chart_value"] is None
+
+
+def test_exact_zero_tick_is_zero_even_when_other_printed_ticks_have_pixel_roundoff():
+    obs = {"chart_type":"bar","y_axis":{"scale":"linear","ticks":[{"value":0,"y_ratio":.8},
+           {"value":50,"y_ratio":.501},{"value":100,"y_ratio":.2}]},"points":[
+           {"category":"one","position_x_ratio":.5,"position_y_ratio":.8,"value_source":"axis_position",
+            "confidence":"high","review_status":"ok"}]}
+    rows, _, _ = cwh_integration.read_observation(picture(), "C", obs)
+    assert rows[0]["chart_value"] == 0
+
+
+def test_structural_preview_retains_chart_printed_treatment_only():
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Spiol TMPAC 100 mM", "PhoX 2 mM + sample 765432"])
+    ws.append([123.456, 3.14159])
+    buf = BytesIO()
+    wb.save(buf)
+    sheets = workbook_candidates.inspect_workbook(buf.getvalue(), bar_labels={"TMPAC 100 mM","PhoX 2 mM"})
+    text = str(sheets)
+    assert "Spiol TMPAC 100 mM" in text and "PhoX 2 mM" in text
+    assert all(x not in text for x in ("765432","123.456","3.14159"))
+
+
+def test_large_panel_edge_check_reads_only_thin_strips_and_preserves_crossings(monkeypatch):
+    img = Image.new("RGB", (2000, 1200), "white")
+    draw = ImageDraw.Draw(img)
+    draw.line((140, 280, 230, 280), fill="black", width=7)
+    draw.line((900, 980, 900, 1030), fill="black", width=9)
+    original = Image.Image.convert
+    def check_extent(self, *args, **kwargs):
+        assert min(self.size) <= 12
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(Image.Image, "convert", check_extent)
+    assert _graphics_continuing_at_crop_edges(img, (200,100,1800,1000)) == ["left","bottom"]
+    assert _graphics_continuing_at_crop_edges(img, (0,0,2000,1200)) == []
+
+
+@pytest.mark.parametrize("total, valid", [(7, True), (9, False)])
+def test_survey_response_percent_requires_same_question_total_and_exact_source_cells(total, valid):
+    wb = Workbook()
+    ws = wb.active
+    for row in [["Q9. The visits made me more likely to apply"],["Options","Responses"],
+                ["Agree",4],["Neither Agree nor Disagree",3],["Total",total]]:
+        ws.append(row)
+    buf = BytesIO()
+    wb.save(buf)
+    labels = ["Agree","Neither"]
+    blob = buf.getvalue()
+    sheets = workbook_candidates.inspect_workbook(blob, bar_labels=set(labels))
+    rules = workbook_candidates._response_rules(sheets, labels, "%", "The visits made me more likely to apply")
+    assert len(rules) == 1
+    assert not workbook_candidates._response_rules(sheets, labels, "%", "A different question")
+    rule = next(iter(rules.values()))
+    if valid:
+        _, rows, complete = workbook_candidates.extract_standard_rows(blob, rule, sheets)
+        assert complete and [r["category"] for r in rows] == labels
+        assert [r["source_cell"] for r in rows] == ["B3 / B5","B4 / B5"]
+        assert [r["value"] for r in rows] == pytest.approx([400/7,300/7])
+    else:
+        with pytest.raises(workbook_candidates.WorkbookCandidateError, match="合计不符"):
+            workbook_candidates.extract_standard_rows(blob, rule, sheets)

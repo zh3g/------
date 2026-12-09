@@ -583,7 +583,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 8
+const barReaderVersion = 9
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -1348,10 +1348,11 @@ function geometryText(position, axis) {
           <span v-if="result.candidate.data_start_row && result.candidate.data_end_row"> · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</span>
           <span v-if="result.selection_source"> · {{ result.selection_source }}</span>
           <span v-if="result.candidate.mode === 'count_distinct'"> · 按 {{ result.candidate.headers?.value }} 去重计数{{ result.candidate.filter_col ? ' · ' + result.candidate.headers?.filter + ' = ' + result.candidate.filter_equals : '' }}</span>
+          <span v-if="result.candidate.mode === 'response_percent'"> · 选项人数 ÷ 同题总人数 × 100%</span>
         </p>
         <figure v-if="barPreview" class="bar-figure">
           <figcaption>
-            <strong>柱顶定位</strong>
+            <strong>{{ result.chart?.observation?.bar_orientation === 'horizontal' ? '条形末端定位' : '柱顶定位' }}</strong>
             <label v-if="barMarks.length"><input v-model="showBarMarks" type="checkbox" /> 显示编号</label>
           </figcaption>
           <div class="bar-stage">

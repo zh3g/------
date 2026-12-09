@@ -622,7 +622,7 @@ def _reading_tolerance(chart, source, relative=0.05):
     if method != "estimated" or not axis.get("ticks") or axis.get("scale") != "linear":
         return bar_tolerance.tolerance(source, "legacy", relative=relative)
     if axis.get("value_axis") == "x":
-        dimension = chart.get("image_width")
+        dimension = axis.get("image_width") or chart.get("image_width")
     if not dimension:
         return bar_tolerance.tolerance(source, "legacy", relative=relative)
     calibration = bar_tolerance.linear_scale(
@@ -1091,6 +1091,10 @@ def _auto_source_rule(candidates, extract, chart, points, review_reason):
         if image_unit and rule.get("unit") and bar_tolerance.unit_key(image_unit) != bar_tolerance.unit_key(rule["unit"]):
             continue
         _, rows, _ = extract(rule)
+        if (image_unit == "%" and rule.get("mode") != "response_percent"
+                and str(headers.get("value") or "").casefold() == "responses"
+                and any(r.get("value_scale") != "excel_percent_x100" for r in rows)):
+            continue
         if not rows or not any(r.get("numeric_value", r.get("value")) is not None for r in rows):
             continue
         # Clear measurements before testing label alignment. Numeric agreement is

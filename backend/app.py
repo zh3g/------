@@ -472,30 +472,32 @@ def _graphics_continuing_at_crop_edges(image, crop_box):
     try:
         import numpy as np
         x0, y0, x1, y1 = crop_box
-        source = np.asarray(image.convert("RGB"), dtype=np.int16)
-        crop = source[y0:y1, x0:x1]
-        if crop.size == 0:
+        h, w = y1-y0, x1-x0
+        if h <= 0 or w <= 0:
             return []
-        h, w = crop.shape[:2]
         patch = max(2, min(8, h // 10, w // 10))
-        corners = np.concatenate((crop[:patch, :patch].reshape(-1, 3),
-                                  crop[:patch, -patch:].reshape(-1, 3),
-                                  crop[-patch:, :patch].reshape(-1, 3),
-                                  crop[-patch:, -patch:].reshape(-1, 3)), axis=0)
+        pw, ph = min(patch,w), min(patch,h)
+        def pixels(box):
+            return np.asarray(image.crop(box).convert("RGB"))
+        corners = np.concatenate([pixels((x,y,x+pw,y+ph)).reshape(-1,3)
+                                  for x in (x0,x1-pw) for y in (y0,y1-ph)], axis=0)
         background = np.median(corners, axis=0)
-        mask = np.sqrt(np.sum((source - background) ** 2, axis=2)) >= 48
+        # Each boundary test uses just two thin strips. Building a float64
+        # distance image for the entire paper can exhaust a small ECS host.
+        def foreground(box, axis):
+            return (np.sum((pixels(box) - background) ** 2, axis=2) >= 48**2).any(axis=axis)
         inner = max(2, min(6, min(h, w) // 20))
         outer = max(2, min(12, min(h, w) // 12))
         sides = []
         checks = {
-            "left": (mask[y0:y1, x0:min(x1, x0 + inner)].any(axis=1),
-                     mask[y0:y1, max(0, x0 - outer):x0].any(axis=1)),
-            "right": (mask[y0:y1, max(x0, x1 - inner):x1].any(axis=1),
-                      mask[y0:y1, x1:min(source.shape[1], x1 + outer)].any(axis=1)),
-            "top": (mask[y0:min(y1, y0 + inner), x0:x1].any(axis=0),
-                    mask[max(0, y0 - outer):y0, x0:x1].any(axis=0)),
-            "bottom": (mask[max(y0, y1 - inner):y1, x0:x1].any(axis=0),
-                       mask[y1:min(source.shape[0], y1 + outer), x0:x1].any(axis=0)),
+            "left": (foreground((x0,y0,min(x1,x0+inner),y1),1),
+                     foreground((max(0,x0-outer),y0,x0,y1),1)),
+            "right": (foreground((max(x0,x1-inner),y0,x1,y1),1),
+                      foreground((x1,y0,min(image.width,x1+outer),y1),1)),
+            "top": (foreground((x0,y0,x1,min(y1,y0+inner)),0),
+                    foreground((x0,max(0,y0-outer),x1,y0),0)),
+            "bottom": (foreground((x0,max(y0,y1-inner),x1,y1),0),
+                       foreground((x0,y1,x1,min(image.height,y1+outer)),0)),
         }
         for side, (inside, outside) in checks.items():
             n = min(len(inside), len(outside))

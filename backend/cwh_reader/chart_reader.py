@@ -49,13 +49,14 @@ CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助�
 4. 任何看不清、有遮挡、对数轴无法确定、复合图未拆分或图例与柱子颜色无法对应的数据点，必须标记 value_source="unknown"、review_status="review"、confidence="low"，绝不猜测数值。
 5. 按层次读取横轴文字，包括倾斜标签两端的 +/+、-/- 等符号。同一行标签若同时印有基因型和处理条件，请完整抄为 category；不得只抄重复后缀。若每个大组横跨数根柱，且相同子标签在每个大组里重复，把大组作为 category、重复子标签作为 series，一柱一条。纵轴名称写入 y_label，单位写入 y_unit。真正的单系列且无图例时 series 留空。分组可来自下层横轴文字，legend 只列图上实际可见的图例。
 6. 若同一个裁剪图包含多组并排的独立纵轴，请返回 y_axes 对象，用图上对应的标识作为键。每轴分别记录 x_ratio（纵轴脊线相对整张图的横坐标）、scale、baseline_value 和全部 ticks。每条数据点附 axis_id。单一纵轴只填 y_axis。
-7. 对每个横轴类别逐系列枚举全部可见柱子，包括空心白柱和接近基线的短柱。只返回单个 JSON 对象。"""
+7. 对每个类别逐系列枚举全部可见柱子，包括空心白柱和接近基线的短柱。横向条形图填 bar_orientation="horizontal"，按纵轴类别读文字，坐标指向条形末端中心，横轴数值刻度和单位填 x_axis、x_unit。若有并排独立横轴，按印刷标题分别填 x_axes，刻度位置都相对整张图，点的 axis_id 和 series 标明所属指标。柱内出现其他统计量时，只有明确表示柱长的数字才作为 printed_value。只返回单个 JSON 对象。"""
 
 CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{panel_id}），按如下 JSON 结构输出：
 {{
   "panel_id": "{panel_id}",
   "panel_label": "图上实际印刷的面板字母（如 C）；没有则留空，不能用文件名推测",
   "chart_type": "bar | grouped_bar | stacked_bar | line | scatter | other",
+  "bar_orientation": "vertical | horizontal（仅柱状图）",
   "title": "图标题或空字符串",
   "x_label": "横轴标签或空字符串",
   "y_label": "纵轴标签或空字符串",
@@ -78,6 +79,8 @@ CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{pane
   }},
   "categories": ["类别1", "类别2"],
   "y_axes": {{}},
+  "x_axes": {{}},
+  "x_unit": "横向柱的数值单位，无则留空",
   "series": ["系列1"],
   "legend": [
     {{"series": "系列1", "color_or_marker": "蓝色柱/圆形"}}
@@ -842,8 +845,88 @@ def _detect_bar_top_and_center(img, x_px, y_baseline, vlm_y_px, axis_top=None, n
     return best[1:] if best is not None else None
 
 
-def _named_axes(payload):
-    axes = payload.get("y_axes") or {}
+def _horizontal_bar(payload):
+    return (payload.get("chart_type") in ("bar", "grouped_bar", "stacked_bar")
+            and payload.get("bar_orientation") == "horizontal")
+
+
+def _horizontal_calibration(axis):
+    calibration = calibrate_linear_x_axis(axis)
+    if calibration["valid"]:
+        ticks = sorted((x, v) for t in axis.get("ticks", []) if isinstance(t, dict)
+                       and (x := parse_ratio(t.get("x_ratio"))) is not None and 0 <= x <= 1
+                       and (v := parse_number(t.get("value"))) is not None)
+        if any(x1 >= x2 or v1 >= v2 for (x1,v1), (x2,v2) in zip(ticks, ticks[1:])):
+            return {"valid": False, "reason": "横向柱的刻度位置或数值不唯一递增"}
+        calibration.update(min_ratio=ticks[0][0], max_ratio=ticks[-1][0])
+    return calibration
+
+
+def _refine_horizontal_bars(path, payload):
+    """Locate solid horizontal ends within each labeled scale and category band."""
+    named = _named_axes(payload, "x")
+    main = payload.get("x_axis") or {}
+    image = _imread_unicode(Path(path))
+    h, w = image.shape[:2]
+    info = {"applied": False, "points_refined": 0, "image_size": {"width": w, "height": h}}
+    payload["cv_refinement"] = info
+    for key, axis in (named or {str(main.get("axis_id") or ""): main}).items():
+        if not _horizontal_calibration(axis)["valid"]:
+            continue
+        zero = next((parse_ratio(t.get("x_ratio")) for t in axis["ticks"]
+                     if isinstance(t, dict) and parse_number(t.get("value")) == 0), None)
+        if zero is None or not 0 <= zero < 1:
+            continue
+        points = [p for p in payload["points"] if (p.get("axis_id") or "") == key
+                  or (not named and not p.get("axis_id"))]
+        centers = sorted({y*h for p in points if (y := parse_ratio(p.get("position_y_ratio"))) is not None
+                          and 0 <= y <= 1})
+        for p in points:
+            x, y = (parse_ratio(p.get("position_" + d + "_ratio")) for d in ("x", "y"))
+            if (x is None or y is None or not 0 <= y <= 1 or not zero < x <= 1
+                    or p.get("value_source") != "axis_position" or parse_number(p.get("printed_value")) is not None):
+                continue
+            origin, hint = round(zero*w), round(x*w)
+            gap = min((abs(c-y*h) for c in centers if abs(c-y*h)>1), default=h*.12)
+            band = min(25, max(2, int(.4*gap)))
+            # Sample the fill inside the body. It must continue from the
+            # labeled origin and terminate near the independently observed tip.
+            seed = origin + max(3, round(.35*(hint-origin)))
+            if not 0 <= origin < seed < min(hint, w-1):
+                continue
+            ends = []
+            for row in range(max(0,round(y*h)-band), min(h,round(y*h)+band+1)):
+                line = image[row].astype(np.int16)
+                color = line[seed]
+                if color.min() > 219:
+                    continue
+                mask = np.max(np.abs(line-color), axis=1) <= 26
+                changes = np.flatnonzero(~mask)
+                left = changes[changes < seed]
+                right = changes[changes > seed]
+                if not len(right):
+                    continue
+                start, end = (left[-1]+1 if len(left) else 0), right[0]
+                if (abs(start-origin) <= max(3,w*.025) and end-start >= 5 and abs(end-hint) <= max(4,w*.05)
+                        and end+2 < w and line[end+2].mean() >= color.mean()+15):
+                    ends.append((row, end))
+            if len(ends) < 3 or ends[-1][0]-ends[0][0]+1 != len(ends):
+                continue
+            if np.ptp([end for _,end in ends]) > 2:
+                continue
+            p["vlm_position_x_ratio"] = x
+            p["cv_position_x_ratio"] = p["position_x_ratio"] = round(float(np.median([e for _,e in ends]))/w, 7)
+            # Only center when both shoulders are inside the search band.
+            if ends[0][0] > round(y*h)-band and ends[-1][0] < round(y*h)+band:
+                p["vlm_position_y_ratio"] = y
+                p["position_y_ratio"] = round((ends[0][0]+ends[-1][0])/(2*h), 7)
+            info["points_refined"] += 1
+    info["applied"] = bool(info["points_refined"])
+    return info
+
+
+def _named_axes(payload, dimension="y"):
+    axes = payload.get(dimension + "_axes") or {}
     if isinstance(axes, list):
         return {str(a["axis_id"]): a for a in axes}
     return axes
@@ -953,6 +1036,8 @@ def _category_tick_centers(gray, frame, points, centers):
 
 def refine_bar_y_ratios_with_cv(image_path, chart_data):
     """Refine image-only positions with the local spine and linear ticks for each bar."""
+    if _horizontal_bar(chart_data):
+        return _refine_horizontal_bars(image_path, chart_data)
     chart_type = chart_data.get("chart_type")
     main = chart_data.get("y_axis") or {}
     named = _named_axes(chart_data)
@@ -1605,8 +1690,10 @@ def _validate_chart(payload: Any) -> None:
         axis = payload.get(name)
         if axis is not None and (not isinstance(axis, dict) or not isinstance(axis.get("ticks", []), list)):
             raise ValueError(f"{name} 应为包含 ticks 数组的坐标轴对象")
-    axes = payload.get("y_axes")
-    if axes is not None:
+    for dimension in ("y", "x") if _horizontal_bar(payload) else ("y",):
+        axes = payload.get(dimension + "_axes")
+        if axes is None:
+            continue
         if not isinstance(axes, (dict, list)):
             raise ValueError("y_axes 应为坐标轴映射或数组")
         items = axes.items() if isinstance(axes, dict) else (
@@ -1639,9 +1726,14 @@ def chart_json_to_csv(
 
     _validate_chart(payload)
     default_panel = str(payload.get("panel_id") or "panel_1").strip() or "panel_1"
-    unit = unit_text(payload.get("y_unit"))
-    default_calibration = calibrate_linear_y_axis(payload.get("y_axis"))
-    calibrations = {key: calibrate_linear_y_axis(axis) for key, axis in _named_axes(payload).items()}
+    horizontal = _horizontal_bar(payload)
+    dimension = "x" if horizontal else "y"
+    unit = unit_text(payload.get(dimension + "_unit"))
+    main = payload.get(dimension + "_axis") or {}
+    named = _named_axes(payload, dimension)
+    calibrate = _horizontal_calibration if horizontal else calibrate_linear_y_axis
+    default_calibration = calibrate(main)
+    calibrations = {key: calibrate(axis) for key, axis in named.items()}
     x_calibration = calibrate_linear_x_axis(payload.get("x_axis"))
     points = payload.get("points") or []
 
@@ -1652,11 +1744,11 @@ def chart_json_to_csv(
     normalized_points = []
     for pt in points:
         axis_id = str(pt.get("axis_id") or "")
-        unresolved = {"valid": False, "reason": "未能确认目标纵轴"}
+        unresolved = {"valid": False, "reason": "未能确认数值轴"}
         if calibrations:
             calibration = calibrations.get(axis_id, unresolved)
         else:
-            main_id = str((payload.get("y_axis") or {}).get("axis_id") or "main")
+            main_id = str(main.get("axis_id") or "main")
             calibration = default_calibration if axis_id in ("", main_id) else unresolved
         panel_id = str(pt.get("panel_id") or default_panel).strip() or default_panel
         category = str(pt["category"]).strip() if pt.get("category") is not None else ""
@@ -1669,6 +1761,8 @@ def chart_json_to_csv(
 
         pos_ratio = parse_ratio(pt.get("position_y_ratio"))
         pos_x_ratio = parse_ratio(pt.get("position_x_ratio"))
+        coordinate = pos_x_ratio if horizontal else pos_ratio
+        raw_axis = named.get(axis_id, main)
         printed_val = parse_number(pt.get("printed_value"))
 
         final_val: float | None = None
@@ -1698,21 +1792,24 @@ def chart_json_to_csv(
                 review_status = "review"
                 note_parts.append("标记为直接读数但缺少有效 printed_value")
         elif value_source == "axis_position":
-            if pos_ratio is None or not (0.0 <= pos_ratio <= 1.0):
+            if coordinate is None or not (0.0 <= coordinate <= 1.0):
                 review_status = "review"
-                note_parts.append("缺少有效 position_y_ratio")
+                note_parts.append(f"缺少有效 position_{dimension}_ratio")
             elif not calibration.get("valid"):
                 review_status = "review"
                 note_parts.append(str(calibration.get("reason") or "纵轴未能标定"))
-            elif not (calibration["min_ratio"] <= pos_ratio <= calibration["max_ratio"] or
-                      _within_verified_plot(pt, _named_axes(payload).get(axis_id, payload.get("y_axis") or {}), pos_ratio,
-                                            calibration["min_ratio"])):
+            elif not (calibration["min_ratio"] <= coordinate <= calibration["max_ratio"] or
+                      (not horizontal and _within_verified_plot(pt, raw_axis, coordinate, calibration["min_ratio"]))):
                 review_status = "review"
                 note_parts.append("点位超出可确认的刻度范围，未外推")
             else:
-                estimated = calibration["slope"] * pos_ratio + calibration["intercept"]
-                final_val = float(estimated)
-                if pos_ratio < calibration["min_ratio"]:
+                final_val = float(calibration["slope"] * coordinate + calibration["intercept"])
+                # A bar ending on its labeled zero tick must not acquire a
+                # tiny artificial value from the least-squares intercept.
+                if any(parse_number(t.get("value")) == 0 and (z := parse_ratio(t.get(dimension + "_ratio"))) is not None
+                       and abs(coordinate-z) <= 1e-7 for t in raw_axis.get("ticks", []) if isinstance(t, dict)):
+                    final_val = 0.0
+                if not horizontal and coordinate < calibration["min_ratio"]:
                     note_parts.append("经完整等距刻度标定，柱顶位于最高标注刻度与已检测的绘图区上边框之间")
         else:
             review_status = "review"
@@ -1725,6 +1822,8 @@ def chart_json_to_csv(
         if final_val is None:
             review_status = "review"
             value_source = "unknown"
+        elif horizontal:
+            final_x_val = final_val
         elif x_calibration.get("valid") and pos_x_ratio is not None and 0.0 <= pos_x_ratio <= 1.0:
             final_x_val = x_calibration["slope"] * pos_x_ratio + x_calibration["intercept"]
 
