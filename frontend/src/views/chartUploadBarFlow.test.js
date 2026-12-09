@@ -4,6 +4,8 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import { computed, effectScope, nextTick, ref, watch } from 'vue'
+import { compile, createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import * as flow from './chartUploadRegionFlow.js'
 
 const candidate = { id: 'P1', box: [0, 0, 1, 1], chart_types: ['bar'] }
@@ -53,6 +55,76 @@ function panel(t, fetch) {
   t.after(() => { onExit(); scope.stop() })
   return { state, history }
 }
+
+test('numbered bar markers link to the same evidence row after filtering and reset with the panel', async t => {
+  const { state } = panel(t)
+  state.result.value = {
+    metric: { display: '1/3' }, crop_preview_data_url: 'crop', enhanced_preview_data_url: 'enhanced',
+    enhancement: { reader_input: 'enhanced' },
+    comparison: [
+      { comparison_status: 'matched', chart_value: 0, chart_position: { x: 0, y: 1 } },
+      { comparison_status: 'different', chart_position: { x: 0.8, y: 0.25 }, source_cell: 'D14' },
+      { comparison_status: 'not_read', position: { x: 0.5, y: 0.5 } },
+      { comparison_status: 'unmatched_chart', position: { x: 1.1, y: null } },
+    ],
+  }
+  await nextTick()
+  const numbers = entries => Array.from(entries.value, entry => entry.number)
+  assert.deepEqual(numbers(state.barMarks), [1, 2])
+  assert.equal(state.barPreview.value, 'enhanced')
+  state.barIssuesOnly.value = true
+  assert.deepEqual(numbers(state.visibleBarRows), [2, 3, 4])
+  assert.deepEqual(numbers(state.barMarks), [2])
+  let focused
+  state.barTable.value = { querySelector: selector => ({ focus() { focused = selector } }) }
+  state.inspectBarMark(2)
+  assert.equal(focused, '[data-bar-number="2"]')
+  assert.equal(state.barDetail.value, 2)
+  assert.equal(state.visibleBarRows.value[0].row.source_cell, 'D14')
+  assert.equal(state.result.value.metric.display, '1/3')
+  state.showBarMarks.value = false
+  state.result.value = { status: 'image_only', crop_preview_data_url: 'original', chart_rows: [
+    { status: 'recognized', position: { x: 0.5, y: 0 } }, { status: 'review', position: { x: null, y: 0 } },
+  ] }
+  await nextTick()
+  assert.equal(state.barDetail.value, null)
+  assert.equal(state.barIssuesOnly.value, false)
+  assert.equal(state.showBarMarks.value, true)
+  assert.equal(state.hasComparison.value, false)
+  assert.equal(state.barPreview.value, 'original')
+  assert.deepEqual(numbers(state.barMarks), [1])
+  assert.deepEqual(numbers(state.barIssues), [2])
+  assert.equal(state.geometryText({ x: null, y: 0 }, null), '—')
+})
+
+test('bar results render the score and evidence before source details for compared and image-only readings', async t => {
+  const { state } = panel(t)
+  const render = compile(parse(source).descriptor.template.content)
+  async function markup(result) {
+    state.result.value = result
+    await nextTick()
+    const app = createSSRApp({ render, setup: () => ({ ...state, embedded: true }) })
+    for (const name of ['AppIcon', 'ChartDiagnostics', 'ScatterCoverageOverlay', 'PieOverlay']) {
+      app.component(name, { render: () => null })
+    }
+    return renderToString(app)
+  }
+  const html = await markup({
+    metric: { name: '一致率', display: '1/1', note: '一个来源点' },
+    comparison: [{ category: 'SCoR2+/+', chart_value: 0, value: 0, relative_error: 0,
+      comparison_status: 'matched', chart_position: { x: 0.5, y: 0.75 }, source_sheet: 'Sheet1', source_cell: 'D14' }],
+    crop_preview_data_url: 'crop', standard_csv: 'source values', chart_csv: 'image values',
+  })
+  const order = ['1/1', '柱顶定位', '逐柱对照', 'Sheet1!D14', '读图与源表规则 JSON']
+  const offsets = order.map(label => html.indexOf(label))
+  assert.ok(offsets.every((n, i) => n >= 0 && (i === 0 || n > offsets[i - 1])))
+  assert.match(html, /0\.00%/)
+  assert.match(html, /查看第 1 项 SCoR2\+\/\+ 一致/)
+  assert.equal(html.split('下载标准 CSV').length, 2)
+  const imageOnly = await markup({ status: 'image_only', chart_rows: [{ category: 'A', status: 'recognized', chart_value: 0 }] })
+  assert.match(imageOnly, /图像读数/)
+  assert.doesNotMatch(imageOnly, />源表值<|>相对误差<|查看第 1 项|下载标准 CSV/)
+})
 
 test('automatic source matching requests do not cache unresolved results', async t => {
   const requests = []

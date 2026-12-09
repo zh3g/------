@@ -145,6 +145,31 @@ function persistHistory() {
 const image = ref(null)
 const source = ref(null)
 const result = ref(null)
+const barTable = ref(null)
+const barDetail = ref(null)
+const barIssuesOnly = ref(false)
+const showBarMarks = ref(true)
+const hasComparison = computed(() => Boolean(result.value?.comparison?.length))
+const barRows = computed(() => {
+  const rows = hasComparison.value ? result.value.comparison : result.value?.chart_rows || []
+  return rows.map((row, i) => {
+    const status = hasComparison.value ? row.comparison_status : row.status
+    const point = row.chart_position ?? row.position
+    const positioned = status !== 'not_read' && [point?.x, point?.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+    return { row, number: i + 1, status, point: positioned ? point : null,
+      issue: status !== (hasComparison.value ? 'matched' : 'recognized') }
+  })
+})
+const barIssues = computed(() => barRows.value.filter(entry => entry.issue))
+const visibleBarRows = computed(() => barIssuesOnly.value ? barIssues.value : barRows.value)
+const barMarks = computed(() => visibleBarRows.value.filter(entry => entry.point))
+const enhancedEvidence = computed(() => result.value?.enhancement?.reader_input === 'enhanced' && result.value.enhanced_preview_data_url)
+const barPreview = computed(() => enhancedEvidence.value || result.value?.crop_preview_data_url)
+watch(result, () => { barDetail.value = null; barIssuesOnly.value = false; showBarMarks.value = true })
+function inspectBarMark(number) {
+  barDetail.value = number
+  barTable.value?.querySelector(`[data-bar-number="${number}"]`)?.focus()
+}
 const intermediatePanels = computed(() => {
   const data = result.value
   if (!data) return []
@@ -152,13 +177,12 @@ const intermediatePanels = computed(() => {
   const candidates = intermediate?.source_rule_candidates ?? data.candidates?.map(item => item.candidate)
   const rule = intermediate?.source_rule ?? data.candidate
   return [
-    { title: '读图中间层 JSON', downloadLabel: '下载读图中间层 JSON', filename: 'chart_intermediate.json',
+    { title: '读图中间层 JSON', filename: 'chart_intermediate.json',
       value: intermediate?.chart_reading ?? data.chart?.observation ?? { chart: data.chart, points: data.chart_rows } },
-    { title: '源表提取规则 JSON', downloadLabel: '下载源表规则 JSON', filename: 'source_rule.json',
+    { title: '源表提取规则 JSON', filename: 'source_rule.json',
       value: rule ?? (candidates?.length ? candidates : null), pending: !rule && candidates?.length > 0 },
   ]
 })
-const downloadablePanels = computed(() => intermediatePanels.value.filter(panel => panel.value != null))
 const jsonCopyMessage = ref('')
 watch(result, () => { jsonCopyMessage.value = '' })
 
@@ -173,6 +197,25 @@ async function copyIntermediate(panel) {
 const error = ref('')
 const loading = ref(false)
 const regionFile = ref(null)
+const originalImageUrl = ref('')
+watch(() => result.value?.provenance && regionFile.value, (file, _, cleanup) => {
+  originalImageUrl.value = ''
+  if (!file || !/^image\/(?:png|jpeg)$/.test(file.type) || typeof URL === 'undefined') return
+  const url = URL.createObjectURL(file)
+  originalImageUrl.value = url
+  cleanup(() => URL.revokeObjectURL(url))
+})
+const cropOutline = computed(() => {
+  const size = result.value?.provenance?.original_size
+  const box = result.value?.chart_crop?.crop_pixel_box
+  if (!Array.isArray(size) || !Array.isArray(box) || size.length !== 2 || box.length !== 4 ||
+      !size.every(n => Number.isFinite(n) && n > 0) || !box.every(Number.isFinite)) return null
+  const [width, height] = size
+  const [left, top, right, bottom] = box
+  if (left < 0 || top < 0 || right <= left || bottom <= top || right > width || bottom > height) return null
+  return { left: left / width * 100 + '%', top: top / height * 100 + '%',
+    width: (right - left) / width * 100 + '%', height: (bottom - top) / height * 100 + '%' }
+})
 const imageInput = ref(null)
 const regionResult = ref(null)
 const regionError = ref('')
@@ -935,7 +978,7 @@ function sourceLocation(row) {
 }
 function geometryText(position, axis) {
   const parts = []
-  if (position && Number.isFinite(Number(position.x)) && Number.isFinite(Number(position.y))) {
+  if (position && [position.x, position.y].every(Number.isFinite)) {
     parts.push(`位置 x=${Number(position.x).toFixed(3)}, y=${Number(position.y).toFixed(3)}`)
   }
   if (axis) {
@@ -972,9 +1015,6 @@ function geometryText(position, axis) {
       <label>图表图片（PNG/JPEG）<input ref="imageInput" type="file" :disabled="busy" accept="image/png,image/jpeg" @change="pick($event, 'image')" /></label>
       <label>标准源表（可选；核对需要，XLSX/XLSM/CSV）<input type="file" :disabled="busy" accept=".xlsx,.xlsm,.csv,text/csv" @change="pick($event, 'source')" /></label>
       <button class="primary" :disabled="busy" @click="run">{{ loading ? '处理中…' : (source ? '开始读图并核对 Excel' : '开始读图并导出 CSV') }}</button>
-      <button v-if="result?.status === 'ready' || result?.status === 'review'" class="ghost" @click="downloadCsv(result.standard_csv, 'standard_source.csv')">下载标准 CSV</button>
-      <button v-if="result?.chart_csv" class="ghost" @click="downloadCsv(result.chart_csv, 'chart_readings.csv')">下载图读 CSV（仅图像读数）</button>
-      <button v-for="panel in downloadablePanels" :key="panel.filename" class="ghost" @click="downloadJson(panel.value, panel.filename)">{{ panel.downloadLabel }}</button>
       <span v-if="image" class="file">图：{{ image.name }}</span>
       <span v-if="source" class="file">表：{{ source.name }}</span>
     </section>
@@ -1265,30 +1305,128 @@ function geometryText(position, axis) {
     </section>
     <div v-if="error" class="err">{{ error }}</div>
 
-    <div v-if="embedded && result" class="card form">
-      <button v-if="result.standard_csv" class="ghost" @click="downloadCsv(result.standard_csv, 'standard_source.csv')">下载标准 CSV</button>
-      <button v-if="result.chart_csv" class="ghost" @click="downloadCsv(result.chart_csv, 'chart_readings.csv')">下载图读 CSV</button>
-      <button v-for="panel in downloadablePanels" :key="panel.filename" class="ghost" @click="downloadJson(panel.value, panel.filename)">{{ panel.downloadLabel }}</button>
-    </div>
-
     <template v-if="result">
-      <section class="card json-preview">
-        <h2>中间层 JSON（AI 结构化输出 → Python 校验取数）</h2>
-        <div class="json-columns">
-          <div v-for="panel in intermediatePanels" :key="panel.filename">
-            <h3>{{ panel.title }}</h3>
-            <template v-if="panel.value != null">
-              <p v-if="panel.pending" class="sub">以下为待选择的候选规则。</p>
-              <button class="ghost" @click="copyIntermediate(panel)">复制</button>
-              <button class="ghost" @click="downloadJson(panel.value, panel.filename)">下载</button>
-              <pre tabindex="0" :aria-label="panel.title">{{ JSON.stringify(panel.value, null, 2) }}</pre>
-            </template>
-            <p v-else class="sub">{{ result.status === 'image_only' ? '本次仅读取图片，未上传源表。' : '当前尚无已确认或可选择的源表规则。' }}</p>
+      <section class="card bar-result">
+        <header class="bar-heading">
+          <div>
+            <h2>柱状图核验结果</h2>
+            <p v-if="result.provenance || result.chart" class="sub">
+              {{ [result.provenance?.source_filename, result.provenance?.candidate_id, result.chart?.value_axis_title].filter(v => v && v !== '未知').join(' · ') }}
+            </p>
           </div>
+          <div class="candidate-actions" aria-label="导出柱状图结果">
+            <button v-if="result.chart_csv" class="ghost" @click="downloadCsv(result.chart_csv, 'chart_readings.csv')">下载图读 CSV</button>
+            <button v-if="result.standard_csv" class="ghost" @click="downloadCsv(result.standard_csv, 'standard_source.csv')">下载标准 CSV</button>
+          </div>
+        </header>
+        <div v-if="result.metric" class="bar-metric">
+          <span>{{ result.metric.name }}</span>
+          <strong>{{ result.metric.display }}</strong>
+          <p>{{ result.metric.note }}</p>
         </div>
-        <small role="status">{{ jsonCopyMessage }}</small>
+        <p v-if="result.status === 'awaiting_selection'" class="sub">这是旧版待选结果。重新读取当前柱状图即可自动匹配源表。</p>
+        <p v-if="result.candidate" class="bar-source">
+          <strong>{{ sourceStructureName(result.candidate) }}</strong>
+          <span v-if="result.candidate.data_start_row && result.candidate.data_end_row"> · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</span>
+          <span v-if="result.selection_source"> · {{ result.selection_source }}</span>
+          <span v-if="result.candidate.mode === 'count_distinct'"> · 按 {{ result.candidate.headers?.value }} 去重计数{{ result.candidate.filter_col ? ' · ' + result.candidate.headers?.filter + ' = ' + result.candidate.filter_equals : '' }}</span>
+        </p>
+        <figure v-if="barPreview" class="bar-figure">
+          <figcaption>
+            <strong>柱顶定位</strong>
+            <label v-if="barMarks.length"><input v-model="showBarMarks" type="checkbox" /> 显示编号</label>
+          </figcaption>
+          <div class="bar-stage">
+            <div class="bar-canvas">
+              <img :src="barPreview" :alt="enhancedEvidence ? '本次读图使用的增强裁剪图' : '柱状图原始裁剪预览'" />
+              <button v-for="entry in (showBarMarks ? barMarks : [])" :key="entry.number" type="button"
+                class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue }"
+                :style="{ left: entry.point.x * 100 + '%', top: entry.point.y * 100 + '%' }"
+                :aria-label="`查看第 ${entry.number} 项 ${entry.row.category || ''} ${statusText(entry.status)}`"
+                :title="`${entry.row.category || ''} · ${statusText(entry.status)}`" @click="inspectBarMark(entry.number)">
+                <span>{{ entry.number }}</span>
+              </button>
+            </div>
+          </div>
+          <p v-if="barMarks.length" class="sub">点击图中编号可查看对应行的读数和来源。<template v-if="barMarks.some(entry => entry.issue)">橙圈表示有差异或需要复核。</template></p>
+          <p v-else class="sub">当前显示的读数没有可标注的图上坐标。</p>
+        </figure>
+        <div v-if="barRows.length" class="bar-readings">
+          <div class="bar-table-head">
+            <h3>{{ hasComparison ? '逐柱对照' : '图像读数' }}</h3>
+            <label><input v-model="barIssuesOnly" type="checkbox" /> 只看异常（{{ barIssues.length }}）</label>
+          </div>
+          <p class="sub">选择表中编号可展开读取依据{{ hasComparison ? '和绝对误差' : '' }}。</p>
+          <div ref="barTable" class="table-wrap"><table class="bar-table">
+            <thead><tr><th scope="col">编号</th><th scope="col">类别 / 系列</th><th scope="col">图读值</th>
+              <th v-if="hasComparison" scope="col">源表值</th><th v-if="hasComparison" scope="col">相对误差</th>
+              <th scope="col">结果</th><th v-if="hasComparison" scope="col">源表位置</th>
+            </tr></thead>
+            <tbody>
+              <template v-for="{ row, number, status } in visibleBarRows" :key="number">
+                <tr :class="[status, { 'bar-selected': barDetail === number }]">
+                  <td><button class="bar-row-number" type="button" :data-bar-number="number" :aria-expanded="barDetail === number"
+                    :aria-label="`第 ${number} 项读数明细`" @click="barDetail = barDetail === number ? null : number">{{ number }}</button></td>
+                  <td class="bar-label">{{ row.category || '—' }}<small v-if="(row.chart_series || row.series) && (row.chart_series || row.series) !== '单系列'">{{ row.chart_series || row.series }}</small></td>
+                  <td class="mono">{{ fmt(row.chart_value) }} <small v-if="row.chart_value != null">{{ row.chart_unit || row.image_unit || (!hasComparison ? row.unit : '') }}</small></td>
+                  <td v-if="hasComparison" class="mono">{{ fmt(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></td>
+                  <td v-if="hasComparison" class="mono">{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td>
+                  <td><strong class="bar-status" :class="status">{{ statusText(status) }}</strong></td>
+                  <td v-if="hasComparison" class="bar-cell">{{ sourceLocation(row) }}</td>
+                </tr>
+                <tr v-if="barDetail === number" class="bar-detail"><td :colspan="hasComparison ? 7 : 4">
+                  <dl>
+                    <div v-if="row.chart_id"><dt>图表</dt><dd>{{ row.chart_id }}</dd></div>
+                    <div v-if="row.chart_category && row.chart_category !== row.category"><dt>图上类别</dt><dd>{{ row.chart_category }}</dd></div>
+                    <div><dt>读图状态</dt><dd>{{ statusText(hasComparison ? chartReadStatus(row) : row.status) }}</dd></div>
+                    <div><dt>读取方式</dt><dd>{{ readingMethodText(row.chart_value_source || row.value_source) }}</dd></div>
+                    <div><dt>置信度</dt><dd>{{ row.confidence_level || confidenceText(row.chart_confidence ?? row.confidence) }}</dd></div>
+                    <div v-if="hasComparison"><dt>绝对误差</dt><dd>{{ fmt(row.absolute_error) }}</dd></div>
+                    <div class="wide"><dt>位置 / 轴刻度</dt><dd>{{ geometryText(row.chart_position ?? row.position, row.chart_axis ?? row.axis) }}</dd></div>
+                    <div class="wide"><dt>说明</dt><dd>{{ comparisonReason(row) }}</dd></div>
+                  </dl>
+                </td></tr>
+              </template>
+            </tbody>
+          </table></div>
+          <p v-if="!visibleBarRows.length" class="sub" role="status">当前结果没有异常行。</p>
+        </div>
       </section>
-      <ChartDiagnostics v-if="result.diagnostics" :result="result" />
+      <details v-if="result.candidate" class="card bar-extra">
+        <summary>源表提取规则与标准数据</summary>
+        <section class="card candidate-summary">
+          <strong v-if="result.candidate.groups">{{ sourceStructureName(result.candidate) }} · {{ result.candidate.groups.length }} 组重复观测</strong>
+          <strong v-else>当前结构：{{ sourceStructureName(result.candidate) }} · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</strong>
+          <span v-if="result.candidate.mode === 'count_distinct'">{{ result.selection_source }} · 按 {{ result.candidate.headers.category }} 拆分类别，按 {{ result.candidate.headers.value }} 去重计数 · {{ result.candidate.filter_col ? result.candidate.headers.filter + ' = ' + result.candidate.filter_equals : '全部记录' }}</span>
+          <span v-else-if="!result.candidate.groups">表头第 {{ result.candidate.header_row }} 行；类别列 {{ candidateColumn(result.candidate, 'category_col') }}，系列列 {{ result.candidate.series_col ? candidateColumn(result.candidate, 'series_col') : (result.candidate.value_cols?.length ? '数值列标题' : '未单列') }}，数值列 {{ candidateValueColumns(result.candidate) }}；{{ result.selection_source }}</span>
+          <span>单位：图 {{ result.chart?.image_unit || '未识别' }} / 表 {{ result.candidate.unit || '未标注' }}</span>
+        </section>
+
+        <section class="card">
+          <h2>标准数据（Python 从原始文件提取）</h2>
+          <div class="table-wrap"><table>
+            <thead><tr><th>类别</th><th>系列</th><th>标准值</th><th>单位</th><th>来源文件 / 位置</th><th>状态</th><th>原因</th></tr></thead>
+            <tbody><tr v-for="(r, i) in result.standard_rows" :key="i" :class="r.status">
+              <td>{{ r.category || '—' }}</td><td>{{ r.series || '—' }}</td><td class="mono">{{ fmt(r.numeric_value ?? r.value) }}</td><td>{{ r.unit || '—' }}</td>
+              <td class="mono">{{ sourceLocation(r) }}</td><td>{{ statusText(r.status) }}</td><td class="reason">{{ r.reason || '—' }}</td>
+            </tr></tbody>
+          </table></div>
+        </section>
+
+      </details>
+      <details v-if="result.diagnostics?.group_swap && result.diagnostics?.axis_truncation" class="card bar-extra">
+        <summary>系列与纵轴诊断</summary>
+        <ChartDiagnostics :result="result" />
+      </details>
+      <details v-if="result.chart || result.provenance || result.image_asset" class="card bar-extra">
+        <summary>子图来源与裁剪记录</summary>
+        <figure v-if="originalImageUrl" class="bar-figure">
+          <figcaption>上传原图{{ cropOutline ? ' · 蓝框为本次裁剪范围' : '' }}</figcaption>
+          <div class="bar-stage"><div class="bar-canvas">
+            <img :src="originalImageUrl" alt="上传原图及所选子图范围" loading="lazy" />
+            <span v-if="cropOutline" class="bar-crop-outline" :style="cropOutline"></span>
+          </div></div>
+        </figure>
       <section v-if="result.chart" class="card candidate-summary">
         <strong>图表标题：{{ result.chart.chart_title || '未知' }}</strong>
         <span>图表类型：{{ result.chart.chart_types?.join(' + ') || '未知' }} · 图例系列：{{ result.chart.chart_series?.join('、') || '未知' }} · 图表单位：{{ result.chart.image_unit || '未识别' }}</span>
@@ -1296,12 +1434,12 @@ function geometryText(position, axis) {
       <section v-if="result.provenance" class="card candidate-summary">
         <strong>子图来源：{{ result.provenance.source_filename }} · {{ result.provenance.candidate_id }}</strong>
         <span v-if="result.provenance.pdf_page">PDF 第 {{ result.provenance.pdf_page }} 页</span>
-        <span>原图归一化坐标 [x0, y0, x1, y1]：{{ result.provenance.original_box.join(', ') }}</span>
-        <span>候选像素框 {{ result.provenance.original_pixel_box.join(', ') }} · 留边裁剪框 {{ result.chart_crop.crop_pixel_box.join(', ') }} · {{ result.chart_crop.width }}×{{ result.chart_crop.height }} PNG</span>
-        <small>{{ result.chart_crop.note }}</small>
-        <small v-if="result.chart_crop.margin_clamped">留白超出原图边界，已安全夹紧；夹紧仅说明未能增加边缘留白，不单独触发待确认。</small>
-        <small v-if="result.provenance.review_required">待确认：{{ result.provenance.review_flags.join('、') }}</small>
-        <small>读图输入：{{ result.enhancement?.reader_input === 'enhanced' ? '算法增强裁剪图' : '原始裁剪图' }} · {{ result.chart_crop.reader_input_size?.join(' × ') }}</small>
+        <span v-if="result.provenance.original_box">原图归一化坐标 [x0, y0, x1, y1]：{{ result.provenance.original_box.join(', ') }}</span>
+        <span v-if="result.chart_crop?.crop_pixel_box">候选像素框 {{ result.provenance.original_pixel_box?.join(', ') || '—' }} · 留边裁剪框 {{ result.chart_crop.crop_pixel_box.join(', ') }} · {{ result.chart_crop.width }}×{{ result.chart_crop.height }} PNG</span>
+        <small v-if="result.chart_crop?.note">{{ result.chart_crop.note }}</small>
+        <small v-if="result.chart_crop?.margin_clamped">留白超出原图边界，已安全夹紧；夹紧仅说明未能增加边缘留白，不单独触发待确认。</small>
+        <small v-if="result.provenance.review_required">待确认：{{ result.provenance.review_flags?.join('、') }}</small>
+        <small>读图输入：{{ result.enhancement?.reader_input === 'enhanced' ? '算法增强裁剪图' : '原始裁剪图' }} · {{ result.chart_crop?.reader_input_size?.join(' × ') }}</small>
         <small v-if="result.enhancement?.steps?.length">增强步骤：{{ result.enhancement.steps.map((step) => step.name).join(' → ') }}</small>
         <small v-if="result.enhancement?.fallback_reason">增强未应用：{{ result.enhancement.fallback_reason }}；原始裁剪仍作为读图输入。</small>
         <small v-if="result.provenance.crop_artifact">原始子图和预览已保存。</small>
@@ -1318,60 +1456,23 @@ function geometryText(position, axis) {
         <span>{{ result.image_asset.width }}×{{ result.image_asset.height }} · {{ result.image_asset.byte_size }} bytes</span>
         <code :title="result.image_asset.sha256">SHA-256 {{ result.image_asset.sha256?.slice(0, 12) }}</code>
       </section>
-      <section class="card metric">
-        <div>
-          <span class="m-label">{{ result.metric.name }}</span>
-          <strong class="m-value">{{ result.metric.display }}</strong>
+      </details>
+      <details class="card bar-extra json-preview">
+        <summary>读图与源表规则 JSON</summary>
+        <div class="json-columns">
+          <div v-for="panel in intermediatePanels" :key="panel.filename">
+            <h3>{{ panel.title }}</h3>
+            <template v-if="panel.value != null">
+              <p v-if="panel.pending" class="sub">以下为待选择的候选规则。</p>
+              <button class="ghost" @click="copyIntermediate(panel)">复制</button>
+              <button class="ghost" @click="downloadJson(panel.value, panel.filename)">下载</button>
+              <pre tabindex="0" :aria-label="panel.title">{{ JSON.stringify(panel.value, null, 2) }}</pre>
+            </template>
+            <p v-else class="sub">{{ result.status === 'image_only' ? '本次仅读取图片，未上传源表。' : '本次未生成可验证的源表规则。' }}</p>
+          </div>
         </div>
-        <p>{{ result.metric.note }}</p>
-      </section>
-
-      <section v-if="result.status === 'awaiting_selection'" class="card">
-        <h2>历史结果尚未匹配源表</h2>
-        <p>使用「重新读取柱状图」即可按当前子图自动匹配工作表和区域。</p>
-      </section>
-
-      <template v-if="result.candidate">
-        <section class="card candidate-summary">
-          <strong v-if="result.candidate.groups">{{ sourceStructureName(result.candidate) }} · {{ result.candidate.groups.length }} 组重复观测</strong>
-          <strong v-else>当前结构：{{ sourceStructureName(result.candidate) }} · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</strong>
-          <span v-if="result.candidate.mode === 'count_distinct'">{{ result.selection_source }} · 按 {{ result.candidate.headers.category }} 拆分类别，按 {{ result.candidate.headers.value }} 去重计数 · {{ result.candidate.filter_col ? result.candidate.headers.filter + ' = ' + result.candidate.filter_equals : '全部记录' }}</span>
-          <span v-else-if="!result.candidate.groups">表头第 {{ result.candidate.header_row }} 行；类别列 {{ candidateColumn(result.candidate, 'category_col') }}，系列列 {{ result.candidate.series_col ? candidateColumn(result.candidate, 'series_col') : (result.candidate.value_cols?.length ? '数值列标题' : '未单列') }}，数值列 {{ candidateValueColumns(result.candidate) }}；{{ result.selection_source }}</span>
-          <span>单位：图 {{ result.chart.image_unit || '未识别' }} / 表 {{ result.candidate.unit || '未标注' }}</span>
-        </section>
-
-        <section class="card">
-          <h2>标准数据（Python 从原始文件提取）</h2>
-          <div class="table-wrap"><table>
-            <thead><tr><th>类别</th><th>系列</th><th>标准值</th><th>单位</th><th>来源文件 / 位置</th><th>状态</th><th>原因</th></tr></thead>
-            <tbody><tr v-for="(r, i) in result.standard_rows" :key="i" :class="r.status">
-              <td>{{ r.category || '—' }}</td><td>{{ r.series || '—' }}</td><td class="mono">{{ fmt(r.numeric_value ?? r.value) }}</td><td>{{ r.unit || '—' }}</td>
-              <td class="mono">{{ sourceLocation(r) }}</td><td>{{ statusText(r.status) }}</td><td class="reason">{{ r.reason || '—' }}</td>
-            </tr></tbody>
-          </table></div>
-        </section>
-
-        <section class="card">
-          <h2>图表与标准点逐项对照</h2>
-          <p class="sub">来源文件与位置均可追溯；漏读标准点仍显示在分母中，待复核不按通过处理。</p>
-          <div class="table-wrap"><table>
-            <thead><tr><th>图表</th><th>类别</th><th>系列</th><th>图读值</th><th>单位</th><th>位置 / 轴刻度</th><th>读取方式</th><th>置信度</th><th>读图状态</th><th>标准值</th><th>标准来源</th><th>绝对误差</th><th>相对误差</th><th>状态</th><th>原因</th></tr></thead>
-            <tbody><tr v-for="(r, i) in result.comparison" :key="i" :class="r.comparison_status">
-              <td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td>
-              <td>{{ r.chart_unit || r.unit || '—' }}</td><td>{{ geometryText(r.chart_position ?? r.position, r.chart_axis ?? r.axis) }}</td><td>{{ readingMethodText(r.chart_value_source || r.value_source) }}</td><td>{{ r.confidence_level || confidenceText(r.chart_confidence ?? r.confidence) }}</td><td>{{ statusText(chartReadStatus(r)) }}</td>
-              <td class="mono">{{ fmt(r.value ?? r.source_value) }}</td><td class="mono">{{ sourceLocation(r) }}</td><td class="mono">{{ fmt(r.absolute_error) }}</td>
-              <td class="mono">{{ r.relative_error == null ? '—' : (r.relative_error * 100).toFixed(2) + '%' }}</td><td>{{ statusText(r.comparison_status) }}</td><td class="reason">{{ comparisonReason(r) }}</td>
-            </tr></tbody>
-          </table></div>
-        </section>
-      </template>
-
-      <section class="card" v-else-if="result.chart_rows?.length">
-        <h2>{{ result.status === 'image_only' ? '图读结果（无标准源表；不进行准确率比较）' : '图读结果（源表尚未匹配）' }}</h2>
-        <div class="table-wrap"><table><thead><tr><th>图表</th><th>类别</th><th>系列</th><th>图读值</th><th>单位</th><th>位置 / 轴刻度</th><th>读取方式</th><th>置信度</th><th>状态</th><th>说明</th></tr></thead>
-          <tbody><tr v-for="r in result.chart_rows" :key="r.index"><td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td><td>{{ r.unit || '—' }}</td><td>{{ geometryText(r.position, r.axis) }}</td><td>{{ readingMethodText(r.value_source) }}</td><td>{{ r.confidence_level || confidenceText(r.confidence) }}</td><td>{{ statusText(r.status) }}</td><td>{{ r.reason || '—' }}</td></tr></tbody>
-        </table></div>
-      </section>
+        <small role="status">{{ jsonCopyMessage }}</small>
+      </details>
     </template>
   </div>
 </template>
@@ -1403,11 +1504,47 @@ button.primary { border: none; background: var(--primary); color: #fff; }
 button.primary:disabled,.ghost:disabled { opacity: .6; cursor: wait; }
 button.ghost { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
 .err { color: var(--fail); background: var(--fail-soft); border: 1px solid var(--fail-line); padding: 8px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; }
-.metric { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.metric div { display: flex; flex-direction: column; min-width: 200px; }
-.m-label { font-size: 12px; color: var(--muted); }
-.m-value { font-size: 22px; color: var(--primary); }
-.metric p { font-size: 11px; color: var(--muted); max-width: 720px; margin: 0; line-height: 1.5; }
+.bar-result { display: grid; gap: 16px; }
+.bar-heading, .bar-table-head, .bar-figure figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.bar-heading h2 { margin: 0; font-size: 18px; }
+.bar-heading .sub { margin: 3px 0 0; }
+.bar-metric { padding: 12px 15px; border-left: 3px solid var(--primary); background: var(--primary-soft); border-radius: 4px; }
+.bar-metric span { display: block; font-size: 12px; color: var(--text-2); }
+.bar-metric strong { display: block; font-size: 22px; color: var(--primary-strong); }
+.bar-metric p, .bar-source { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.bar-figure { margin: 0; }
+.bar-figure .sub { margin: 5px 0 0; }
+.bar-stage { margin-top: 7px; padding: 12px; text-align: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.bar-canvas { display: inline-block; position: relative; max-width: 100%; vertical-align: middle; }
+.bar-canvas img { display: block; max-width: 100%; max-height: 460px; width: auto; height: auto; }
+.bar-crop-outline { position: absolute; border: 2px solid var(--primary); }
+.bar-mark { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; padding: 0; background: transparent; border: 0; color: var(--primary-strong); cursor: pointer; }
+.bar-mark::before { content: ''; display: block; width: 10px; height: 10px; margin: auto; border: 2px solid currentColor; border-radius: 50%; box-shadow: 0 0 0 1px white; }
+.bar-mark span { position: absolute; bottom: 68%; left: 65%; padding: 0 2px; border-radius: 3px; font: 600 10px/1.2 var(--mono); color: white; background: var(--primary-strong); }
+.bar-mark.issue { color: #984d00; }
+.bar-mark.issue span { background: #984d00; }
+.bar-mark.active, .bar-mark:focus-visible { z-index: 1; outline: 2px solid currentColor; border-radius: 50%; }
+.bar-readings { min-width: 0; }
+.bar-table-head h3 { margin: 0; font-size: 15px; }
+.bar-table-head, .bar-figure figcaption { font-size: 13px; }
+.bar-table-head { margin-bottom: 7px; }
+.bar-table-head label, .bar-figure label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.bar-label, .bar-cell { white-space: normal; overflow-wrap: anywhere; }
+.bar-label { min-width: 7rem; }
+.bar-label small { display: block; }
+.bar-row-number { min-width: 28px; padding: 4px 6px; font: 600 12px var(--mono); border: 1px solid var(--border-strong); color: var(--primary); background: var(--surface); border-radius: 5px; cursor: pointer; }
+.bar-selected .bar-row-number { background: var(--primary); color: white; }
+.bar-status.matched, .bar-status.recognized { color: var(--pass); }
+.bar-status.different { color: var(--fail); }
+.bar-detail td { white-space: normal; background: var(--surface-2); }
+.bar-detail dl { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 5px; }
+.bar-detail dl div { display: flex; gap: 6px; }
+.bar-detail .wide { flex-basis: 100%; }
+.bar-detail dt { flex: none; color: var(--muted); }
+.bar-detail dd { margin: 0; overflow-wrap: anywhere; }
+.bar-extra summary { cursor: pointer; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.bar-extra[open] > summary { margin-bottom: 12px; }
+.bar-extra > .card { padding: 8px 0; margin: 0; border: 0; box-shadow: none; }
 .candidate { border-top: 1px solid var(--border); padding: 14px 0; }
 .scatter-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0; }
 .scatter-rules label { display: grid; gap: 6px; }
@@ -1472,7 +1609,7 @@ tr.different { background: var(--fail-soft); }
 .mono { font-family: var(--mono); }
 .reason { white-space: normal; min-width: 220px; color: var(--muted); }
 @media(max-width:700px) {
-  .metric { align-items:flex-start; flex-direction:column; }
+  .bar-stage { padding: 6px; }
   .upload-page { padding:16px 12px 30px; }
   .head { align-items:flex-start; }
   .head p { line-height:1.5; }
