@@ -1034,10 +1034,114 @@ def _category_tick_centers(gray, frame, points, centers):
     return dict(zip(sorted(centers, key=centers.get), xs))
 
 
+def _annotation_bar_tips(path, payload):
+    """Verify a full row of filled bars against the image zero rule and physical ticks."""
+    axis = payload.get("y_axis") or {}
+    points = payload["points"]
+    if _named_axes(payload) or len(points) < 2:
+        return None
+    ticks = axis.get("ticks") or []
+    if not all(isinstance(t, dict) for t in ticks):
+        return None
+    zero = next((parse_ratio(t.get("y_ratio")) for t in ticks if isinstance(t,dict)
+                 and parse_number(t.get("value")) == 0), None)
+    xs = [parse_ratio(p.get("position_x_ratio")) for p in points]
+    if zero is None or any(x is None for x in xs) or len(set(xs)) != len(xs):
+        return None
+    img = _imread_unicode(Path(path))
+    h,w = img.shape[:2]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask = (cv2.cvtColor(img,cv2.COLOR_BGR2HSV)[:,:,1] > 55).astype("uint8")
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    bars = sorted((int(x), int(y), int(bw), int(bh), i)
+                  for i,(x,y,bw,bh,area) in enumerate(stats[1:], 1)
+                  if bw >= 4 and bh >= 5 and area >= .55*bw*bh
+                  and abs(y+bh - zero*h) <= max(6,.035*h))
+    if len(bars) != len(points):
+        return None
+    centers = [x+(bw-1)/2 for x,y,bw,bh,i in bars]
+    pitch = np.median(np.diff(centers))
+    if (any(abs(x*w-c) > .45*pitch for x,c in zip(sorted(xs),centers))
+            or any(a[0]+a[2] >= b[0] for a,b in zip(bars,bars[1:]))):
+        return None
+    frames = [a for a in _bar_axes(gray) if 0 < bars[0][0]-a["x_spine"] < pitch]
+    if len(frames) != 1 or len(frames[0]["tick_ys"]) < len(ticks):
+        return None
+    physical = frames[0]["tick_ys"]
+    observed = [parse_ratio(t.get("y_ratio")) for t in ticks]
+    if any(y is None for y in observed):
+        return None
+    snapped = [min(physical,key=lambda yy:abs(yy-y*h)) for y in observed]
+    if (len(set(snapped)) != len(ticks) or any(abs(t-y*h) > max(5,.03*h) for t,y in zip(snapped,observed))
+            or not calibrate_linear_y_axis({**axis,"ticks":[dict(t,y_ratio=v/h) for t,v in zip(ticks,snapped)]})["valid"]):
+        return None
+    caps = []
+    for x,y,bw,bh,i in bars:
+        core = slice(x+bw//5,x+bw-bw//5)
+        rows = np.flatnonzero((labels[y:y+bh,core] == i).mean(axis=1) >= .8)
+        if not len(rows) or rows[0] > max(3,.05*bh):
+            return None
+        tip = y+int(rows[0])
+        for above in range(tip-1,max(-1,tip-5),-1):
+            if (gray[above,core] < 110).mean() < .8:
+                break
+            tip = above
+        caps.append(tip)
+    for tick, old, new in zip(ticks,observed,snapped):
+        tick.update(vlm_y_ratio=old, y_ratio=round(new/h,7))
+    for i,c,y in zip(np.argsort(xs),centers,caps):
+        p = points[i]
+        p.update(vlm_position_x_ratio=p["position_x_ratio"],vlm_position_y_ratio=p["position_y_ratio"],
+                 position_x_ratio=round(c/w,7),position_y_ratio=round(y/h,7),cv_position_y_ratio=round(y/h,7))
+    return {"applied":True, "image_size":{"width":w,"height":h}, "ticks_refined":len(ticks),
+            "points_refined":len(points), "points_skipped":0}
+
+
 def refine_bar_y_ratios_with_cv(image_path, chart_data):
     """Refine image-only positions with the local spine and linear ticks for each bar."""
     if _horizontal_bar(chart_data):
         return _refine_horizontal_bars(image_path, chart_data)
+    suspects = []
+    if chart_data.get("chart_type") in ("bar","grouped_bar"):
+        named = _named_axes(chart_data)
+        for point in chart_data.get("points", []):
+            if point.get("value_source") != "printed_label" or point.get("review_status") != "ok":
+                continue
+            axis = named.get(point.get("axis_id")) if named else chart_data.get("y_axis")
+            fit = calibrate_linear_y_axis(axis)
+            y = parse_ratio(point.get("position_y_ratio"))
+            printed = parse_number(point.get("printed_value"))
+            if not fit["valid"] or printed is None or y is None or not fit["min_ratio"] <= y <= fit["max_ratio"]:
+                continue
+            ticks = [parse_number(t.get("value")) for t in axis["ticks"] if isinstance(t,dict)]
+            if 0 not in ticks or any(v is None or v < 0 for v in ticks):
+                continue
+            height = fit["slope"]*y + fit["intercept"]
+            # A small auxiliary number printed high inside a positive bar
+            # cannot explain its visible height. Independently locate the cap.
+            if height - printed <= .20 * max(ticks) or height <= 1.6 * printed:
+                continue
+            suspects.append((point, printed))
+            point["annotation_value"] = point.pop("printed_value")
+            point["value_source"] = "axis_position"
+            point.pop("cv_position_y_ratio", None)
+    info = _annotation_bar_tips(image_path, chart_data) if suspects else None
+    independent_caps = info is not None
+    if independent_caps:
+        chart_data["cv_refinement"] = info
+    else:
+        info = _refine_vertical_bar_geometry(image_path, chart_data)
+    for point, printed in suspects:
+        if not independent_caps and not point.get("solid_bar_verified"):
+            point.update(value_source="unknown", review_status="review", position_y_ratio=None)
+            note = f"图中文字 {printed:g} 与所在高度不符，尚未定位到柱顶"
+        else:
+            note = f"图中文字 {printed:g} 与所在高度不符，改按实际柱顶和轴刻度估读"
+        point["note"] = "；".join(filter(None, [point.get("note"), note]))
+    return info
+
+
+def _refine_vertical_bar_geometry(image_path, chart_data):
     chart_type = chart_data.get("chart_type")
     main = chart_data.get("y_axis") or {}
     named = _named_axes(chart_data)
@@ -1066,7 +1170,11 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
     tick_centers = {}
     if len(detected) == 1 and not named:
         signed_values = [parse_number(t.get("value")) for t in main.get("ticks", []) if isinstance(t, dict)]
-        if any(v is not None and v < 0 for v in signed_values) and any(v is not None and v > 0 for v in signed_values):
+        at_baseline = [p for p in points if (y := parse_ratio(p.get("position_y_ratio"))) is not None
+                       and any(parse_number(t.get("value")) == 0 and (z := parse_ratio(t.get("y_ratio"))) is not None
+                               and abs(y-z) < .005 for t in main.get("ticks",[]) if isinstance(t,dict))]
+        if (any(v is not None and v < 0 for v in signed_values) and any(v is not None and v > 0 for v in signed_values)
+                or at_baseline):
             tick_centers = _category_tick_centers(gray, detected[0], points, centers)
             centers.update(tick_centers)
     ordered_x = [-math.inf, *sorted(set(centers.values())), math.inf]

@@ -59,6 +59,32 @@ def test_exact_zero_tick_is_zero_even_when_other_printed_ticks_have_pixel_roundo
     assert rows[0]["chart_value"] == 0
 
 
+def test_auxiliary_numbers_inside_bars_are_checked_against_physical_caps():
+    image = Image.new("RGB",(320,240),"white")
+    d = ImageDraw.Draw(image)
+    d.line((48,30,48,190),fill="black",width=2)
+    d.line((48,190,285,190),fill="black",width=2)
+    ys = [190,150,110,70,30]
+    for y in ys:
+        d.line((43,y,48,y),fill="black",width=2)
+    for x,top in [(105,54),(193,102)]:
+        d.rectangle((x-20,top,x+20,189),fill="#77a935",outline="black")
+        d.rectangle((x-13,top+12,x+12,top+24),fill="white")
+        d.text((x-11,top+12),"0.77",fill="black")
+    buf = BytesIO()
+    image.save(buf,format="PNG")
+    points = [{"category":str(x), "printed_value":.77, "position_x_ratio":x/320,
+               "position_y_ratio":y/240,"confidence":"high","review_status":"ok","value_source":"printed_label"}
+              for x,y in [(105,71),(193,119)]]
+    obs = {"chart_type":"bar","y_axis":{"scale":"linear",
+           "ticks":[{"value":5*i,"y_ratio":y/240} for i,y in enumerate(ys)]},"points":points}
+    rows,_,_ = cwh_integration.read_observation(buf.getvalue(),"B",obs)
+    assert [r["chart_value"] for r in rows] == pytest.approx([17,11],abs=.15)
+    assert [r["position"]["y"]*240 for r in rows] == pytest.approx([54,102],abs=1)
+    assert all(r["value_source"] == "estimated" and r["status"] == "recognized" for r in rows)
+    assert all(p["annotation_value"] == .77 for p in points)
+
+
 def test_structural_preview_retains_chart_printed_treatment_only():
     wb = Workbook()
     ws = wb.active
