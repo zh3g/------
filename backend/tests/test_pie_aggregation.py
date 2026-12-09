@@ -157,9 +157,11 @@ def test_compare_flags_difference_beyond_tolerance():
         {'category': '2 genes', 'value': 25.0},
         {'category': '≥3 genes', 'value': 0.0},
     ])
-    result = compare_pie(chart, rows, 0.1)
+    result = compare_pie(chart, rows, 0.05)  # 5% 相对容差
     first = result['rows'][0]
-    assert first['status'] == '差异' and first['difference'] == 5.0
+    # 相对误差 = |80−75|/75 ≈ 6.67%，超过 5% 阈值
+    assert first['status'] == '差异' and first['absolute_error'] == 5.0
+    assert first['relative_error'] == pytest.approx(0.066667, rel=1e-3)
 
 
 def test_compare_detects_missing_and_extra():
@@ -183,6 +185,26 @@ def test_compare_rejects_bad_tolerance_and_empty_source():
         compare_pie(_chart(), rows, -1)
     with pytest.raises(PieAggregationError, match='标准聚合结果为空'):
         compare_pie(_chart(), [], 0.1)
+
+
+def test_compare_near_zero_uses_absolute_floor():
+    source_rows = [
+        {'category': 'tiny', 'value': 0.5, 'count': 1, 'sheet': 'Data'},
+        {'category': 'big', 'value': 99.5, 'count': 199, 'sheet': 'Data'},
+    ]
+    chart = {'chart_type': 'pie', 'points': [
+        {'category': 'tiny', 'value': 0.9},   # 绝对差 0.4 ≤ 0.5 近零下限
+        {'category': 'big', 'value': 99.5},
+    ]}
+    by_cat = {r['category']: r for r in compare_pie(chart, source_rows, 0.08)['rows']}
+    assert by_cat['tiny']['status'] == '符合' and by_cat['tiny']['relative_error'] is None
+
+    chart2 = {'chart_type': 'pie', 'points': [
+        {'category': 'tiny', 'value': 1.2},   # 绝对差 0.7 > 0.5 近零下限
+        {'category': 'big', 'value': 99.5},
+    ]}
+    by_cat2 = {r['category']: r for r in compare_pie(chart2, source_rows, 0.08)['rows']}
+    assert by_cat2['tiny']['status'] == '差异'
 
 
 # --------------------------------------------------------------------------- #
@@ -230,7 +252,7 @@ def test_csv_helpers_round_trip():
     assert '1 gene,75.0,3,Data,4,ready' in source_csv
     comparison = compare_pie(_chart(), rows, 0.1)
     detail_csv = pa.comparison_csv(comparison)
-    assert detail_csv.startswith('category,image_value,source_value,source_count,sheet,difference,status')
+    assert detail_csv.startswith('category,image_value,source_value,source_count,sheet,absolute_error,relative_error,status')
 
 
 # --------------------------------------------------------------------------- #

@@ -28,6 +28,8 @@ MAX_BUCKETS = 100
 MAX_SEPARATOR_LEN = 5
 MAX_LABEL_LEN = 100
 DEFAULT_BUCKET_CAP = 6
+PIE_NEAR_ZERO = 1.0
+PIE_NEAR_ZERO_ABS_FLOOR = 0.5
 
 
 class PieAggregationError(ValueError):
@@ -306,10 +308,18 @@ def compare_pie(chart, source_rows, tolerance):
         source = source_by_key.get(key)
         image_value = point.get("value")
         source_value = source.get("value") if source else None
-        difference = None
+        absolute_error = None
+        relative_error = None
         if source and _is_number(image_value) and _is_number(source_value) and chart_counts[key] == 1:
-            difference = round(float(image_value) - float(source_value), 6)
-            status = "符合" if abs(difference) <= tolerance else "差异"
+            absolute_error = round(float(image_value) - float(source_value), 6)
+            abs_error = abs(absolute_error)
+            if abs(float(source_value)) < PIE_NEAR_ZERO:
+                # 近零占比：相对误差会被小分母放大，改用绝对百分点下限判断
+                within = abs_error <= PIE_NEAR_ZERO_ABS_FLOOR
+            else:
+                relative_error = round(abs_error / abs(float(source_value)), 6)
+                within = relative_error <= tolerance
+            status = "符合" if within else "差异"
         elif not source:
             status = "多读"
         else:
@@ -320,7 +330,8 @@ def compare_pie(chart, source_rows, tolerance):
             "category": label, "image_value": image_value if _is_number(image_value) else None,
             "source_value": source_value, "source_count": source.get("count") if source else None,
             "sheet": source.get("sheet") if source else None,
-            "difference": difference, "status": status,
+            "absolute_error": absolute_error, "relative_error": relative_error,
+            "status": status,
         })
     for key, source in source_by_key.items():
         if key not in seen:
@@ -338,7 +349,7 @@ def compare_pie(chart, source_rows, tolerance):
         "missing": sum(item["status"] == "漏读" for item in results),
         "extra": sum(item["status"] == "多读" for item in results),
         "accuracy": correct / total,
-        "note": "分母为标准聚合桶数；仅在聚合规则与分桶经人工核对后才有意义。",
+        "note": "容差为相对误差（|图读−源表|/源表），源表占比近零时改用绝对百分点下限；分母为标准聚合桶数。",
     }
 
 
@@ -355,7 +366,7 @@ def source_rows_csv(rows):
 def comparison_csv(comparison):
     import csv
     output = io.StringIO(newline="")
-    fields = ["category", "image_value", "source_value", "source_count", "sheet", "difference", "status"]
+    fields = ["category", "image_value", "source_value", "source_count", "sheet", "absolute_error", "relative_error", "status"]
     writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
     writer.writerows(comparison["rows"])

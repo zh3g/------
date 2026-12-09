@@ -34,6 +34,7 @@ function snapshotPanel() {
     pieProposal: pieProposal.value, pieRuleText: pieRuleText.value, pieImageRuleText: pieImageRuleText.value,
     pieImageRuleError: pieImageRuleError.value, pieRulesConfirmed: pieRulesConfirmed.value,
     pieComparison: pieComparison.value, pieError: pieError.value,
+    pieTolerance: pieTolerance.value,
   }
   if (mode === 'line') state = { lineResult: lineResult.value, lineRules: lineRules.value, lineConfirmed: lineConfirmed.value, rulesVersion: lineRulesVersion.value }
   panelCache.value = { ...panelCache.value, [key]: { ...previous, activeMode: mode, chartType: chartType.value, lineSheet: lineSheet.value, [mode]: state } }
@@ -67,6 +68,7 @@ function restorePanel(key, mode) {
   pieImageRuleText.value = general.pieImageRuleText || ''; pieImageRuleError.value = general.pieImageRuleError || ''
   pieRulesConfirmed.value = Boolean(general.pieRulesConfirmed)
   pieComparison.value = general.pieComparison || null; pieError.value = general.pieError || ''
+  pieTolerance.value = general.pieTolerance ?? 8
   lineResult.value = record.line ? record.line.lineResult : record.lineResult || null
   lineRules.value = record.line?.lineRules || null
   lineConfirmed.value = Boolean(record.line?.lineConfirmed)
@@ -218,6 +220,7 @@ const pieRulesConfirmed = ref(false)
 const pieComparison = ref(null)
 const pieBusy = ref(false)
 const pieError = ref('')
+const pieTolerance = ref(8)
 const scatterResult = ref(null)
 const scatterBusy = ref(false)
 let scatterRequestId = 0
@@ -764,7 +767,7 @@ async function comparePieChart() {
     catch { throw new Error('聚合规则不是有效 JSON，请检查后再比较') }
     const form = new FormData()
     form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
-    form.append('rule', JSON.stringify(rule)); form.append('tolerance', String(generalTolerance.value))
+    form.append('rule', JSON.stringify(rule)); form.append('tolerance', String(Number(pieTolerance.value) / 100))
     pieComparison.value = await postForm('/general/pie-compare', form)
     pieRulesConfirmed.value = true
   } catch (e) { pieError.value = e.message || '聚合比较失败' }
@@ -1114,8 +1117,8 @@ function geometryText(position, axis) {
               </label>
             </div>
 
-            <label class="pie-tolerance">允许误差（百分点）
-              <input v-model.number="generalTolerance" type="number" min="0" step="any" @input="pieComparison = null; pieRulesConfirmed = false" />
+            <label class="pie-tolerance">允许相对误差（%）
+              <input v-model.number="pieTolerance" type="number" min="0" step="any" @input="pieComparison = null; pieRulesConfirmed = false" />
             </label>
             <p v-if="pieError" class="err">{{ pieError }}</p>
             <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? '比较中…' : '确认规则并比较' }}</button>
@@ -1143,8 +1146,8 @@ function geometryText(position, axis) {
                 <button class="ghost" @click="downloadCsv(pieComparison.source_csv, 'pie_source.csv')">下载标准聚合 CSV</button>
                 <button class="ghost" @click="downloadCsv(pieComparison.comparison_csv, 'pie_comparison.csv')">下载比较明细 CSV</button>
               </div>
-              <div class="table-wrap"><table><thead><tr><th>扇区编号</th><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>差值</th><th>结果</th></tr></thead>
-                <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ i + 1 }}</td><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.difference ?? '—' }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
+              <div class="table-wrap"><table><thead><tr><th>扇区编号</th><th>类别</th><th>图读值</th><th>源表值</th><th>源表桶计数</th><th>工作表</th><th>相对误差</th><th>绝对差</th><th>结果</th></tr></thead>
+                <tbody><tr v-for="(r, i) in pieComparison.rows" :key="i"><td>{{ i + 1 }}</td><td>{{ r.category }}</td><td>{{ r.image_value ?? '未知' }}</td><td>{{ r.source_value ?? '未知' }}</td><td>{{ r.source_count ?? '—' }}</td><td>{{ r.sheet ?? '—' }}</td><td>{{ r.relative_error == null ? '—' : percent(r.relative_error) }}</td><td>{{ r.absolute_error == null ? '—' : fmt(r.absolute_error, 2) }}</td><td :class="r.status === '符合' ? 'general-ok' : 'general-review'">{{ r.status }}</td></tr></tbody>
               </table></div>
             </div>
           </div>
