@@ -243,6 +243,78 @@ def test_propose_aggregation_rule_rejects_invalid_coordinates(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# weighted mode (summarized wide tables)
+# --------------------------------------------------------------------------- #
+def _weighted_workbook():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Sum'
+    ws.append(['Category', 'Condition', 'Count'])
+    ws.append(['A', 'ND', 70])
+    ws.append(['B', 'ND', 20])
+    ws.append(['C', 'ND', 10])
+    ws.append(['A', 'D', 50])
+    ws.append(['B', 'D', 50])
+    output = io.BytesIO()
+    wb.save(output)
+    return output.getvalue()
+
+
+def _weighted_rule(**overrides):
+    rule = {
+        'mode': 'weighted', 'sheet': 'Sum', 'header_row': 1,
+        'group_column': 'A', 'value_column': 'C',
+        'filter_column': 'B', 'filter_required': True, 'filter_value': 'ND',
+        'separator': ',',
+        'buckets': [{'label': 'A'}, {'label': 'B'}, {'label': 'C'}],
+    }
+    rule.update(overrides)
+    return rule
+
+
+def test_weighted_sums_and_shares():
+    rows = aggregate_pie_source(_weighted_workbook(), _weighted_rule())
+    by = {r['category']: r for r in rows}
+    assert by['A']['count'] == 70 and by['A']['value'] == 70.0
+    assert by['B']['value'] == 20.0 and by['C']['value'] == 10.0
+    assert rows[0]['total_groups'] == 3
+
+
+def test_weighted_text_filter_switches_condition():
+    rows = aggregate_pie_source(_weighted_workbook(),
+                                _weighted_rule(filter_value='D'))
+    by = {r['category']: r for r in rows}
+    # D condition: A=50, B=50, C missing -> denominator 100, C is a review row.
+    assert by['A']['value'] == 50.0 and by['B']['value'] == 50.0
+    assert by['C']['value'] == 0.0 and by['C']['status'] == 'review'
+
+
+def test_weighted_compare_all_correct():
+    rows = aggregate_pie_source(_weighted_workbook(), _weighted_rule())
+    chart = {'chart_type': 'pie', 'points': [
+        {'category': 'A', 'value': 70.0},
+        {'category': 'B', 'value': 20.0},
+        {'category': 'C', 'value': 10.0},
+    ]}
+    result = compare_pie(chart, rows, 0.08)
+    assert result['correct'] == 3 and result['accuracy'] == 1.0
+
+
+def test_weighted_requires_value_column_and_rejects_duplicate_label():
+    missing = {k: v for k, v in _weighted_rule().items() if k != 'value_column'}
+    with pytest.raises(PieAggregationError, match='value_column'):
+        validate_rule(missing)
+    bad = _weighted_rule(buckets=[{'label': 'A'}, {'label': 'A'}])
+    with pytest.raises(PieAggregationError, match='不能重复'):
+        validate_rule(bad)
+
+
+def test_count_mode_rejects_label_only_bucket():
+    with pytest.raises(PieAggregationError, match='label/min/max'):
+        validate_rule(_rule(buckets=[{'label': 'x'}]))
+
+
+# --------------------------------------------------------------------------- #
 # CSV helpers
 # --------------------------------------------------------------------------- #
 def test_csv_helpers_round_trip():

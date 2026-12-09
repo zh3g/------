@@ -1,11 +1,19 @@
 """Aggregation-based pie source extraction and deterministic comparison.
 
 A pie chart's slices are usually a grouped aggregation of the source table rather
-than one row per slice. This module groups a workbook by a chosen column,
-optionally keeps only rows carrying an evidence flag, places each group into
-numeric buckets, and returns standard aggregation rows. The image-side reading
-is then compared with those rows by category. The model receives masked workbook
-previews and never reads source values.
+than one row per slice. Two aggregation modes are supported:
+
+- ``count`` (default): group a workbook by a chosen column, optionally keep only
+  rows carrying an evidence flag, place each group into numeric buckets, and
+  return standard aggregation rows. This fits detail tables where a multi-value
+  column is split and groups are bucketed by how many rows they appear in.
+- ``weighted``: group directly by a category column and sum a chosen numeric
+  column per category, then derive each slice from the weighted share. This fits
+  already-summarized wide tables (one row per category plus a count column) and
+  supports filtering by an arbitrary text value rather than a hard-coded ``Y``.
+
+The image-side reading is then compared with those rows by category. The model
+receives masked workbook previews and never reads source values.
 """
 from __future__ import annotations
 
@@ -27,9 +35,13 @@ MAX_COLS = 128
 MAX_BUCKETS = 100
 MAX_SEPARATOR_LEN = 5
 MAX_LABEL_LEN = 100
+MAX_FILTER_VALUE_LEN = 50
 DEFAULT_BUCKET_CAP = 6
 PIE_NEAR_ZERO = 1.0
 PIE_NEAR_ZERO_ABS_FLOOR = 0.5
+MODE_COUNT = "count"
+MODE_WEIGHTED = "weighted"
+AGG_MODES = (MODE_COUNT, MODE_WEIGHTED)
 
 
 class PieAggregationError(ValueError):
@@ -69,6 +81,10 @@ def validate_rule(rule):
     if missing:
         raise PieAggregationError("聚合规则缺少字段：" + ", ".join(missing))
 
+    mode = str(rule.get("mode", MODE_COUNT)).strip().lower()
+    if mode not in AGG_MODES:
+        raise PieAggregationError("mode 只能是 count 或 weighted")
+
     sheet = rule.get("sheet")
     if not isinstance(sheet, str) or not sheet.strip():
         raise PieAggregationError("sheet 必须是非空工作表名")
@@ -77,6 +93,20 @@ def validate_rule(rule):
         raise PieAggregationError("header_row 必须是正整数")
 
     group_index = _column_index(rule.get("group_column"), field="group_column")
+
+    value_index = None
+    if mode == MODE_WEIGHTED:
+        if "value_column" not in rule:
+            raise PieAggregationError("weighted 模式必须提供 value_column")
+        value_index = _column_index(rule.get("value_column"), field="value_column")
+        if value_index == group_index:
+            raise PieAggregationError("数值列不能与分组列相同")
+
+    filter_value = str(rule.get("filter_value", "Y"))
+    if not filter_value.strip() or len(filter_value) > MAX_FILTER_VALUE_LEN:
+        raise PieAggregationError("filter_value 必须是长度受限的非空字符串")
+    filter_value = filter_value.strip()
+
     filter_column = rule.get("filter_column")
     filter_required = bool(rule.get("filter_required", False))
     filter_index = None
@@ -84,6 +114,8 @@ def validate_rule(rule):
         filter_index = _column_index(filter_column, field="filter_column")
         if filter_index == group_index:
             raise PieAggregationError("过滤列不能与分组列相同")
+        if value_index is not None and filter_index == value_index:
+            raise PieAggregationError("过滤列不能与数值列相同")
 
     separator = rule.get("separator")
     if not isinstance(separator, str) or not separator.strip() or len(separator) > MAX_SEPARATOR_LEN:
@@ -94,34 +126,136 @@ def validate_rule(rule):
     if not isinstance(raw_buckets, list) or not raw_buckets or len(raw_buckets) > MAX_BUCKETS:
         raise PieAggregationError("buckets 必须是 1 至 100 项的数组")
     buckets = []
+    seen_labels = set()
     seen_ranges = []
     for item in raw_buckets:
-        if not isinstance(item, dict) or set(item) != {"label", "min", "max"}:
-            raise PieAggregationError("每个 bucket 只能含 label/min/max")
+        if not isinstance(item, dict) or "label" not in item:
+            raise PieAggregationError("每个 bucket 必须包含 label")
         label = item.get("label")
         if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_LEN:
             raise PieAggregationError("bucket 标签必须是非空字符串")
-        lo = item.get("min")
-        hi = item.get("max")
-        if isinstance(lo, bool) or not isinstance(lo, int) or lo < 1:
-            raise PieAggregationError("bucket.min 必须是正整数")
-        if hi is not None and (isinstance(hi, bool) or not isinstance(hi, int) or hi < lo):
-            raise PieAggregationError("bucket.max 必须不小于 min 的整数或 null")
-        for prev_lo, prev_hi in seen_ranges:
-            if not (hi is not None and hi < prev_lo) and not (prev_hi is not None and prev_hi < lo):
-                raise PieAggregationError("buckets 区间不能重叠")
-        seen_ranges.append((lo, hi))
-        buckets.append({"label": label.strip(), "min": lo, "max": hi})
+        label = label.strip()
+        if label.casefold() in seen_labels:
+            raise PieAggregationError("bucket 标签不能重复")
+        seen_labels.add(label.casefold())
 
-    return {
+        if mode == MODE_COUNT:
+            if set(item) != {"label", "min", "max"}:
+                raise PieAggregationError("count 模式每个 bucket 只能含 label/min/max")
+            lo = item.get("min")
+            hi = item.get("max")
+            if isinstance(lo, bool) or not isinstance(lo, int) or lo < 1:
+                raise PieAggregationError("bucket.min 必须是正整数")
+            if hi is not None and (isinstance(hi, bool) or not isinstance(hi, int) or hi < lo):
+                raise PieAggregationError("bucket.max 必须是不小于 min 的整数或 null")
+            for prev_lo, prev_hi in seen_ranges:
+                if not (hi is not None and hi < prev_lo) and not (prev_hi is not None and prev_hi < lo):
+                    raise PieAggregationError("buckets 区间不能重叠")
+            seen_ranges.append((lo, hi))
+            buckets.append({"label": label, "min": lo, "max": hi})
+        else:
+            # weighted 模式：label 即类别白名单，min/max 若提供则忽略。
+            buckets.append({"label": label})
+
+    normalized = {
+        "mode": mode,
         "sheet": sheet.strip(), "header_row": header_row,
         "group_column": rule.get("group_column").strip().upper(), "group_index": group_index,
+        "value_column": (rule.get("value_column").strip().upper() if value_index else None),
+        "value_index": value_index,
         "filter_column": filter_column.strip().upper() if (filter_required and filter_column) else None,
         "filter_index": filter_index, "filter_required": filter_required,
+        "filter_value": filter_value,
         "separator": separator, "buckets": buckets,
         "value_name": str(rule.get("value_name", "占比")).strip() or "占比",
         "value_unit": str(rule.get("value_unit", "%")).strip(),
     }
+    return normalized
+
+
+def _row_kept(values, rule):
+    """Whether a row passes the (optional) filter condition."""
+    if not rule["filter_required"]:
+        return True
+    observed = values[rule["filter_index"] - 1]
+    if observed is None:
+        return False
+    return str(observed).strip() == rule["filter_value"]
+
+
+def _aggregate_count(sheet, rule, needed):
+    """Detail-row mode: split the group column and bucket groups by row count."""
+    group_count = Counter()
+    for values in sheet.iter_rows(min_row=rule["header_row"] + 1,
+                                 max_row=sheet.max_row, max_col=needed, values_only=True):
+        if not _row_kept(values, rule):
+            continue
+        raw = values[rule["group_index"] - 1]
+        if raw is None:
+            continue
+        for part in str(raw).split(rule["separator"]):
+            part = part.strip()
+            if part:
+                group_count[part] += 1
+
+    total = len(group_count)
+    if not total:
+        raise PieAggregationError("没有可用的分组，无法计算占比")
+    bucket_count = Counter()
+    for size in group_count.values():
+        for bucket in rule["buckets"]:
+            if size >= bucket["min"] and (bucket["max"] is None or size <= bucket["max"]):
+                bucket_count[bucket["label"]] += 1
+                break
+
+    rows = []
+    for bucket in rule["buckets"]:
+        count = bucket_count.get(bucket["label"], 0)
+        rows.append({
+            "category": bucket["label"],
+            "value": round(count * 100 / total, 2),
+            "count": count, "sheet": sheet.title, "total_groups": total,
+            "status": "ready" if count else "review",
+        })
+    return rows
+
+
+def _aggregate_weighted(sheet, rule, needed):
+    """Summarized-table mode: sum a numeric column per category label."""
+    weighted = Counter()
+    for values in sheet.iter_rows(min_row=rule["header_row"] + 1,
+                                 max_row=sheet.max_row, max_col=needed, values_only=True):
+        if not _row_kept(values, rule):
+            continue
+        raw = values[rule["group_index"] - 1]
+        if raw is None:
+            continue
+        category = str(raw).strip()
+        if not category:
+            continue
+        amount = values[rule["value_index"] - 1]
+        if not _is_number(amount):
+            continue
+        weighted[category] += float(amount)
+
+    # 饼图只展示白名单内的类别，扇区合计为 100%，故分母只取所选类别之和。
+    selected = [weighted.get(bucket["label"], 0.0) for bucket in rule["buckets"]]
+    grand_total = sum(selected)
+    if grand_total <= 0:
+        raise PieAggregationError("没有可用的数值列汇总，无法计算占比")
+
+    rows = []
+    for bucket in rule["buckets"]:
+        label = bucket["label"]
+        amount = weighted.get(label, 0.0)
+        rows.append({
+            "category": label,
+            "value": round(amount * 100 / grand_total, 2),
+            "count": round(amount, 4), "sheet": sheet.title,
+            "total_groups": len(rule["buckets"]),
+            "status": "ready" if amount > 0 else "review",
+        })
+    return rows
 
 
 def aggregate_pie_source(blob, rule):
@@ -137,43 +271,14 @@ def aggregate_pie_source(blob, rule):
         sheet = workbook[rule["sheet"]]
         if (sheet.max_column or 0) > MAX_COLS:
             raise PieAggregationError("工作表超出列数安全上限")
-        needed = max(rule["group_index"], rule["filter_index"] or 0)
+        needed = max(rule["group_index"], rule["value_index"] or 0,
+                     rule["filter_index"] or 0)
         if needed > (sheet.max_column or needed):
             raise PieAggregationError("分组列或过滤列超出工作表范围")
 
-        group_count = Counter()
-        for values in sheet.iter_rows(min_row=rule["header_row"] + 1,
-                                     max_row=sheet.max_row, max_col=needed, values_only=True):
-            if rule["filter_required"] and values[rule["filter_index"] - 1] != "Y":
-                continue
-            raw = values[rule["group_index"] - 1]
-            if raw is None:
-                continue
-            for part in str(raw).split(rule["separator"]):
-                part = part.strip()
-                if part:
-                    group_count[part] += 1
-
-        total = len(group_count)
-        if not total:
-            raise PieAggregationError("没有可用的分组，无法计算占比")
-        bucket_count = Counter()
-        for size in group_count.values():
-            for bucket in rule["buckets"]:
-                if size >= bucket["min"] and (bucket["max"] is None or size <= bucket["max"]):
-                    bucket_count[bucket["label"]] += 1
-                    break
-
-        rows = []
-        for bucket in rule["buckets"]:
-            count = bucket_count.get(bucket["label"], 0)
-            rows.append({
-                "category": bucket["label"],
-                "value": round(count * 100 / total, 2),
-                "count": count, "sheet": sheet.title, "total_groups": total,
-                "status": "ready" if count else "review",
-            })
-        return rows
+        if rule["mode"] == MODE_WEIGHTED:
+            return _aggregate_weighted(sheet, rule, needed)
+        return _aggregate_count(sheet, rule, needed)
     finally:
         workbook.close()
 
@@ -349,7 +454,7 @@ def compare_pie(chart, source_rows, tolerance):
         "missing": sum(item["status"] == "漏读" for item in results),
         "extra": sum(item["status"] == "多读" for item in results),
         "accuracy": correct / total,
-        "note": "容差为相对误差（|图读−源表|/源表），源表占比近零时改用绝对百分点下限；分母为标准聚合桶数。",
+        "note": "容差为相对误差（|图读−源表|源表），源表占比近零时改用绝对百分点下限；分母为标准聚合桶数。",
     }
 
 
