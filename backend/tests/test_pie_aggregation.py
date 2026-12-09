@@ -9,7 +9,8 @@ from openpyxl import Workbook
 from backend.app import _register_routes
 from backend import pie_aggregation as pa
 from backend.pie_aggregation import (PieAggregationError, aggregate_pie_source,
-                                     buckets_from_chart, compare_pie, parse_bucket_label,
+                                     auto_detect_aggregation, buckets_from_chart,
+                                     compare_pie, parse_bucket_label,
                                      propose_aggregation_rule, validate_rule)
 
 
@@ -370,3 +371,80 @@ def test_pie_compare_route_requires_source():
         'chart': json.dumps(_chart()), 'rule': json.dumps(_rule()),
     }, content_type='multipart/form-data')
     assert response.status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic auto-detection (no AI call)
+# --------------------------------------------------------------------------- #
+def _detect_workbook():
+    # 第 1 行是标题（仅 A 列），第 2 行才是真正的表头，模拟 661373 的长表结构。
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Cells'
+    ws.append(['Number of cells per cluster', None, None])
+    ws.append(['Cell_Type', 'state', 'total_cells'])
+    ws.append(['NA1', 'DIABETIC', 100])
+    ws.append(['NA2', 'DIABETIC', 60])
+    ws.append(['CHO', 'DIABETIC', 40])
+    ws.append(['NA1', 'NON_DIABETIC', 200])
+    ws.append(['NA2', 'NON_DIABETIC', 100])
+    ws.append(['CHO', 'NON_DIABETIC', 100])
+    output = io.BytesIO()
+    wb.save(output)
+    return output.getvalue()
+
+
+def _detect_chart(values):
+    return {'chart_type': 'pie', 'points': [
+        {'category': 'NA1', 'value': values[0]},
+        {'category': 'NA2', 'value': values[1]},
+        {'category': 'CHO', 'value': values[2]},
+    ]}
+
+
+def test_auto_detect_picks_header_group_value_and_filter():
+    # DIABETIC：total=200，NA1=50%、NA2=30%、CHO=20%
+    rule = auto_detect_aggregation(_detect_workbook(), _detect_chart([50.0, 30.0, 20.0]))
+    assert rule['mode'] == 'weighted'
+    assert rule['sheet'] == 'Cells' and rule['header_row'] == 2
+    assert rule['group_column'] == 'A' and rule['value_column'] == 'C'
+    assert rule['filter_column'] == 'B' and rule['filter_required'] is True
+    assert rule['filter_value'] == 'DIABETIC'
+    assert [b['label'] for b in rule['buckets']] == ['NA1', 'NA2', 'CHO']
+
+
+def test_auto_detect_fits_filter_value_from_chart():
+    # NON_DIABETIC：total=400，NA1=50%、NA2=25%、CHO=25%
+    rule = auto_detect_aggregation(_detect_workbook(), _detect_chart([50.0, 25.0, 25.0]))
+    assert rule['filter_value'] == 'NON_DIABETIC'
+
+
+def test_auto_detect_rule_aggregates_correctly():
+    rule = auto_detect_aggregation(_detect_workbook(), _detect_chart([50.0, 30.0, 20.0]))
+    by = {r['category']: r for r in aggregate_pie_source(_detect_workbook(), rule)}
+    assert by['NA1']['value'] == 50.0 and by['NA1']['count'] == 100
+    assert by['NA2']['value'] == 30.0 and by['CHO']['value'] == 20.0
+
+
+def test_auto_detect_returns_none_for_count_buckets():
+    chart = {'chart_type': 'pie', 'points': [
+        {'category': '1 gene', 'value': 40.0},
+        {'category': '2 genes', 'value': 60.0},
+    ]}
+    assert auto_detect_aggregation(_detect_workbook(), chart) is None
+
+
+def test_auto_detect_returns_none_without_printed_values():
+    chart = {'chart_type': 'pie', 'points': [
+        {'category': 'NA1'}, {'category': 'NA2'}, {'category': 'CHO'},
+    ]}
+    assert auto_detect_aggregation(_detect_workbook(), chart) is None
+
+
+def test_propose_prefers_deterministic_detection(monkeypatch):
+    # 若自动探测命中，绝不应调用 AI 模型。
+    def forbidden(prompt):
+        raise AssertionError('auto-detection hit must not call the model')
+    monkeypatch.setattr(pa, '_model_json', forbidden)
+    rule = propose_aggregation_rule(_detect_workbook(), _detect_chart([50.0, 30.0, 20.0]))
+    assert rule['filter_value'] == 'DIABETIC' and rule['uncertain'] is False

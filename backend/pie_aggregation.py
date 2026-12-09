@@ -25,7 +25,7 @@ import zipfile
 from collections import Counter
 
 from openpyxl import load_workbook
-from openpyxl.utils import column_index_from_string
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from . import config
 from .scatter_coverage import _model_json, workbook_preview
@@ -42,6 +42,8 @@ PIE_NEAR_ZERO_ABS_FLOOR = 0.5
 MODE_COUNT = "count"
 MODE_WEIGHTED = "weighted"
 AGG_MODES = (MODE_COUNT, MODE_WEIGHTED)
+# 自动探测：候选规则各扇区占比与图读值的总绝对误差上限（百分点）
+AUTO_FIT_MAX = 5.0
 
 
 class PieAggregationError(ValueError):
@@ -159,7 +161,8 @@ def validate_rule(rule):
 
     normalized = {
         "mode": mode,
-        "sheet": sheet.strip(), "header_row": header_row,
+        # 工作表名可能含前后空格，必须原样保留以精确匹配，禁止 strip
+        "sheet": sheet, "header_row": header_row,
         "group_column": rule.get("group_column").strip().upper(), "group_index": group_index,
         "value_column": (rule.get("value_column").strip().upper() if value_index else None),
         "value_index": value_index,
@@ -313,8 +316,231 @@ def buckets_from_chart(chart):
         {"label": f"≥{DEFAULT_BUCKET_CAP}", "min": DEFAULT_BUCKET_CAP, "max": None}]
 
 
+# --- 确定性规则自动探测（不依赖 AI，避免模型误判聚合模式）---
+
+def _slice_labels_and_printed(chart):
+    points = chart.get("points") if isinstance(chart, dict) else None
+    if not isinstance(points, list):
+        return [], {}
+    labels, printed = [], {}
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        label = str(point.get("category", "")).strip()
+        if not label or label.casefold() in [item.casefold() for item in labels]:
+            continue
+        labels.append(label)
+        value = point.get("value")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            printed[label.casefold()] = float(value)
+    return labels, printed
+
+
+def _sheet_columns(sheet, header_row, max_col):
+    columns = [[] for _ in range(max_col)]
+    for values in sheet.iter_rows(min_row=header_row + 1, max_row=sheet.max_row,
+                                 max_col=max_col, values_only=True):
+        for index in range(max_col):
+            columns[index].append(values[index] if index < len(values) else None)
+    return columns
+
+
+def _text_set(column):
+    return {str(v).strip().casefold() for v in column if v is not None and str(v).strip()}
+
+
+def _numeric_ratio(column):
+    usable = [v for v in column if v is not None]
+    if not usable:
+        return 0.0
+    numeric = sum(1 for v in usable if isinstance(v, (int, float)) and not isinstance(v, bool))
+    return numeric / len(usable)
+
+
+def _distinct_text(column):
+    values = {str(v).strip() for v in column if v is not None and str(v).strip()}
+    if values and all(isinstance(v, str) for v in values):
+        return values
+    return set()
+
+
+def _is_ratio_column(column):
+    """数值全部落在 0~1 区间视为比例列；weighted 偏好对真实计数/金额求和。"""
+    numeric = [v for v in column if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if not numeric:
+        return False
+    return all(0.0 <= float(v) <= 1.0 for v in numeric)
+
+
+def _bucket_raw_sum(columns, rows, group_idx, value_idx, filter_idx, filter_value, labels):
+    """过滤后、属于图标签各行的数值列原始值之和，用于判断该列是否已被归一化。"""
+    label_set = {label.casefold() for label in labels}
+    total = 0.0
+    for row in range(rows):
+        if filter_idx is not None:
+            observed = columns[filter_idx][row]
+            if observed is None or str(observed).strip() != filter_value:
+                continue
+        category = columns[group_idx][row]
+        amount = columns[value_idx][row]
+        if category is None or str(category).strip().casefold() not in label_set:
+            continue
+        if isinstance(amount, (int, float)) and not isinstance(amount, bool):
+            total += float(amount)
+    return total
+
+
+def _weighted_share(columns, rows, group_idx, value_idx, filter_idx, filter_value, labels):
+    amounts = {}
+    for row in range(rows):
+        if filter_idx is not None:
+            observed = columns[filter_idx][row]
+            if observed is None or str(observed).strip() != filter_value:
+                continue
+        category = columns[group_idx][row]
+        amount = columns[value_idx][row]
+        if category is None or not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            continue
+        key = str(category).strip().casefold()
+        amounts[key] = amounts.get(key, 0.0) + float(amount)
+    selected = [amounts.get(label.casefold(), 0.0) for label in labels]
+    total = sum(selected)
+    if total <= 0:
+        return None
+    return {label.casefold(): amount * 100.0 / total for label, amount in zip(labels, selected)}
+
+
+def _header_row_cells(sheet, header_row, max_col):
+    for row in sheet.iter_rows(min_row=header_row, max_row=header_row,
+                               max_col=max_col, values_only=True):
+        return row
+    return ()
+
+
+def _header_score(sheet, header_row, key_indices):
+    """候选表头行在关键列位置上为非空文本（列名）的比例，用于区分真正的表头行与标题行。"""
+    if not key_indices:
+        return 0.0
+    row = _header_row_cells(sheet, header_row, max(key_indices) + 1)
+    if not row:
+        return 0.0
+    hits = 0
+    for idx in key_indices:
+        cell = row[idx] if idx < len(row) else None
+        if isinstance(cell, str) and cell.strip():
+            hits += 1
+    return hits / len(key_indices)
+
+
+def _candidate_key(candidate):
+    # 拟合等价时优先表头质量高、原始量列（而非已归一化的比例/百分比列），最后看拟合误差
+    return (-candidate["header_score"], 1 if candidate["is_normalized"] else 0, candidate["fit"])
+
+
+def _detect_rule_in_sheet(sheet, header_row, max_col, labels, printed):
+    columns = _sheet_columns(sheet, header_row, max_col)
+    rows = len(columns[0]) if columns else 0
+    if rows < 1:
+        return None
+    local_best = None
+    for group_idx in range(max_col):
+        # weighted 判据：图标签能在该列直接找到完全匹配（类别列）
+        if not all(label.casefold() in _text_set(columns[group_idx]) for label in labels):
+            continue
+        for value_idx in range(max_col):
+            if value_idx == group_idx or _numeric_ratio(columns[value_idx]) < 0.6:
+                continue
+            # 过滤候选：低基数文本列；外加“不过滤”
+            filter_options = [None]
+            for filter_idx in range(max_col):
+                if filter_idx in (group_idx, value_idx):
+                    continue
+                distinct = _distinct_text(columns[filter_idx])
+                if 2 <= len(distinct) <= 6:
+                    for filter_value in sorted(distinct):
+                        filter_options.append((filter_idx, filter_value))
+            for option in filter_options:
+                f_idx, f_value = (None, None) if option is None else option
+                share = _weighted_share(columns, rows, group_idx, value_idx,
+                                        f_idx, f_value, labels)
+                if share is None:
+                    continue
+                fit = sum(abs(share[label.casefold()] - printed[label.casefold()])
+                          for label in labels)
+                # 拟合误差过大的候选直接淘汰，正确组合 fit 通常远小于 1 个百分点
+                if fit > AUTO_FIT_MAX:
+                    continue
+                rule = {
+                    "mode": MODE_WEIGHTED, "sheet": sheet.title,
+                    "header_row": header_row,
+                    "group_column": get_column_letter(group_idx + 1),
+                    "value_column": get_column_letter(value_idx + 1),
+                    "filter_column": get_column_letter(f_idx + 1) if f_idx is not None else None,
+                    "filter_required": f_idx is not None,
+                    "filter_value": f_value or "Y",
+                    "separator": ",",
+                    "buckets": [{"label": label} for label in labels],
+                }
+                validated = validate_rule(rule)
+                public = dict(validated)
+                public.pop("group_index", None)
+                public.pop("value_index", None)
+                public.pop("filter_index", None)
+                key_indices = [group_idx, value_idx]
+                if f_idx is not None:
+                    key_indices.append(f_idx)
+                raw_sum = _bucket_raw_sum(columns, rows, group_idx, value_idx,
+                                          f_idx, f_value, labels)
+                # 0~1 比例列，或过滤后子集求和≈100 的百分比列，都视为已归一化列
+                is_normalized = (_is_ratio_column(columns[value_idx])
+                                 or abs(raw_sum - 100.0) < 1.0)
+                candidate = {
+                    "rule": public,
+                    "fit": fit,
+                    "header_score": _header_score(sheet, header_row, key_indices),
+                    "is_normalized": is_normalized,
+                }
+                if local_best is None or _candidate_key(candidate) < _candidate_key(local_best):
+                    local_best = candidate
+    return local_best
+
+
+def auto_detect_aggregation(blob, chart):
+    """Deterministically infer a weighted rule from the real workbook layout."""
+    labels, printed = _slice_labels_and_printed(chart)
+    # 没有完整的图读数值就无法做拟合，宁可交给 AI 也不盲目猜测
+    if not labels or len(printed) < len(labels):
+        return None
+    try:
+        workbook = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    except Exception:
+        return None
+    best = None
+    try:
+        if len(workbook.worksheets) > MAX_SHEETS:
+            return None
+        for sheet in workbook.worksheets:
+            max_row, max_col = sheet.max_row or 0, sheet.max_column or 0
+            if not max_row or max_col > MAX_COLS:
+                continue
+            for header_row in range(1, min(5, max_row) + 1):
+                candidate = _detect_rule_in_sheet(sheet, header_row, max_col, labels, printed)
+                if candidate and (best is None or _candidate_key(candidate) < _candidate_key(best)):
+                    best = candidate
+    finally:
+        workbook.close()
+    if best is None:
+        return None
+    return best["rule"]
+
+
 def propose_aggregation_rule(blob, chart):
     """Recommend sheet/group/filter coordinates using masked workbook previews."""
+    detected = auto_detect_aggregation(blob, chart)
+    if detected is not None:
+        detected["reason"] = "程序根据工作表结构自动识别"
+        detected["uncertain"] = False
+        return detected
     if not isinstance(chart, dict) or not isinstance(chart.get("points"), list):
         raise PieAggregationError("图读结果无效")
     sheets = workbook_preview(blob)
