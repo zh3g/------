@@ -4,7 +4,7 @@ import pytest
 from openpyxl import Workbook
 from PIL import Image, ImageDraw
 
-from backend import cwh_integration, workbook_candidates
+from backend import chart_upload, cwh_integration, workbook_candidates
 from backend.app import _graphics_continuing_at_crop_edges
 
 
@@ -84,6 +84,17 @@ def test_large_panel_edge_check_reads_only_thin_strips_and_preserves_crossings(m
     monkeypatch.setattr(Image.Image, "convert", check_extent)
     assert _graphics_continuing_at_crop_edges(img, (200,100,1800,1000)) == ["left","bottom"]
     assert _graphics_continuing_at_crop_edges(img, (0,0,2000,1200)) == []
+
+
+def test_oversized_source_preserves_completed_image_reading(monkeypatch):
+    def limited(*args, **kwargs):
+        raise workbook_candidates.WorkbookSizeLimitError("工作表 Table S10 超过处理范围")
+    monkeypatch.setattr(chart_upload, "_select_workbook", limited)
+    chart = {"chart_title":"投票", "chart_type":"bar"}
+    rows = [{"series":"单系列","category":"A","chart_value":4}]
+    result = chart_upload._analyze_workbook(chart, rows, b"", None, None, None, True)
+    assert result["status"] == "source_unresolved" and result["chart_rows"] == rows
+    assert "Table S10" in result["metric"]["note"] and result["comparison"] == []
 
 
 @pytest.mark.parametrize("total, valid", [(7, True), (9, False)])

@@ -30,6 +30,10 @@ class WorkbookCandidateError(ValueError):
     pass
 
 
+class WorkbookSizeLimitError(WorkbookCandidateError):
+    """A valid workbook exceeds the bounds for automatic source extraction."""
+
+
 class _AggregateBoundsError(WorkbookCandidateError):
     """A structural range conflict which the model can correct from the masked preview."""
 
@@ -125,7 +129,7 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
         for fs, vs in zip(formulas.worksheets, values.worksheets):
             rows, cols = sheet_dimensions(fs)
             if rows > MAX_ROWS or cols > MAX_COLS:
-                raise WorkbookCandidateError(
+                raise WorkbookSizeLimitError(
                     "工作表“%s”超过处理范围（最多 %d 行、%d 列）" % (fs.title, MAX_ROWS, MAX_COLS))
             first_rows, priority = [], {}
             response_blocks, response_block = [], None
@@ -1283,8 +1287,11 @@ def _request_structure(provider, key, messages):
             or set(parsed) - {"candidates", "review_reason"}):
         raise WorkbookCandidateError("AI 未返回纯结构候选，已拒绝额外字段/可能的模型数值")
     review_reason = parsed.get("review_reason")
-    if review_reason is not None and (not isinstance(review_reason, str) or len(review_reason) > 300):
-        raise WorkbookCandidateError("AI review_reason 必须是 300 字符以内的字符串或 null")
+    if review_reason is not None:
+        if not isinstance(review_reason, str):
+            raise WorkbookCandidateError("AI review_reason 必须是字符串或 null")
+        if len(review_reason) > 300:
+            parsed["review_reason"] = review_reason[:299] + "…"
     if len(parsed["candidates"]) > 5:
         raise WorkbookCandidateError("AI 返回候选过多，已拒绝；请缩小工作簿范围")
     return parsed

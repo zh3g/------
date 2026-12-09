@@ -1241,6 +1241,8 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
     except workbook_candidates.WorkbookCandidateError as exc:
         if candidate is not None:
             raise
+        if auto_source and isinstance(exc, workbook_candidates.WorkbookSizeLimitError):
+            return _no_auto_source(chart_info, chart_rows, str(exc))
         # Reopen to distinguish malformed uploads from a failed automatic mapping.
         sheets = workbook_candidates.inspect_workbook(xlsx_bytes, bar_labels=set())
         if auto_source:
