@@ -650,7 +650,11 @@ def _bar_label_bounds(image, raw, bounds, siblings, *, title_neighbors=None):
     return (left, top, right, bottom)
 
 
-def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, chart_types=()):
+_OCR_NOT_RUN = object()
+
+
+def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, chart_types=(), *,
+                         ocr_boxes=_OCR_NOT_RUN):
     """Pad a candidate, recover edge-crossing text/strokes when safe, and report evidence."""
     import math
 
@@ -669,7 +673,8 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, char
 
     tolerance = max(2, int(math.ceil(min(geometry["candidate_size"]) * 0.005)))
     guard = max(3, min(8, int(math.ceil(min(geometry["candidate_size"]) * 0.005))))
-    ocr_boxes = _source_image_ocr_boxes(image)
+    if ocr_boxes is _OCR_NOT_RUN:
+        ocr_boxes = _source_image_ocr_boxes(image)
     target = list(initial)
     text_contacts = []
     accepted_text_sides = set()
@@ -883,12 +888,14 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, char
 
 
 def _render_candidate_crop_artifacts(image, box, source_bytes, candidate_id,
-                                     sibling_boxes=None, *, pdf_page=None, chart_types=()):
+                                     sibling_boxes=None, *, pdf_page=None, chart_types=(),
+                                     ocr_boxes=_OCR_NOT_RUN):
     """Render one boundary-checked crop and its conservative enhanced evidence."""
     from io import BytesIO
 
     crop, geometry = _boundary_aware_crop(
-        image, box, sibling_boxes=sibling_boxes, candidate_id=candidate_id, chart_types=chart_types)
+        image, box, sibling_boxes=sibling_boxes, candidate_id=candidate_id, chart_types=chart_types,
+        ocr_boxes=ocr_boxes)
     output = BytesIO()
     crop.save(output, format="PNG")
     crop_png = output.getvalue()
@@ -1177,6 +1184,12 @@ def _register_routes(app):
                 candidates = []
                 detection_siblings = [{"id": panel["id"], "box": panel["normalized_box"]}
                                       for panel in detection["panels"]]
+                # All crop boundaries use word boxes in the same source-image coordinates.
+                ocr_boxes = _OCR_NOT_RUN
+                if len(detection_siblings) > 1 and any(
+                        {"bar", "grouped_bar", "stacked_bar"} & set(p["chart_types"])
+                        for p in detection["panels"]):
+                    ocr_boxes = _source_image_ocr_boxes(image)
                 for panel in detection["panels"]:
                     is_single_full_image = (
                         not detection["is_composite"]
@@ -1201,7 +1214,7 @@ def _register_routes(app):
                     (_, geometry, candidate["preview_data_url"], candidate["crop_artifact"],
                      candidate["enhancement"], candidate["enhanced_preview_data_url"]) = _render_candidate_crop_artifacts(
                         image, candidate["box"], image_asset.original_bytes, candidate["id"], detection_siblings,
-                        chart_types=candidate["chart_types"])
+                        chart_types=candidate["chart_types"], ocr_boxes=ocr_boxes)
                     if _obvious_box_overlap(candidate["box"], detection_siblings, image.size, candidate["id"]):
                         geometry["review_flags"].append("overlapping_candidate_boxes_review")
                     candidate["initial_crop_pixel_box"] = geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"])

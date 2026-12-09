@@ -47,6 +47,28 @@ def png_bytes():
     return _bytes(image, "PNG")
 
 
+@pytest.mark.parametrize("boxes", [[], None])
+def test_bar_panel_crops_share_source_word_boxes(monkeypatch, boxes):
+    from backend import app as routes, vlm_subplot_detector
+
+    reads = []
+    def read_boxes(image):
+        reads.append(image.size)
+        return boxes
+    panels = [dict(id=label, label=label, normalized_box=box, shared_axes_group=None,
+                   chart_types=["bar"], confidence=.9, review_flags=[])
+              for label, box in [("A", [0, 0, .45, 1]), ("B", [.55, 0, 1, 1])]]
+    monkeypatch.setattr(routes, "_source_image_ocr_boxes", read_boxes)
+    monkeypatch.setattr(vlm_subplot_detector, "detect_subplots",
+                        lambda *a, **kw: {"is_composite": True, "panels": panels})
+    monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", False)
+    response = client().post("/api/chart-upload/regions", data={"file": (io.BytesIO(png_bytes()), "bars.png")})
+    assert response.status_code == 200
+    assert reads == [(120, 80)]
+    for panel in response.get_json()["candidates"]:
+        assert ("crop_boundary_ocr_unavailable_review" in panel["crop_review_flags"]) == (boxes is None)
+
+
 def _bytes(image, fmt):
     output = io.BytesIO()
     image.save(output, format=fmt)
