@@ -57,12 +57,14 @@ def _has_percent_evidence(text):
 
 
 def _has_proportion_evidence(text):
-    return bool(re.search(r"\bproportion\b|占比|比例", str(text or "").casefold()))
+    return bool(re.search(r"\bproportions?\b|占比|比例", str(text or "").casefold()))
 
 
 def _normalized_chart_unit(unit, axis_title):
     """Normalize only explicit axis semantics; never infer general units."""
     raw = str(unit or "").strip()
+    if re.fullmatch(r"\s*(?:#\s*|number of\s+)colou?rs\s*",str(axis_title),re.I) and raw.lower() in ("","colors","colours","count"):
+        return "colors"
     if (re.search(r"\b(?:number of genes|gene count)\b|基因数", str(axis_title), re.I)
             and raw.casefold() in {"", "gene", "genes", "count", "基因"}):
         return "genes"
@@ -757,6 +759,8 @@ def _compare_rows(chart_rows, standard_rows, candidate, range_complete,
                 row["chart_confidence"] = chart.get("confidence")
                 row["confidence_level"] = chart.get("confidence_level")
                 row["chart_position"] = chart.get("position")
+                if chart.get("category_anchor"):
+                    row["chart_category_anchor"] = chart["category_anchor"]
                 row["chart_axis"] = chart.get("axis")
                 row["chart_read_status"] = chart.get("status")
                 row["chart_read_reason"] = chart.get("reason")
@@ -1073,7 +1077,7 @@ def _no_auto_source(chart_info, chart_rows, reason):
                        "numerator": 0, "denominator": 0, "display": "未找到可验证的对应关系", "note": reason}}
 
 
-def _auto_source_rule(candidates, extract, chart, points, review_reason):
+def _auto_source_rule(candidates, extract, chart, points, review_reason, *, ambiguous=None):
     """Choose only among AI proposals, using labels and source structure, never bar heights."""
     axis_title = str(chart.get("value_axis_title") or "")
     chart_terms = {s.casefold() for s in re.findall(r"[^\W_]+", axis_title+" "+str(chart.get("chart_title") or ""))
@@ -1129,7 +1133,11 @@ def _auto_source_rule(candidates, extract, chart, points, review_reason):
     if count_axis and not eligible:
         return None, "图中纵轴表示计数。未找到与图中各类及统计范围对应的计数表或已验证的计数规则；标识符列不能当作计数。"
     if len(eligible) > 1:
+        if ambiguous is not None:
+            ambiguous.extend(rule for rule,_ in eligible)
         return None, "多套 AI 候选都覆盖了相同的图标签，标题、单位与源表表头不足以唯一确定数据范围。"
+    if len(eligible)==1 and ambiguous is not None and review_reason:
+        ambiguous.append(eligible[0][0])
     return None, review_reason or "AI 候选未能按图中的类别、系列和单位建立可验证的一对一对应。"
 
 
@@ -1251,7 +1259,7 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
                 reason = "未能验证分类基因计数所需的统计范围和来源。"+reason
             return _no_auto_source(chart_info, chart_rows, reason)
         ranges = [{"sheet": sheet["sheet"], "range": address} for sheet in sheets
-                  for address in sheet["bar_structure"]["numeric_ranges"]]
+                  for address in sheet.get("bar_structure", {}).get("numeric_ranges", [])]
         return {"status": "awaiting_selection", "chart_snapshot": selection_token(),
                 "intermediate_json": _intermediate_json(chart_info, chart_rows),
                 "chart": chart_info, "chart_rows": chart_rows, "chart_csv": chart_data_csv(chart_rows),
@@ -1266,7 +1274,10 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
     from . import workbook_candidates
     review_reason = None
     if candidate is not None:
-        sheets = workbook_candidates.inspect_workbook(xlsx_bytes)
+        if isinstance(candidate, dict) and (auto_source or candidate.get("mode") == "stated_counts"):
+            sheets = workbook_candidates.inspect_workbook(xlsx_bytes, bar_labels={r["category"] for r in chart_rows})
+        else:
+            sheets = workbook_candidates.inspect_workbook(xlsx_bytes)
         candidate = workbook_candidates.validate_candidate(candidate, sheets, allow_internal=True, blob=xlsx_bytes)
         selected_by = "用户确认候选"
     else:
@@ -1285,9 +1296,28 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
             chart_types=chart_info["chart_types"],
             chart_keys=[(r["category"], r["series"]) for r in chart_rows])
         if auto_source:
+            if (len(candidates)==1 and
+                    (candidates[0].get("mode")=="raw_observations" or candidates[0].get("operation")=="observations")):
+                rule, rows, _ = workbook_candidates.extract_standard_rows(xlsx_bytes,candidates[0],sheets)
+                comparison, _ = _compare_rows(chart_rows,rows,rule,False)
+                if len(comparison)==len(chart_rows) and all(r.get("series_match_basis") for r in comparison):
+                    reason="原表中的每个重复观测均有单元格位置，图中未明确柱高的汇总方式。"
+                    for row in comparison:
+                        row.update(comparison_status="review",comparison_reason=reason)
+                    result=_no_auto_source(chart_info,chart_rows,reason)
+                    result.update(status="review",comparison=comparison,standard_rows=rows,
+                                  standard_csv=workbook_candidates.standard_csv([{
+                                      **r, **cell} for r in rows for cell in r["source_observations"]]),
+                                  candidate_count=1,intermediate_json=_intermediate_json(chart_info,chart_rows,candidate=rule),
+                                  metric=dict(name="源表位置",state="review",numerator=0,denominator=len(chart_rows),
+                                      value=None,display=f"已定位 {len(rows)} 组原始观测",note=reason))
+                    return result
+            ambiguous = []
             candidate, why = _auto_source_rule(candidates, lambda c: workbook_candidates.extract_standard_rows(
-                xlsx_bytes, c, sheets), chart_info, chart_rows, review_reason)
+                xlsx_bytes, c, sheets), chart_info, chart_rows, review_reason, ambiguous=ambiguous)
             if candidate is None:
+                if ambiguous:
+                    return _alternative_sources(chart_info, chart_rows, xlsx_bytes, sheets, ambiguous, why)
                 return _no_auto_source(chart_info, chart_rows, why)
             summary = _summary_columns(candidate, sheets)
             if summary:
@@ -1351,6 +1381,42 @@ def _summary_columns(candidate, sheets):
     return cols if candidate.get("value_col") in cols.values() else {}
 
 
+def _alternative_sources(chart, points, blob, sheets, candidates, reason):
+    from . import workbook_candidates as wc
+    result = _no_auto_source(chart, points, reason)
+    by_key = {}
+    alternatives = []
+    for candidate in candidates:
+        rule, rows, _ = wc.extract_standard_rows(blob, candidate, sheets)
+        aligned, _ = _compare_rows(points, rows, rule, False)
+        for r in aligned:
+            if not r.get("series_match_basis") or not r.get("source_cell"):
+                continue
+            key = (r["chart_category"],r["chart_series_original"])
+            if key not in by_key:
+                image_fields = {k:v for k,v in r.items() if k.startswith("chart_") or
+                                k in ("series_match_basis","series_match_evidence","confidence_level")}
+                by_key[key] = {**image_fields, "category":key[0], "series":key[1],
+                               "value":None, "source_cell":None, "source_sheet":None,
+                               "comparison_status":"review", "comparison_reason":reason, "source_options":[],
+                               "relative_error":None,"absolute_error":None}
+            by_key[key]["source_options"].append({"source_sheet":r["source_sheet"],"source_cell":r["source_cell"],
+                                                "value":r["value"],"unit":r.get("unit")})
+            alternatives.append(dict(category=key[0],series=key[1],source_sheet=r["source_sheet"],
+                                     source_cell=r["source_cell"],value=r["value"],unit=r.get("unit"),
+                                     status="review",reason=reason))
+    if len(by_key)!=len(points) or any(len(r["source_options"])!=len(candidates) for r in by_key.values()):
+        return result
+    result.update(status="review", comparison=[by_key[(p["category"],p["series"])] for p in points],
+                  standard_rows=alternatives, standard_csv=wc.standard_csv(alternatives),
+                  candidate_count=len(candidates), intermediate_json=_intermediate_json(
+                      chart,points,options=[{"candidate":c} for c in candidates]),
+                  metric=dict(name="源表位置",state="review",
+                              display=f"每根柱有 {len(candidates)} 个候选位置" if len(candidates)>1 else f"已定位 {len(points)} 个候选源表值",
+                              numerator=0,denominator=len(points),value=None,note=reason))
+    return result
+
+
 def _summary_comparison(chart, points, blob, candidate, sheets, columns):
     """Rows are identifiable even when the figure does not identify its statistic."""
     from . import workbook_candidates as wc
@@ -1385,6 +1451,29 @@ def _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, re
     workbook_candidates.validate_group_coverage(candidate, [(r["category"], r["series"]) for r in chart_rows])
     candidate, standard_rows, range_complete = workbook_candidates.extract_standard_rows(
         xlsx_bytes, candidate, sheets)
+    if not candidate.get("unit") and chart_info.get("image_unit") == "proportion":
+        sheet = next((s for s in sheets if s["sheet"] == candidate.get("sheet")), {})
+        header = candidate.get("header_row", 0)
+        source_titles = sheet.get("bar_structure",{}).get("sheet_captions",sheet.get("preview",[]))
+        captions = [r["cells"][0] for r in source_titles if 0<header-r["row"]<=5
+                    and len(r["cells"])==1 and _has_proportion_evidence(r["cells"][0]["text"])
+                    and not _has_percent_evidence(r["cells"][0]["text"])]
+        axis_words = set(re.findall(r"[a-z]{3,}",str(chart_info.get("value_axis_title","")).lower()))
+        topic = axis_words - {"the","and","with","proportion","cells","cell","phenotypic","of"}
+        if len(captions)==1 and topic & set(re.findall(r"[a-z]{3,}",captions[0]["text"].lower())):
+            candidate = {**candidate,"unit":"proportion","unit_source_cell":captions[0]["cell"]}
+            for row in standard_rows:
+                if not row.get("unit"):
+                    row["unit"] = "proportion"
+    if candidate.get("mode") in ("stated_counts","record_count"):
+        rank = {r["category"]:i for i,r in enumerate(chart_rows)}
+        standard_rows.sort(key=lambda r:rank.get(r["category"],len(rank)))
+        candidate = {**candidate, "unit":"genes"}
+    if candidate.get("operation")=="color_count":
+        candidate = {**candidate,"unit":"colors"}
+    if candidate.get("mode")=="located_cells":
+        order={r["category"]:i for i,r in enumerate(chart_rows)}
+        standard_rows.sort(key=lambda r:order.get(r["category"],len(order)))
     if not candidate.get("unit") and standard_rows and all(r.get("unit") == "%" for r in standard_rows):
         candidate = {**candidate, "unit": "%"}
     comparison, metric = _compare_rows(chart_rows, standard_rows, candidate,

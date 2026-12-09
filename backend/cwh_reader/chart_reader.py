@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,7 @@ CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助�
 你的任务是从给定的单张图表（或已裁剪子图）中提取结构化 JSON 数据，后续由 Python 程序结合像素定位标定坐标轴并生成 CSV。
 
 核心原则（必须严格遵守）：
-1. 若图上直接印出了数据标签数字，优先使用 value_source="printed_label" 并给出准确的 printed_value。
+1. 仅当柱旁数字与数值轴度量和单位相同，才填写 printed_value。基因数轴上的百分比、样本量、柱内另一指标和显著性标记均是辅助注释。遇到这些标注，按实际柱顶（横条末端）给坐标并填 axis_position。
 2. 若图上没有印出数值标签，不要凭空编造数字！请给出 y_axis.ticks（列出纵轴上**所有可见的主刻度**及其在整张图中的纵向比例位置 y_ratio，精确到 4 位小数，0=图像最顶部，1=图像最底部）；若横轴也是连续数值刻度（如散点图或折线图），请同时给出 x_axis.ticks（scale="linear"，x_ratio 为 0=图像最左端，1=图像最右端）。每个数据点请给出其在**整张图中的像素位置比例** position_x_ratio（0..1）和 position_y_ratio（0..1）（注意：是图像比例坐标，不要填成坐标轴数值！），设置 value_source="axis_position" 和 printed_value=null，由 Python 计算数值。
 3. 对于带误差棒的柱状图，position_y_ratio 指向柱体顶边。即使有直接标注，也请记录所有可见纵轴刻度。仅当各柱共用的底边清楚地与一个有标注的刻度对齐时，记录该刻度值为 y_axis.baseline_value，否则填 null。
 4. 任何看不清、有遮挡、对数轴无法确定、复合图未拆分或图例与柱子颜色无法对应的数据点，必须标记 value_source="unknown"、review_status="review"、confidence="low"，绝不猜测数值。
@@ -1098,6 +1099,66 @@ def _annotation_bar_tips(path, payload):
 
 
 def refine_bar_y_ratios_with_cv(image_path, chart_data):
+    points = chart_data.get("points") or []
+    for point in points:
+        point.pop("rectangle_axis_verified", None)
+        point.pop("category_anchor", None)
+    eligible = {id(p) for p in points if p.get("review_status") == "ok"}
+    from . import bar_rectangles
+    horizontal = _horizontal_bar(chart_data)
+    image = None
+    if (not horizontal and chart_data.get("chart_type") in ("bar","grouped_bar") and
+            len(points)>=6 and len(eligible)==len(points) and
+            all(parse_ratio(p.get("position_y_ratio")) is not None for p in points)):
+        image = _imread_unicode(Path(image_path))
+        if bar_rectangles.vertical_facets(image, chart_data):
+            result = {"applied":True,"points_refined":len(points),"points_skipped":0,
+                      "image_size":{"width":image.shape[1],"height":image.shape[0]},
+                      "rectangle_endpoints":len(points),"ticks_refined":sum(len(a["ticks"]) for a in chart_data["y_axes"].values())}
+            chart_data["cv_refinement"] = result
+            return result
+    if horizontal and chart_data.get("chart_type") != "stacked_bar" and len(points)>=8 and len(eligible)==len(points):
+        image = _imread_unicode(Path(image_path))
+        if (bar_rectangles.repeated_horizontal_axes(image, chart_data) or
+                bar_rectangles.horizontal_facets(image, chart_data)):
+            measured = sum(p.get("cv_position_x_ratio") is not None for p in points)
+            result = {"applied":True, "image_size":{"width":image.shape[1],"height":image.shape[0]},
+                      "points_refined":measured,"points_skipped":len(points)-measured,"rectangle_endpoints":measured}
+            chart_data["cv_refinement"] = result
+            return result
+    result = _refine_bar_geometry(image_path, chart_data)
+    if points and all(p.get("solid_bar_verified") for p in points):
+        return result
+    other = chart_data.get("chart_type")=="other" and chart_data.get("bar_orientation")=="vertical"
+    if (chart_data.get("chart_type") not in ("bar","grouped_bar") and not other) or len(points)<2:
+        return result
+    dimension = "x" if horizontal else "y"
+    named = _named_axes(chart_data, dimension)
+    groups = [(axis, [p for p in points if p.get("axis_id")==key]) for key,axis in named.items()]
+    if not groups:
+        groups = [(chart_data.get(dimension+"_axis") or {}, points)]
+    groups = [(a, ps) for a,ps in groups if all(id(p) in eligible for p in ps)]
+    tick_sets = list((result.get("axes") or {}).values())
+    physical = tick_sets[0] if len(tick_sets)==1 else None
+    if image is None:
+        image = _imread_unicode(Path(image_path))
+    measured = bar_rectangles.refine(image, groups, horizontal, physical_axis=physical)
+    if measured:
+        if (not horizontal and physical and physical.get("y_baseline") is not None and
+                measured == len(points) and len(points) >= 6 and
+                len({p.get("series") for p in points}) == 1):
+            corrected = bar_rectangles.correct_diagonal_category_labels(image, points, physical["y_baseline"])
+            if corrected and isinstance(chart_data.get("categories"), list):
+                chart_data["categories"] = [corrected.get(name, name) for name in chart_data["categories"]]
+        if other and measured==len(points):
+            chart_data["chart_type"]="grouped_bar" if len(set(p.get("series") for p in points))>1 else "bar"
+        result.update(applied=True, rectangle_endpoints=measured,
+                      points_refined=sum(p.get("cv_position_"+dimension+"_ratio") is not None for p in points))
+        result["points_skipped"] = len(points)-result["points_refined"]
+    return result
+
+
+def _refine_bar_geometry(image_path, chart_data):
     """Refine image-only positions with the local spine and linear ticks for each bar."""
     if _horizontal_bar(chart_data):
         return _refine_horizontal_bars(image_path, chart_data)
@@ -1132,7 +1193,11 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
     else:
         info = _refine_vertical_bar_geometry(image_path, chart_data)
     for point, printed in suspects:
-        if not independent_caps and not point.get("solid_bar_verified"):
+        # Suspects had their old cv_position_y_ratio removed before this pass.
+        # A two-wall cap measured against this axis is also independent evidence.
+        measured_cap = (point.get("cv_position_y_ratio") is not None
+                        and point.get("review_status") == "ok" and info.get("ticks_refined", 0) >= 2)
+        if not independent_caps and not measured_cap:
             point.update(value_source="unknown", review_status="review", position_y_ratio=None)
             note = f"图中文字 {printed:g} 与所在高度不符，尚未定位到柱顶"
         else:
@@ -1311,6 +1376,7 @@ def _refine_vertical_bar_geometry(image_path, chart_data):
             if bool(up) == bool(down):
                 pt["review_status"] = "review"
                 pt["position_y_ratio"] = None
+                pt["category_anchor"] = {"x":pt["position_x_ratio"], "y":round(float(base)/h,7)}
                 pt["note"] = "; ".join(filter(None, [pt.get("note"), "零线附近无法唯一分辨柱体顶边和误差棒"]))
                 skipped += 1
                 continue
@@ -1843,6 +1909,9 @@ def chart_json_to_csv(
     horizontal = _horizontal_bar(payload)
     dimension = "x" if horizontal else "y"
     unit = unit_text(payload.get(dimension + "_unit"))
+    if not unit and re.fullmatch(r"\s*(?:(?:number|no\.?)\s+of\s+|#\s*)genes\s*",
+                                 str(payload.get(dimension+"_label") or ""), re.I):
+        unit = "genes"
     main = payload.get(dimension + "_axis") or {}
     named = _named_axes(payload, dimension)
     calibrate = _horizontal_calibration if horizontal else calibrate_linear_y_axis
@@ -1913,6 +1982,7 @@ def chart_json_to_csv(
                 review_status = "review"
                 note_parts.append(str(calibration.get("reason") or "纵轴未能标定"))
             elif not (calibration["min_ratio"] <= coordinate <= calibration["max_ratio"] or
+                      pt.get("rectangle_axis_verified") is True or
                       (not horizontal and _within_verified_plot(pt, raw_axis, coordinate, calibration["min_ratio"]))):
                 review_status = "review"
                 note_parts.append("点位超出可确认的刻度范围，未外推")

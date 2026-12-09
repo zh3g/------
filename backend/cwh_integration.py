@@ -1,5 +1,6 @@
 """Read an already cropped chart using CWH's image observation and CV refinement."""
 import csv
+import io
 from .cwh_reader.config import AIConfig
 import tempfile
 from pathlib import Path
@@ -10,7 +11,7 @@ from .cwh_reader import chart_reader
 from .vlm_chart_reader import VLMChartReaderError, _model_failure
 
 
-def read_crop(image_bytes, chart_id, provider_id=None):
+def read_crop(image_bytes, chart_id, provider_id=None, *, _allow_grid=True):
     provider = providers.get_config(provider_id)
     key = providers.get_api_key(provider['id']) if provider else None
     if not provider or (not key and provider["id"] != "codex-session"):
@@ -22,18 +23,115 @@ def read_crop(image_bytes, chart_id, provider_id=None):
             ai.image_part(image_bytes),
         ]},
     ]
-    response = ai.chat(provider, key, messages, max_tokens=8000, timeout=180, compact=True)
-    if not response.get('ok'):
-        raise _model_failure(response)
-    if response.get('finish_reason') == 'length':
-        raise VLMChartReaderError('truncated_response', '视觉模型输出被截断，请重试')
+    compact_points = False
+    grid_checked = False
+    for attempt in range(2):
+        response = ai.chat(provider, key, messages, max_tokens=8000, timeout=180, compact=True)
+        if not response.get('ok'):
+            raise _model_failure(response)
+        if response.get('finish_reason') == 'length':
+            if _allow_grid and not grid_checked:
+                grid_checked=True
+                grid = _horizontal_grid_boxes(image_bytes)
+                if len(grid)==4:
+                    return _read_horizontal_grid(image_bytes,chart_id,provider_id,grid)
+            if not attempt:
+                compact_points = True
+                messages.append({'role':'user','content':'本图的点较多。保留原有轴和图例 JSON，把 points 中每项压缩为固定顺序的数组：'
+                    '[category,series,axis_id,position_x_ratio,position_y_ratio,printed_value,confidence,review_status]。'
+                    '只有表示柱高的印刷读数才填 printed_value，其余填 null。不写逐点解释。不能确认的点标 review。'})
+                continue
+            raise VLMChartReaderError('truncated_response', '视觉模型输出被截断，请重试')
+        try:
+            observation = ai.model_object(response.get('content') or '')
+            if compact_points and isinstance(observation, dict):
+                for index, point in enumerate(observation.get('points') or []):
+                    if isinstance(point,list) and len(point)==8:
+                        entry=dict(zip(('category','series','axis_id','position_x_ratio','position_y_ratio',
+                                        'printed_value','confidence','review_status'),point))
+                        entry['value_source']='printed_label' if entry['printed_value'] is not None else 'axis_position'
+                        observation['points'][index]=entry
+            chart_reader._validate_chart(observation)
+            if attempt == 0 and chart_reader._horizontal_bar(observation):
+                keys = [(p.get('category'), p.get('series'), p.get('axis_id')) for p in observation['points']]
+                no_scale = not chart_reader._named_axes(observation, 'x') and len(
+                    (observation.get('x_axis') or {}).get('ticks', [])) < 2
+                if no_scale or len(set(keys)) < len(keys):
+                    messages.append({'role': 'user', 'content': '请重新核对横向条形的数值轴。如果同一组类别在多个独立绘图区重复，'
+                                     '给每个绘图区填独立 x_axes 和点的 axis_id。抄录各轴印刷的刻度，包括倾斜标签，'
+                                     '横坐标相对整张裁剪图。每个点保留图示类别与对应子标题。'})
+                    continue
+            break
+        except (TypeError, ValueError):
+            if attempt:
+                raise VLMChartReaderError('invalid_response', '视觉模型两次返回的图读结构均无法解析') from None
+            messages.append({'role':'user','content':'请重新读取同一图像，返回一个完整 JSON 对象。'
+                             'points 必须是非空数组。每根数值轴的 ticks 都是对象数组，axis_id 使用字符串，'
+                             '横向柱每组的数值轴刻度填写 x_ratio。面板存在上下或左右多个绘图区时分别标明。'})
     try:
-        observation = ai.model_object(response.get('content') or '')
+        if (_allow_grid and not grid_checked and chart_reader._horizontal_bar(observation) and len(observation["points"])>=16):
+            grid=_horizontal_grid_boxes(image_bytes)
+            if len(grid)==4:
+                return _read_horizontal_grid(image_bytes,chart_id,provider_id,grid)
         config = (AIConfig("vlm", key, provider["base_url"], provider["model"], provider["id"])
                   if isinstance(observation, dict) and observation.get('chart_type') == 'scatter' else None)
         return read_observation(image_bytes, chart_id, observation, ai_config=config)
     except (ValueError, TypeError, KeyError, OSError) as exc:
         raise VLMChartReaderError('invalid_response', '曹维宏读图结果解析失败：' + type(exc).__name__) from None
+
+
+def _horizontal_grid_boxes(image_bytes):
+    from .cwh_reader.bar_rectangles import titled_grid
+    import cv2
+    import numpy as np
+    image=cv2.imdecode(np.frombuffer(image_bytes,np.uint8),cv2.IMREAD_COLOR) if image_bytes else None
+    return titled_grid(image) if image is not None else []
+
+
+def _read_horizontal_grid(image_bytes,chart_id,provider_id,grid):
+    """Read each physical plot at its own scale and project its evidence onto the displayed crop."""
+    rows,readings,points,axes=[],[],[],{}
+    with Image.open(io.BytesIO(image_bytes)) as im:
+        width,height=im.size
+        for title,(left,top,right,bottom) in grid:
+            buf=io.BytesIO()
+            im.crop((left,top,right,bottom)).save(buf,format="PNG")
+            local,local_readings,obs=read_crop(buf.getvalue(),chart_id,provider_id,_allow_grid=False)
+            if not chart_reader._horizontal_bar(obs) or not local or len(local)!=len(obs["points"]):
+                raise VLMChartReaderError("invalid_response","独立绘图区未获得完整横向柱记录")
+            printed=obs.get("title")
+            if isinstance(printed,str) and "".join(printed.split()).casefold()=="".join(title.split()).casefold():
+                title=printed
+            def remap(v,dim):
+                if v is None:
+                    return None
+                start,extent,total=(left,right-left,width) if dim=="x" else (top,bottom-top,height)
+                return round((start+float(v)*extent)/total,7)
+            for row,reading,p in zip(local,local_readings,obs["points"]):
+                name=title if row["series"] in ("单系列","未知",title) else f"{title} / {row['series']}"
+                axis=dict(row["axis"],axis_id=title,image_width=width,image_height=height)
+                axis["ticks"]=[dict(t,coordinate=remap(t["coordinate"],"x")) for t in axis["ticks"]]
+                position=row.get("position")
+                row.update(index=len(rows),series=name,model_series=name,value_axis_title=title,axis=axis,
+                           position={k:remap(v,k) for k,v in position.items()} if position else None)
+                if row.get("category_anchor"):
+                    row["category_anchor"]={k:remap(v,k) for k,v in row["category_anchor"].items()}
+                point=dict(p,axis_id=title,series=name)
+                for dim in ("x","y"):
+                    for prefix in ("","vlm_","cv_"):
+                        k=prefix+"position_"+dim+"_ratio"
+                        if k in point:
+                            point[k]=remap(point[k],dim)
+                points.append(point)
+                axes[title]=dict(axis_id=title,label=title,scale=axis["scale"],baseline_value=axis.get("baseline_value"),
+                                 ticks=[dict(value=t["value"],x_ratio=t["coordinate"]) for t in axis["ticks"]])
+                rows.append(row)
+                readings.append(dict(reading,series=name,value_axis_title=title))
+    observation=dict(panel_id=chart_id,chart_type="grouped_bar",bar_orientation="horizontal",points=points,
+                     title="",x_axes=axes,categories=list(dict.fromkeys(p["category"] for p in points)),
+                     series=list(dict.fromkeys(p["series"] for p in points)),legend=[],
+                     cv_refinement=dict(image_size=dict(width=width,height=height),independent_plots=len(grid)))
+    return rows,readings,observation
 
 
 def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
@@ -104,6 +202,7 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
             raw_axis = named.get(row.get('axis_id', ''), main)
             verified = not horizontal and bool(coordinates) and chart_reader._within_verified_plot(
                 observation['points'][index], raw_axis, coordinate, min(coordinates))
+            verified = verified or observation['points'][index].get('rectangle_axis_verified') is True
             if coordinate is None or len(coordinates) < 2 or not (min(coordinates) <= coordinate <= max(coordinates) or verified):
                 value, state, method = None, 'review', 'unknown'
                 reason = '；'.join(filter(None, [reason, '点位超出可确认的刻度范围，未外推']))
@@ -117,10 +216,12 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
                     state = 'review'
                     reason = '；'.join(filter(None, [reason, '半像素对应的读数误差超过估读值的 5%']))
         value_title = (named.get(row.get('axis_id'), {}).get('label') or row.get('axis_id') or axis_title) if horizontal else axis_title
+        category_anchor = observation["points"][index].get("category_anchor") if position is None else None
         rows.append({'index': index, 'chart_id': chart_id, 'chart_title': title, 'chart_type': kind,
                      'value_axis_title': value_title, 'category': category, 'series': series,
                      'model_series': series, 'chart_value': value, 'value_source': method,
                      'unit': row['unit'], 'image_unit': row['unit'], 'position': position, 'axis': axis,
+                     **({'category_anchor':category_anchor} if category_anchor and kind=='bar' else {}),
                      'confidence': confidence, 'confidence_level': row.get('confidence'), 'status': state, 'reason': reason})
         readings.append({'chart_title': title, 'chart_type': kind, 'value_axis_title': value_title,
                          'series': series, 'unit': row['unit']})
