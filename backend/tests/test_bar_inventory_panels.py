@@ -200,10 +200,12 @@ def test_inventory_resolves_unique_header_names_from_model():
     assert [confirmed[k] for k in ("id_col","category_col","filter_col")] == ["A","C","D"]
 
 
-def test_tight_online_panel_retains_rotated_axis_title():
+def test_tight_online_panel_retains_rotated_axis_title(monkeypatch):
+    monkeypatch.setattr(app, "_source_image_ocr_boxes", lambda _: [])
     with Image.open(local_sample(DATA / "figures" / "642752v2_fig1.png")) as image:
-        repaired = app._bar_label_bounds(image, (1280,0,1600,391), (1232,0,1600,444), [(880,0,1240,395)])
-    assert 1212 <= repaired[0] <= 1221
+        _, geometry = app._boundary_aware_crop(image, [.8,0,1,.45],
+            [{"id":"D", "box":[.6,0,.8,.45]}], "E", ["bar"])
+    assert 1212 <= geometry["crop_pixel_box"][0] <= 1221
 
 
 def test_inventory_structure_ids_handle_competing_populations(monkeypatch):

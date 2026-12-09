@@ -583,7 +583,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 6
+const barReaderVersion = 7
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({

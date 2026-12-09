@@ -528,7 +528,7 @@ def _pixel_box_overlaps_sibling(crop_box, sibling_boxes, image_size, candidate_i
     return False
 
 
-def _bar_label_bounds(image, raw, bounds, siblings):
+def _bar_label_bounds(image, raw, bounds, siblings, *, title_neighbors=None):
     """Use plotted frames and whitespace to keep angled labels with their panel."""
     import numpy as np
     from .cwh_reader.chart_reader import _bar_axes
@@ -590,6 +590,20 @@ def _bar_label_bounds(image, raw, bounds, siblings):
                 if gutters:
                     start, stop = gutters[-1]
                     left = scan + (start+stop)//2
+                    # A coarse neighboring box may include this title. Allow
+                    # the gutter only if the neighbor has its own spine and no
+                    # bar body extends as far as the proposed cut.
+                    if title_neighbors is not None:
+                        for prior in axes:
+                            px, pr = (origin + v for v in prior["x_plot_span"])
+                            if not (neighbor[0] <= px < left and px < neighbor[2]
+                                    and abs(top + prior["y_baseline"] - foot) < height*.1):
+                                continue
+                            end_y = prior["y_baseline_top"]
+                            depth = max(3, height//40)
+                            body = gray[max(0,end_y-depth):end_y, left-origin:pr-origin+1]
+                            if pr < left or (body.size and np.all((body < 192).mean(axis=0) < .8)):
+                                title_neighbors.add(tuple(neighbor))
 
     # Follow the label band below the last tick only while it crosses the raw
     # lower edge. Stop at the first clear gutter or the next panel.
@@ -821,10 +835,18 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, char
     if isinstance(chart_types, (tuple, list)) and any(t in ("bar", "grouped_bar") for t in chart_types) and sibling_boxes:
         siblings = [_normalized_pixel_box(s["box"], image.size)[1] for s in sibling_boxes
                     if isinstance(s, dict) and s.get("id") != candidate_id and s.get("box")]
-        repaired = _bar_label_bounds(image, candidate_px, bounded, siblings)
+        title_neighbors = set()
+        repaired = _bar_label_bounds(image, candidate_px, bounded, siblings, title_neighbors=title_neighbors)
         if repaired != bounded and not _pixel_box_overlaps_sibling(repaired, sibling_boxes, image.size, candidate_id):
             bounded, changed = repaired, True
             reasons.append("根据独立纵轴、相邻柱体和空白间隔校正边界，保留横轴标签")
+        elif title_neighbors and repaired[0] < bounded[0]:
+            left_only = (repaired[0], *bounded[1:])
+            others = [s for s in sibling_boxes if isinstance(s, dict) and s.get("box")
+                      and tuple(_normalized_pixel_box(s["box"], image.size)[1]) not in title_neighbors]
+            if not _pixel_box_overlaps_sibling(left_only, others, image.size, candidate_id):
+                bounded, changed = left_only, True
+                reasons.append("相邻子图各有独立纵轴，按两图间空白处补全截断的纵轴标题")
 
     remaining_text = []
     if ocr_boxes is not None:
