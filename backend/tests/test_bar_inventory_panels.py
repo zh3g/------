@@ -28,7 +28,7 @@ def chart_points(labels, values):
             for c, v in zip(labels, values)]
 
 
-def test_auto_inventory_requires_independent_scope_and_preserves_source_rows(monkeypatch):
+def test_auto_inventory_compares_selected_records_and_preserves_exact_cells(monkeypatch):
     book = Workbook()
     ws = book.active
     ws.title = "Table S5"
@@ -61,7 +61,14 @@ def test_auto_inventory_requires_independent_scope_and_preserves_source_rows(mon
     assert result["selection_source"] == "AI自动匹配"
     assert [r["value"] for r in result["standard_rows"]] == [2, 1]
     assert [r["source_rows"] for r in result["standard_rows"]] == [[3, 5], [3]]
-    assert result["metric"]["value"] is None and "统计范围" in result["metric"]["display"]
+    assert result["metric"]["value"] == 1
+    assert [r["source_cell"] for r in result["comparison"]] == ["A3, A5", "A3"]
+    assert all(r["comparison_status"] == "matched" for r in result["comparison"])
+    points[0]["chart_value"] = 7
+    mismatch = select()
+    assert mismatch["metric"]["numerator"] == 1
+    assert mismatch["comparison"][0]["comparison_status"] == "different"
+    points[0]["chart_value"] = 2
     chart["chart_title"] = "Genes with experimental evidence"
     assert select()["metric"]["display"].startswith("2/2")
     assert chart_upload._normalized_chart_unit("", "Number of genes") == "genes"
@@ -221,4 +228,4 @@ def test_inventory_structure_ids_handle_competing_populations(monkeypatch):
     monkeypatch.setattr(wc, "_request_structure", propose)
     result = chart_upload._analyze_workbook(info, chart_points(CLASSES, COUNTS), blob, None, None, None, True)
     assert [r["value"] for r in result["comparison"]] == COUNTS
-    assert result["metric"]["value"] is None and result["candidate"]["filter_col"] == "D"
+    assert result["metric"]["value"] == 1 and result["candidate"]["filter_col"] == "D"

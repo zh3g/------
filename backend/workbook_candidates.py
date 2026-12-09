@@ -1076,7 +1076,7 @@ def _count_memberships(ws, rule):
     rows = []
     for label, ids in members.items():
         rows.append({"category":label, "series":"", "value":len(ids), "unit":"genes", "source_sheet":ws.title,
-                     "source_cell":f"{rule['id_col']}{rule['data_start_row']}:{rule['id_col']}{rule['data_end_row']}",
+                     "source_cell":", ".join(f"{rule['id_col']}{i}" for i in ids.values()),
                      "category_cell":f"{rule['category_col']}{rule['header_row']}", "source_rows":list(ids.values()),
                      "source_category":label, "status":"review" if label in incomplete else "ready",
                      "reason":"计数记录缺少基因标识" if label in incomplete else ""})

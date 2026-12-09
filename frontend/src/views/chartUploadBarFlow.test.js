@@ -56,6 +56,16 @@ function panel(t, fetch) {
   return { state, history }
 }
 
+test('count rows show the exact contributing addresses and measured agreement', t => {
+  const { state } = panel(t)
+  state.result.value = { candidate: { mode: 'count_distinct', id_col: 'AB' } }
+  const row = { source_sheet: 'Table S5', source_rows: [7, 25, 102], chart_read_status: 'recognized' }
+  assert.equal(state.sourceLocation(row), 'Table S5!AB7、AB25、AB102')
+  assert.equal(state.sourceLocation({ ...row, source_rows: [] }), '—')
+  assert.equal(state.barResultLabel(row, 'matched'), '一致')
+  assert.equal(state.barResultLabel(row, 'different'), '差异')
+})
+
 test('numbered bar markers link to the same evidence row after filtering and reset with the panel', async t => {
   const { state } = panel(t)
   state.result.value = {

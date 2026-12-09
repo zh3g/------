@@ -583,7 +583,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 7
+const barReaderVersion = 8
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -976,8 +976,9 @@ function candidateValueColumns(candidate) {
   return `${candidateColumn(candidate, 'value_col')}（${candidate?.headers?.value || '数值'}）`
 }
 function sourceLocation(row) {
-  if (row?.source_rows?.length && result.value?.candidate?.id_col) {
-    return `${row.source_sheet}!${result.value.candidate.id_col}${row.source_rows[0]} 等 ${row.source_rows.length} 个单元格`
+  if (Array.isArray(row?.source_rows) && result.value?.candidate?.id_col) {
+    const addresses = row.source_rows.map(n => result.value.candidate.id_col + n)
+    return addresses.length ? `${row.source_sheet}!${addresses.join('、')}` : '—'
   }
   if (row?.source_location_type === 'csv_record' || row?.source_row !== undefined) {
     const filename = row.source_file || source.value?.name || 'CSV'
@@ -987,10 +988,9 @@ function sourceLocation(row) {
   return sourceCellLabel(row)
 }
 function barResultLabel(row, status) {
-  if (status === 'review' && (row.source_alternatives?.length || result.value?.candidate?.mode === 'count_distinct')) {
+  if (status === 'review' && row.source_alternatives?.length) {
     if (row.chart_read_status !== 'recognized') return statusText(row.chart_read_status || status)
-    if (row.source_alternatives?.length) return '已读 · 统计量未注明'
-    if (result.value.metric?.display === '统计范围待证实') return '已读 · 计数范围待证实'
+    return '已读 · 统计量未注明'
   }
   return statusText(status)
 }
@@ -1395,6 +1395,7 @@ function geometryText(position, axis) {
                   <td><strong class="bar-status" :class="status">{{ barResultLabel(row, status) }}</strong></td>
                   <td v-if="hasComparison" class="bar-cell">
                     <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ sourceLocation(a) }}</div></template>
+                    <div v-else-if="row.source_rows?.length" class="count-addresses" tabindex="0" aria-label="参与计数的单元格">{{ sourceLocation(row) }}</div>
                     <template v-else>{{ sourceLocation(row) }}</template>
                   </td>
                 </tr>
@@ -1406,7 +1407,6 @@ function geometryText(position, axis) {
                     <div><dt>读取方式</dt><dd>{{ readingMethodText(row.chart_value_source || row.value_source) }}</dd></div>
                     <div><dt>置信度</dt><dd>{{ row.confidence_level || confidenceText(row.chart_confidence ?? row.confidence) }}</dd></div>
                     <div v-if="hasComparison"><dt>绝对误差</dt><dd>{{ fmt(row.absolute_error) }}</dd></div>
-                    <div v-if="row.source_rows?.length && result.candidate?.id_col" class="wide"><dt>计数来源 · {{ row.source_sheet }}</dt><dd>{{ row.source_rows.map(n => result.candidate.id_col + n).join('、') }}</dd></div>
                     <div class="wide"><dt>位置 / 轴刻度</dt><dd>{{ geometryText(row.chart_position ?? row.position, row.chart_axis ?? row.axis) }}</dd></div>
                     <div class="wide"><dt>说明</dt><dd>{{ comparisonReason(row) }}</dd></div>
                   </dl>
@@ -1555,6 +1555,7 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .bar-table-head { margin-bottom: 7px; }
 .bar-table-head label, .bar-figure label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); cursor: pointer; }
 .bar-label, .bar-cell { white-space: normal; overflow-wrap: anywhere; }
+.count-addresses { min-width: 10em; max-width: 23em; max-height: 4.5em; overflow-y: auto; line-height: 1.5; }
 .bar-label { min-width: 7rem; }
 .bar-label small { display: block; }
 .bar-row-number { min-width: 28px; padding: 4px 6px; font: 600 12px var(--mono); border: 1px solid var(--border-strong); color: var(--primary); background: var(--surface); border-radius: 5px; cursor: pointer; }

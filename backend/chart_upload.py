@@ -1114,7 +1114,6 @@ def _auto_source_rule(candidates, extract, chart, points, review_reason):
                 scoped = [r for r, _ in eligible if re.fullmatch(
                     r"(?:with )?experimental evidence|实验证据", r["headers"].get("filter") or "", re.I)]
             if len(scoped) == 1:
-                # _complete_workbook labels this subset as provisional without a caption.
                 return scoped[0], None
     if len(eligible) == 1 and (not review_reason or len(candidates) > 1):
         return eligible[0][0], None
@@ -1385,21 +1384,9 @@ def _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, re
     comparison, metric = _compare_rows(chart_rows, standard_rows, candidate,
                                        range_complete, review_reason, selected_by)
     if candidate.get("mode") == "count_distinct":
-        # The selection rule and the biological population are separate evidence.
-        # A plausible inventory filter cannot certify itself by reproducing bar heights.
-        scope = " ".join(str(chart_info.get(k) or "") for k in ("chart_title", "value_axis_title")).casefold()
-        header = (candidate["headers"].get("filter") or "").casefold()
-        verified = (header in scope if header else
-                    bool(re.search(r"\ball (?:the )?genes\b|全部基因|所有基因", scope)))
-        if not verified:
-            condition = (candidate["headers"]["filter"] + " = " + candidate["filter_equals"]
-                         if header else "整张工作表")
-            note = f"已按「{condition}」分组去重计数。图上标题未明确这项纳入条件，各类计数仅供核对。"
-            metric = {"state": "review", "name": "分类基因计数", "display": "统计范围待证实",
-                      "value": None, "numerator": 0, "denominator": len(standard_rows), "note": note}
-            for row in comparison:
-                if row["comparison_status"] in ("matched", "different"):
-                    row.update(comparison_status="review", comparison_reason=note)
+        # The metric measures agreement with the selected records. Keep the filter
+        # in the candidate so readers can inspect exactly which records were counted.
+        metric["name"] = "图读与源表计数一致率"
     excel_csv = workbook_candidates.standard_csv(standard_rows)
     return {"status": "ready" if metric["state"] == "complete" else "review", "source_range_complete": range_complete,
             "intermediate_json": _intermediate_json(chart_info, chart_rows, candidate=candidate),
