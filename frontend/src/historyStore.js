@@ -57,7 +57,7 @@ function serialize(record) {
 }
 
 async function writeRemote(record, createOnly = false) {
-  const response = await checkedFetch(endpoint(record.id) + (createOnly ? '?create_only=1' : ''), {
+  const response = await checkedFetch(endpoint(record.id) + (createOnly ? '?create_only=1' : '?ack=1'), {
     method: 'PUT', body: serialize(record),
   })
   uploadedFiles.set(record.id, { imageBlob: record.imageBlob, sourceBlob: record.sourceBlob })
@@ -106,7 +106,7 @@ export function saveHistoryRecord(record) {
 
 export async function listHistoryRecords() {
   await ensureMigration()
-  const response = await checkedFetch(BASE)
+  const response = await checkedFetch(BASE + '?summary=1')
   const body = await response.json()
   return (body.items || []).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 }

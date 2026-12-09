@@ -47,6 +47,13 @@ def _valid_id(record_id):
 @blueprint.get("/api/persistence/history")
 def history_list():
     with _connect() as db:
+        if request.args.get("summary") == "1":
+            # Keep the preview images and analysis from every other case out of
+            # memory while the history drawer is open. The detail route restores them.
+            fields = ("type", "title", "stage", "updatedAt", "auditId")
+            columns = ", ".join(f"json_extract(record, '$.{field}')" for field in fields)
+            entries = db.execute(f"SELECT id, {columns} FROM history ORDER BY rowid DESC")
+            return jsonify(items=[dict(zip(("id", *fields), row)) for row in entries])
         rows = db.execute("SELECT id, record, image, source FROM history ORDER BY rowid DESC").fetchall()
     return jsonify(items=[_payload(row) for row in rows])
 
@@ -110,6 +117,8 @@ def history_record(record_id):
                    "ON CONFLICT(id) DO UPDATE SET record=excluded.record,image=excluded.image,source=excluded.source",
                    (record_id, serialized, *paths))
         db.commit()
+        if request.args.get("ack") == "1":
+            return jsonify(record={"id": record_id})
         return jsonify(record=_payload((record_id, serialized, *paths)))
 
 

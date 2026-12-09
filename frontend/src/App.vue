@@ -122,6 +122,7 @@ function clearToken() {
 }
 
 async function refreshHistory() {
+  if (!historyOpen.value) return
   try {
     historyRecords.value = await listHistoryRecords()
     historyError.value = ''

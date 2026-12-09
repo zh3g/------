@@ -29,9 +29,13 @@ test('a migration conflict preserves its local copy and leaves other history ope
   } }
   const warnings = t.mock.method(console, 'warn', () => {})
   const uploads = []
+  const listUrls = []
+  const saveUrls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.endsWith('existing?create_only=1')) return Response.json({ error: 'conflict' }, { status: 409 })
     if (options?.method === 'PUT') uploads.push(options.body.has('imageBlob'))
+    if (!options) listUrls.push(url)
+    if (url.includes('/sample') && options?.method === 'PUT') saveUrls.push(url)
     return Response.json({ items: [{ id: 'new' }], record: {} })
   })
   assert.deepEqual(await listHistoryRecords(), [{ id: 'new' }])
@@ -43,4 +47,6 @@ test('a migration conflict preserves its local copy and leaves other history ope
   await deleteHistoryRecord(record.id)
   await saveHistoryRecord(record)
   assert.deepEqual(uploads, [false, true, false, true])
+  assert.deepEqual(listUrls, ['/api/persistence/history?summary=1'])
+  assert.deepEqual(saveUrls, Array(3).fill('/api/persistence/history/sample?ack=1'))
 })
