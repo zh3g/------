@@ -346,6 +346,31 @@ def masked_preview_rows(rows, chart_labels=(), *, semantic=False):
         for cell in row["cells"]]} for row in rows]
 
 
+def _inventory_rules(sheets, labels, title):
+    if not re.search(r"\b(?:number of genes|gene count)\b|基因数", str(title), re.I):
+        return {}
+    choices = {}
+    for i, sheet in enumerate(sheets, 1):
+        matched = []
+        for row in sheet["preview"]:
+            headers = {c["text"].casefold(): re.sub(r"\d+$", "", c["cell"]) for c in row["cells"]}
+            classes = [headers[k] for k in ("class","category","分类","类别") if k in headers]
+            genes = [headers[k] for k in ("gene","gene id","基因") if k in headers]
+            if len(classes) == len(genes) == 1:
+                matched.append((row, headers, classes[0], genes[0]))
+        if len(matched) != 1:
+            return {}
+        row, headers, category, gene = matched[0]
+        base = dict(mode="count_distinct", sheet=sheet["sheet"], header_row=row["row"],
+                    category_col=category, id_col=gene, categories=list(labels), reason="按类别拆分并去重计数")
+        choices[f"I{i}-all"] = base
+        for header, col in headers.items():
+            if re.fullmatch(r"(?:with )?experimental evidence|实验证据", header, re.I):
+                choices[f"I{i}-{col}"] = dict(base, filter_col=col, filter_equals="Y",
+                                               reason=f"按 {header} 的肯定标记统计")
+    return choices
+
+
 def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
             chart_series=None, chart_types=None, value_axis_title="未知", chart_keys=None):
     context = {"chart_title_read_from_image": chart_title or "未知",
@@ -361,7 +386,8 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
     # The model must still select the sheet and assign every chart key itself.
     targets = {str(t).strip() for t in chart_labels or []}
     legends = {str(t).strip() for t in chart_series or []}
-    if re.search(r"\b(?:number of genes|gene count)\b|基因数", str(value_axis_title), re.I):
+    inventory = _inventory_rules(sheets, chart_labels, value_axis_title)
+    if inventory:
         # For gene inventories only the header coordinates are necessary. Never
         # send identifiers, memberships, flag values or source measurements.
         inventories = []
@@ -372,16 +398,13 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
                     inventories.append({"sheet": sheet["sheet"], "header_row": row["row"], "headers": row["cells"]})
         if inventories and len(inventories) == len(sheets):
             context["workbook_sheets"] = inventories
-            return ("为单系列基因计数柱状图提出可执行的计数规则。只返回 JSON："
-                    '{"candidates":[{"mode":"count_distinct","sheet":"表名","header_row":表头行号,'
-                    '"id_col":"A","category_col":"C","categories":["图中所有类别原文"],'
-                    '"filter_col":null,"filter_equals":null,"reason":"范围依据"}],"review_reason":null}。'
-                    "上述列字母只是格式示例，每个列字段必须按本表表头地址填写实际 Excel 列字母。"
-                    "Python 拆分多类别成员关系，在每类中按基因标识去重。EC number 是标识符，不能当作柱高。"
-                    "用图上明确的统计人群选择过滤条件；整表计数时两个 filter 字段都传 JSON null。"
-                    "如果图中只说基因数，表中有独立的实验验证标记，可提出验证子集作为有条件的计数方案，"
-                    "在 reason 中说明图中没有指明这一条件。Python 会将未被图文独立证明的口径标为暂定。"
-                    "存在多个同样有根据的口径时返回多个候选，不得依据读数选择。\n" +
+            context["count_distinct"] = {key: {k:r[k] for k in ("sheet","header_row","category_col","id_col","reason")}
+                                         for key,r in inventory.items()}
+            return ("从 count_distinct 目录中选择有依据的基因计数规则。只输出 JSON："
+                    '{"candidates":[{"rule_id":"复制目录中的一个ID"}],"review_reason":null}。'
+                    "不写列号、类别或源值。Python 按规则拆分多重分类，对每个类别按基因标识去重。"
+                    "明确全部基因时选整表。若图未写明统计范围，且整表与经实验验证子集均有可能，列出两项。"
+                    "Python 将未获图文证实的统计范围标为暂定。\n" +
                     json.dumps(context, ensure_ascii=False, separators=(",", ":")))
     summaries = []
     for sheet in sheets:
@@ -1037,7 +1060,7 @@ def _count_memberships(ws, rule):
         seen_labels.update(tokens & labels.keys())
         if flag is not None:
             marker = _display(row[flag]).strip().casefold()
-            if marker != rule["filter_equals"].casefold():
+            if marker not in {"y", "yes", "true"}:
                 continue
         included += 1
         for key in tokens & labels.keys():
@@ -1095,6 +1118,18 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                     value_axis_title=value_axis_title, chart_keys=chart_keys)}]
     try:
         parsed = _request_structure(provider, key, messages)
+        inventory = _inventory_rules(sheets, chart_labels, value_axis_title) if bar_labels is not None else {}
+        if inventory:
+            rules = []
+            for item in parsed["candidates"]:
+                if isinstance(item, dict) and set(item) == {"rule_id"}:
+                    ident = item["rule_id"]
+                    if not isinstance(ident, str) or ident not in inventory:
+                        raise WorkbookCandidateError("AI 提出的基因计数规则不在源表目录中")
+                    rules.append(inventory[ident])
+                else:
+                    rules.append(item)
+            parsed = {**parsed, "candidates": rules}
         return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys, bar_labels is not None)
     except WorkbookCandidateError as exc:
         if bar_labels is None or not (isinstance(exc, _AggregateBoundsError) or "缺少可核实的列名" in str(exc)):

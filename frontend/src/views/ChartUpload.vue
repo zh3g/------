@@ -238,6 +238,13 @@ let lineRequestId = 0
 let sheetRequestId = 0
 const cropPathCopyState = ref({})
 const chartType = ref('scatter')
+const selectedPreview = computed(() => {
+  const candidate = selectedChartRegion.value?.candidate
+  if (chartType.value === 'bar' && candidate && result.value?.provenance?.candidate_id === candidate.id) {
+    return result.value.crop_preview_data_url || candidate.preview_data_url
+  }
+  return candidate?.preview_data_url
+})
 const scatterRules = ref(null)
 const generalResult = ref(null)
 const generalComparison = ref(null)
@@ -576,7 +583,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 5
+const barReaderVersion = 6
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -979,6 +986,14 @@ function sourceLocation(row) {
   if (!row?.source_sheet || !row?.source_cell) return '—'
   return sourceCellLabel(row)
 }
+function barResultLabel(row, status) {
+  if (status === 'review' && (row.source_alternatives?.length || result.value?.candidate?.mode === 'count_distinct')) {
+    if (row.chart_read_status !== 'recognized') return statusText(row.chart_read_status || status)
+    if (row.source_alternatives?.length) return '已读 · 统计量未注明'
+    if (result.value.metric?.display === '统计范围待证实') return '已读 · 计数范围待证实'
+  }
+  return statusText(status)
+}
 function geometryText(position, axis) {
   const parts = []
   if (position && [position.x, position.y].every(Number.isFinite)) {
@@ -1074,7 +1089,7 @@ function geometryText(position, axis) {
           </div>
           <template v-if="selectedChartRegion">
             <div class="detail-head"><div><h3>当前选择：{{ selectedChartRegion.candidate.label ? `子图 ${selectedChartRegion.candidate.label}` : selectedChartRegion.candidate.id }}</h3><p class="sub">{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · AI 识别类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template></p></div></div>
-            <div class="detail-preview"><img v-if="selectedChartRegion.candidate.preview_data_url" :src="selectedChartRegion.candidate.preview_data_url" alt="所选子图原始裁剪" /></div>
+            <div class="detail-preview"><img v-if="selectedPreview" :src="selectedPreview" alt="所选子图原始裁剪" /></div>
             <label class="chart-type">图表类型
               <select v-model="chartType" :disabled="busy" @change="onChartTypeChange"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
@@ -1377,7 +1392,7 @@ function geometryText(position, axis) {
                     <template v-else>{{ fmt(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
                   </td>
                   <td v-if="hasComparison" class="mono">{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td>
-                  <td><strong class="bar-status" :class="status">{{ statusText(status) }}</strong></td>
+                  <td><strong class="bar-status" :class="status">{{ barResultLabel(row, status) }}</strong></td>
                   <td v-if="hasComparison" class="bar-cell">
                     <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ sourceLocation(a) }}</div></template>
                     <template v-else>{{ sourceLocation(row) }}</template>

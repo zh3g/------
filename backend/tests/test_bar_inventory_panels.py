@@ -198,3 +198,25 @@ def test_inventory_resolves_unique_header_names_from_model():
     rule = dict(inventory_rule(CLASSES), category_col="Class", id_col="Gene", filter_col="With experimental evidence")
     confirmed = wc.validate_candidate(rule, sheets)
     assert [confirmed[k] for k in ("id_col","category_col","filter_col")] == ["A","C","D"]
+
+
+def test_tight_online_panel_retains_rotated_axis_title():
+    with Image.open(local_sample(DATA / "figures" / "642752v2_fig1.png")) as image:
+        repaired = app._bar_label_bounds(image, (1280,0,1600,391), (1232,0,1600,444), [(880,0,1240,395)])
+    assert 1212 <= repaired[0] <= 1221
+
+
+def test_inventory_structure_ids_handle_competing_populations(monkeypatch):
+    blob = local_sample(DATA / "source" / "617125_file31.xlsx").read_bytes()
+    info = dict(chart_title="未知", value_axis_title="Number of genes", chart_types=["bar"],
+                image_unit="genes", chart_legend_series=[])
+    monkeypatch.setattr(wc.providers, "get_config", lambda _: {"id":"codex-session"})
+    monkeypatch.setattr(wc.providers, "get_api_key", lambda _: "")
+    def propose(provider, key, messages):
+        prompt = messages[-1]["content"]
+        assert "I1-all" in prompt and "I1-D" in prompt and '"rule_id"' in prompt
+        return {"candidates":[{"rule_id":"I1-all"}, {"rule_id":"I1-D"}], "review_reason":"图中未说明统计范围"}
+    monkeypatch.setattr(wc, "_request_structure", propose)
+    result = chart_upload._analyze_workbook(info, chart_points(CLASSES, COUNTS), blob, None, None, None, True)
+    assert [r["value"] for r in result["comparison"]] == COUNTS
+    assert result["metric"]["value"] is None and result["candidate"]["filter_col"] == "D"

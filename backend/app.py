@@ -576,6 +576,21 @@ def _bar_label_bounds(image, raw, bounds, siblings):
             a, b = gaps[0]
             left = first + (a+b)//2
 
+    # A tight candidate can start inside the *current* rotated y-axis title.
+    # Recover the clipped stroke up to the nearest clear gutter between panels.
+    span = end - spine
+    if neighbor and 0 < spine-left < .55*span:
+        y_top = top + int(axis["y_top_spine"])
+        a, b = y_top + (foot-y_top)//10, foot - (foot-y_top)//6
+        scan = max(0, left - max(8, int(span*.16)))
+        if scan < left and a < b:
+            band = np.asarray(image.crop((scan, a, left+2, b)).convert("L")) < 200
+            if band[:, -3:].mean() > .06:
+                gutters = _blank_runs(band.sum(axis=0), 0, max(4, int(span*.02)))
+                if gutters:
+                    start, stop = gutters[-1]
+                    left = scan + (start+stop)//2
+
     # Follow the label band below the last tick only while it crosses the raw
     # lower edge. Stop at the first clear gutter or the next panel.
     row_below = [sy0 for sx0, sy0, sx1, sy1 in siblings if sy0 > foot
