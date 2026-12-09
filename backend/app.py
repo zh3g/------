@@ -528,7 +528,100 @@ def _pixel_box_overlaps_sibling(crop_box, sibling_boxes, image_size, candidate_i
     return False
 
 
-def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None):
+def _bar_label_bounds(image, raw, bounds, siblings):
+    """Use plotted frames and whitespace to keep angled labels with their panel."""
+    import numpy as np
+    from .cwh_reader.chart_reader import _bar_axes
+    from .panel_layout import _blank_runs
+
+    x0, y0, x1, y1 = raw
+    left, top, right, bottom = bounds
+    width, height = x1 - x0, y1 - y0
+    previous = [s for s in siblings if s[0] < x0 and s[2] >= left - width // 3
+                and s[2] < (x0 + x1) / 2
+                and min(s[3], y1) - max(s[1], y0) > height * .55]
+    neighbor = max(previous, key=lambda s: s[2], default=None)
+    origin = min(left, neighbor[0]) if neighbor else left
+    gray = np.asarray(image.crop((origin, top, right, bottom)).convert("L"))
+    axes = _bar_axes(gray)
+    active = [a for a in axes if x0 <= origin + a["x_spine"] < x1
+              and len(a["tick_ys"]) >= 3]
+    if len(active) != 1:
+        return bounds
+    axis = active[0]
+    spine, end = (origin + x for x in axis["x_plot_span"])
+    foot = top + int(round(axis["tick_ys"][-1]))
+    # A separate plot with its own calibrated spine must own the ink to the
+    # left. Cut in a blank gutter beyond its last bar, ignoring its axis stroke.
+    for prior in axes:
+        px, pr = (origin + x for x in prior["x_plot_span"])
+        if not (neighbor and neighbor[0] <= px < min(neighbor[2], x0)
+                and x0 < pr < spine and abs(prior["y_baseline"] + top - foot) < .1 * height):
+            continue
+        band_end = int(prior["y_baseline_top"])
+        depth = max(3, int(height * .025))
+        if band_end <= depth:
+            continue
+        body = gray[band_end-depth:band_end, x0-origin:pr-origin] < 192
+        walls = np.flatnonzero(body.mean(axis=0) >= .8)
+        if not walls.size:
+            continue
+        first = x0 + int(walls[-1]) + 1
+        if not first < pr:
+            continue
+        ink = gray[:, first-origin:pr-origin] < 205
+        ink[band_end:min(len(ink), int(prior["y_baseline"]) + depth), :] = False
+        gaps = _blank_runs(ink.sum(axis=0), 0, 3)
+        if gaps and gaps[0][0] <= depth:
+            a, b = gaps[0]
+            left = first + (a+b)//2
+
+    # Follow the label band below the last tick only while it crosses the raw
+    # lower edge. Stop at the first clear gutter or the next panel.
+    row_below = [sy0 for sx0, sy0, sx1, sy1 in siblings if sy0 > foot
+                 and min(end, sx1) - max(spine, sx0) > (end-spine)*.4]
+    if row_below and min(row_below) < bottom:
+        # The model included the beginning of the next row. Keep the whole
+        # band of tilted labels, ending at a deep gutter before that panel.
+        start = foot + max(8, height//30)
+        limit = min(bottom, min(row_below) + height//10)
+        if start < limit:
+            ink = np.asarray(image.crop((left, start, end+1, limit)).convert("L")) < 200
+            gaps = _blank_runs(ink.sum(axis=1), 0, max(8, height//50))
+            gutters = [(a,b) for a,b in gaps if ink[:a].any()]
+            if gutters:
+                a, b = min(gutters, key=lambda gap: abs(start + gap[1] - min(row_below)))
+                bottom = start + (a+b)//2
+
+    next_col = [sx0 for sx0, sy0, sx1, sy1 in siblings if sx0 > spine
+                and sx1 > right and sy0 < foot < sy1]
+    if next_col and end+1 < right and min(next_col) < right:
+        band = np.asarray(image.crop((end+1, max(top, y0), right, bottom)).convert("L")) < 200
+        gaps = _blank_runs(band.sum(axis=0), 0, max(6, width//80))
+        if gaps:
+            a,b = min(gaps, key=lambda gap: abs(end+1+(gap[0]+gap[1])//2-min(next_col)))
+            cut = end+1+(a+b)//2
+            if abs(cut-min(next_col)) < width*.15 and band[:, b+1:].any():
+                right = cut
+
+    if bottom >= y1 and foot < y1 and y1 - foot < height * .48:
+        scan_left = max(left, spine - (end - spine)//3)
+        stop = min(image.height, bottom + max(12, height//3))
+        for sx0, sy0, sx1, _ in siblings:
+            if sy0 >= y1 and min(end, sx1) > max(scan_left, sx0):
+                stop = min(stop, sy0)
+        if stop > bottom and scan_left < end:
+            band = np.asarray(image.crop((scan_left, y1-2, end+1, stop)).convert("L")) < 198
+            occupied = band.sum(axis=1)
+            gaps = _blank_runs(occupied, 0, max(4, height//65))
+            if occupied[:4].any() and gaps:
+                label_end = y1 - 2 + gaps[0][0]
+                if label_end >= bottom - 2:
+                    bottom = min(stop, label_end + 3)
+    return (left, top, right, bottom)
+
+
+def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, chart_types=()):
     """Pad a candidate, recover edge-crossing text/strokes when safe, and report evidence."""
     import math
 
@@ -710,6 +803,14 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None):
     elif changed:
         reasons.append("裁剪框已按原图像素坐标安全扩展并复裁")
 
+    if isinstance(chart_types, (tuple, list)) and any(t in ("bar", "grouped_bar") for t in chart_types) and sibling_boxes:
+        siblings = [_normalized_pixel_box(s["box"], image.size)[1] for s in sibling_boxes
+                    if isinstance(s, dict) and s.get("id") != candidate_id and s.get("box")]
+        repaired = _bar_label_bounds(image, candidate_px, bounded, siblings)
+        if repaired != bounded and not _pixel_box_overlaps_sibling(repaired, sibling_boxes, image.size, candidate_id):
+            bounded, changed = repaired, True
+            reasons.append("根据独立纵轴、相邻柱体和空白间隔校正边界，保留横轴标签")
+
     remaining_text = []
     if ocr_boxes is not None:
         for word in ocr_boxes:
@@ -745,12 +846,12 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None):
 
 
 def _render_candidate_crop_artifacts(image, box, source_bytes, candidate_id,
-                                     sibling_boxes=None, *, pdf_page=None):
+                                     sibling_boxes=None, *, pdf_page=None, chart_types=()):
     """Render one boundary-checked crop and its conservative enhanced evidence."""
     from io import BytesIO
 
     crop, geometry = _boundary_aware_crop(
-        image, box, sibling_boxes=sibling_boxes, candidate_id=candidate_id)
+        image, box, sibling_boxes=sibling_boxes, candidate_id=candidate_id, chart_types=chart_types)
     output = BytesIO()
     crop.save(output, format="PNG")
     crop_png = output.getvalue()
@@ -855,7 +956,7 @@ def _crop_chart_candidate(blob, filename, candidate):
     normalized, pixel_box = _normalized_pixel_box(box, image.size)
     crop, geometry = _boundary_aware_crop(
         image, normalized, sibling_boxes=candidate.get("sibling_boxes", []),
-        candidate_id=candidate_id)
+        candidate_id=candidate_id, chart_types=candidate.get("chart_types", []))
     flags = list(geometry["review_flags"])
     # Geometric sibling checks only add a review flag; they never change the
     # model's panel count or split a candidate.
@@ -1017,7 +1118,7 @@ def _register_routes(app):
                             (_, geometry, candidate["preview_data_url"], candidate["crop_artifact"],
                              candidate["enhancement"], candidate["enhanced_preview_data_url"]) = _render_candidate_crop_artifacts(
                                 preview, candidate["box"], blob, candidate["id"], siblings,
-                                pdf_page=page_data["page"])
+                                pdf_page=page_data["page"], chart_types=candidate.get("chart_types", []))
                             if _obvious_box_overlap(candidate["box"], siblings, preview.size, candidate["id"]):
                                 geometry["review_flags"].append("overlapping_candidate_boxes_review")
                             candidate["initial_crop_pixel_box"] = geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"])
@@ -1062,7 +1163,8 @@ def _register_routes(app):
                     }
                     (_, geometry, candidate["preview_data_url"], candidate["crop_artifact"],
                      candidate["enhancement"], candidate["enhanced_preview_data_url"]) = _render_candidate_crop_artifacts(
-                        image, candidate["box"], image_asset.original_bytes, candidate["id"], detection_siblings)
+                        image, candidate["box"], image_asset.original_bytes, candidate["id"], detection_siblings,
+                        chart_types=candidate["chart_types"])
                     if _obvious_box_overlap(candidate["box"], detection_siblings, image.size, candidate["id"]):
                         geometry["review_flags"].append("overlapping_candidate_boxes_review")
                     candidate["initial_crop_pixel_box"] = geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"])
@@ -1572,6 +1674,7 @@ def _register_routes(app):
             result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                        **({"auto_source": True} if request.form.get("source_match") == "auto" else {}),
                                        **({"chart_snapshot": request.form["chart_snapshot"]} if request.form.get("chart_snapshot") else {}),
                                         **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
             if isinstance(result.get("chart", {}).get("image_input"), dict):

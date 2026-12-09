@@ -223,7 +223,15 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                 if len(priority) >= PREVIEW_ROWS:
                     break
                 priority.setdefault(item["row"], item)
-            ranked = {r["row"]: r for _, r in sorted(relevant.values(), key=lambda pair: -pair[0])[:PREVIEW_ROWS]}
+            # Keep the source schema when thousands of membership rows match the
+            # graph. Filling the entire preview with category hits hides its header.
+            ranked = {}
+            for item in first_rows:
+                names = {c["text"].casefold() for c in item["cells"]}
+                if names & {"class", "category", "分类", "类别"} and names & {"gene", "gene id", "基因"}:
+                    ranked[item["row"]] = item
+            for _, item in sorted(relevant.values(), key=lambda pair: -pair[0])[:PREVIEW_ROWS]:
+                ranked.setdefault(item["row"], item)
             for row_id, item in priority.items():
                 ranked.setdefault(row_id, item)
             previews.append(list(ranked.values())[:PREVIEW_ROWS])
@@ -353,6 +361,27 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
     # The model must still select the sheet and assign every chart key itself.
     targets = {str(t).strip() for t in chart_labels or []}
     legends = {str(t).strip() for t in chart_series or []}
+    if re.search(r"\b(?:number of genes|gene count)\b|基因数", str(value_axis_title), re.I):
+        # For gene inventories only the header coordinates are necessary. Never
+        # send identifiers, memberships, flag values or source measurements.
+        inventories = []
+        for sheet in sheets:
+            for row in sheet["preview"]:
+                names = {c["text"].casefold() for c in row["cells"]}
+                if names & {"class", "category", "分类", "类别"} and names & {"gene", "gene id", "基因"}:
+                    inventories.append({"sheet": sheet["sheet"], "header_row": row["row"], "headers": row["cells"]})
+        if inventories and len(inventories) == len(sheets):
+            context["workbook_sheets"] = inventories
+            return ("为单系列基因计数柱状图提出可执行的计数规则。只返回 JSON："
+                    '{"candidates":[{"mode":"count_distinct","sheet":"表名","header_row":表头行号,'
+                    '"id_col":"基因标识列","category_col":"分类列","categories":["图中所有类别原文"],'
+                    '"filter_col":"纳入条件列或null","filter_equals":"Y或null","reason":"范围依据"}],"review_reason":null}。'
+                    "Python 拆分多类别成员关系，在每类中按基因标识去重。EC number 是标识符，不能当作柱高。"
+                    "用图上明确的统计人群选择过滤条件；整表计数时两个 filter 字段都传 JSON null。"
+                    "如果图中只说基因数，表中有独立的实验验证标记，可提出验证子集作为有条件的计数方案，"
+                    "在 reason 中说明图中没有指明这一条件。Python 会将未被图文独立证明的口径标为暂定。"
+                    "存在多个同样有根据的口径时返回多个候选，不得依据读数选择。\n" +
+                    json.dumps(context, ensure_ascii=False, separators=(",", ":")))
     def represented(wanted, labels):
         return bool(wanted) and all(any(x == y or (x in {"+", "-", "−"} and y.endswith(x.replace("−", "-")))
                                         for y in labels) for x in wanted)
@@ -390,6 +419,11 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
         "\"unit\":字符串或null,\"reason\":字符串}],\"review_reason\":字符串或null}。"
         "列坐标和行号均为原工作簿的 1-based 坐标。单行列名用 header_row；分层列名可改用递增的 header_rows 数组。"
         "data_start_row/data_end_row 应只覆盖这张图对应的数据行，排除标题、注释、空行和其他图表。"
+        "图上类别带有 +/+、-/- 等前缀时必须完整保留；若源表还带检测物或基因名称，用 category_aliases 明确逐项对应原标签。"
+        "对 Number of genes 等计数纵轴，EC number、Gene ID 等标识字段不是计数列。只有精确对应同一统计范围的计数才可比较；"
+        "如存在基因分类明细，可用 {mode:'count_distinct',sheet,header_row,category_col,id_col,categories:图中全部类别,"
+        "filter_col:入选条件列或null,filter_equals:肯定标记或null,reason} 按类别统计唯一基因。"
+        "若源表仅是更大范围的清单而缺少入选基因或过滤依据，返回空候选并写明原因。"
         "类别列应包含横轴标签；长表可用系列列+单个 value_col；宽表可将各系列数值列放入 value_cols，列标题作为系列名，series_col 置空。"
         "若同组有多行样本（如标签以 _1、_2、_3 结尾），而图画的是均值柱，应选 mode:'aggregate'、operation:'mean'，"
         "逐柱覆盖该组的连续观测区间（如 B3:B6），不要用普通 value_cols 导出未聚合行。"
@@ -574,6 +608,39 @@ def validate_candidate(candidate, sheets, allow_internal=False, *, blob=None):
         raise WorkbookCandidateError("候选单位格式无效")
     if not isinstance(reason, str) or len(reason) > 300:
         raise WorkbookCandidateError("候选复核说明必须是 300 字符以内的字符串")
+    if candidate.get("mode") == "count_distinct":
+        required = {"mode", "sheet", "header_row", "category_col", "id_col", "categories", "reason"}
+        allowed = required | {"filter_col", "filter_equals", "unit"}
+        if allow_internal:
+            allowed |= {"headers", "data_start_row", "data_end_row"}
+        if required-set(candidate) or set(candidate)-allowed:
+            raise WorkbookCandidateError("分类计数规则含无效字段")
+        row = candidate["header_row"]
+        labels = candidate["categories"]
+        if (type(row) is not int or not 1 <= row < sheet["max_row"] or not isinstance(labels, list)
+                or not 1 <= len(labels) <= 512 or any(not isinstance(v,str) or not v.strip() or len(v)>160 for v in labels)
+                or len({v.strip().casefold() for v in labels}) != len(labels)):
+            raise WorkbookCandidateError("分类计数表头或图示类别无效")
+        fields = ["category_col", "id_col"]
+        if candidate.get("filter_col") is not None:
+            fields.append("filter_col")
+            if candidate.get("filter_equals") not in ("Y","Yes","TRUE"):
+                raise WorkbookCandidateError("分类计数过滤条件必须为明确的肯定标记")
+        elif candidate.get("filter_equals") is not None:
+            raise WorkbookCandidateError("分类计数缺少过滤列")
+        cols = [_column_index(candidate[k], k) for k in fields]
+        if len(set(cols)) != len(cols) or max(cols)>sheet["max_column"]:
+            raise WorkbookCandidateError("分类计数列重叠或超出工作表")
+        header = next((r for r in sheet["preview"] if r["row"] == row), {})
+        by_cell = {c["cell"]: c["text"] for c in header.get("cells", [])}
+        names = [by_cell.get(f"{get_column_letter(col)}{row}", "") for col in cols]
+        if (not re.fullmatch(r"(?:metabolic )?(?:class|category)|类别|分类", names[0], re.I)
+                or not re.fullmatch(r"gene(?:[ _-]*(?:id|identifier|name))?|基因(?:编号|名称)?",names[1],re.I)
+                or (len(names)>2 and not re.search(r"evidence|validated|verified|curated|obtained from|annotated|验证|证据",names[2],re.I))):
+            raise WorkbookCandidateError("分类计数缺少可核实的基因、分类或筛选表头")
+        return {**candidate, **dict(zip(fields,(get_column_letter(col) for col in cols))),
+                "data_start_row": row+1, "data_end_row": sheet["max_row"], "unit":"genes",
+                "headers":{"category":names[0],"value":names[1],"filter":names[2] if len(names)>2 else None}}
     if candidate.get("mode") == "aggregate":
         groups = candidate.get("groups")
         if isinstance(groups, list) and any(isinstance(g, dict) and "block_id" in g for g in groups):
@@ -837,6 +904,8 @@ def extract_standard_rows(blob, candidate, sheets):
     try:
         fws = formulas[candidate["sheet"]]
         vws = values[candidate["sheet"]]
+        if candidate.get("mode") == "count_distinct":
+            return _count_memberships(vws, candidate)
         if candidate.get("mode") == "aggregate":
             return _aggregate_rows(vws, candidate)
         categories = {_alias_key(v): k for k, v in candidate.get("category_aliases", {}).items()}
@@ -924,6 +993,45 @@ def extract_standard_rows(blob, candidate, sheets):
     return candidate, rows, complete
 
 
+def _count_memberships(ws, rule):
+    """Count each ID once per exact class token, retaining the source rows for audit."""
+    category = column_index_from_string(rule["category_col"])-1
+    entity = column_index_from_string(rule["id_col"])-1
+    flag = column_index_from_string(rule["filter_col"])-1 if rule.get("filter_col") else None
+    labels = {s.strip().casefold(): s for s in rule["categories"]}
+    members = {s: {} for s in labels.values()}
+    seen_labels = set()
+    incomplete = set()
+    included = 0
+    for i, row in enumerate(ws.iter_rows(min_row=rule["data_start_row"], max_row=rule["data_end_row"],
+                                       max_col=max(category,entity,flag or 0)+1, values_only=True),rule["data_start_row"]):
+        tokens = {v.strip().casefold() for v in re.split(r"[,;，；]", _display(row[category]))}
+        seen_labels.update(tokens & labels.keys())
+        if flag is not None:
+            marker = _display(row[flag]).strip().casefold()
+            if marker != rule["filter_equals"].casefold():
+                continue
+        included += 1
+        for key in tokens & labels.keys():
+            ident = _display(row[entity])
+            if ident:
+                members[labels[key]].setdefault(ident, i)
+            else:
+                incomplete.add(labels[key])
+    if seen_labels != labels.keys():
+        raise WorkbookCandidateError("分类列不能覆盖图中全部类别")
+    if not included:
+        raise WorkbookCandidateError("源表没有符合所提计数条件的记录")
+    rows = []
+    for label, ids in members.items():
+        rows.append({"category":label, "series":"", "value":len(ids), "unit":"genes", "source_sheet":ws.title,
+                     "source_cell":f"{rule['id_col']}{rule['data_start_row']}:{rule['id_col']}{rule['data_end_row']}",
+                     "category_cell":f"{rule['category_col']}{rule['header_row']}", "source_rows":list(ids.values()),
+                     "source_category":label, "status":"review" if label in incomplete else "ready",
+                     "reason":"计数记录缺少基因标识" if label in incomplete else ""})
+    return rule, rows, not incomplete
+
+
 def standard_csv(rows):
     import csv
     import io as _io
@@ -931,7 +1039,7 @@ def standard_csv(rows):
     writer = csv.writer(out)
     columns = ("category", "series", "value", "unit", "source_sheet", "source_cell",
                "category_cell", "series_cell", "status", "reason", "source_category", "source_series",
-               "raw_value", "raw_values", "number_format", "value_scale")
+               "raw_value", "raw_values", "number_format", "value_scale", "source_rows")
     writer.writerow(list(columns))
     for row in rows:
         writer.writerow([row.get(k, "") if row.get(k) is not None else "" for k in columns])
@@ -1030,6 +1138,10 @@ def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart
     for raw in parsed["candidates"]:
         try:
             candidate = validate_candidate(raw, sheets, blob=blob)
+            if candidate.get("mode") == "count_distinct" and (
+                    set(candidate["categories"]) != set(chart_labels or ())
+                    or any(s not in (None, "", "单系列") for _, s in chart_keys or ())):
+                raise _AggregateBoundsError("分类计数未覆盖单系列图的全部实际类别")
             for key, known in (("category_aliases", chart_labels), ("series_aliases", chart_series)):
                 if known and set(candidate.get(key, {})) - set(known):
                     raise WorkbookCandidateError("别名包含图上没有的类别或系列")

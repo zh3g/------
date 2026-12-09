@@ -99,7 +99,10 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
         if method == 'estimated':
             coordinates = [t['coordinate'] for t in ticks]
             y = float(row['position_y_ratio']) if row['position_y_ratio'] else None
-            if y is None or len(coordinates) < 2 or not min(coordinates) <= y <= max(coordinates):
+            raw_axis = named.get(row.get('axis_id', ''), main)
+            verified = bool(coordinates) and chart_reader._within_verified_plot(
+                observation['points'][index], raw_axis, y, min(coordinates))
+            if y is None or len(coordinates) < 2 or not (min(coordinates) <= y <= max(coordinates) or verified):
                 value, state, method = None, 'review', 'unknown'
                 reason = '；'.join(filter(None, [reason, '点位超出可确认的刻度范围，未外推']))
             elif (kind == 'bar' and value is not None and axis['scale'] == 'linear'

@@ -63,6 +63,9 @@ def _has_proportion_evidence(text):
 def _normalized_chart_unit(unit, axis_title):
     """Normalize only explicit axis semantics; never infer general units."""
     raw = str(unit or "").strip()
+    if (re.search(r"\b(?:number of genes|gene count)\b|基因数", str(axis_title), re.I)
+            and raw.casefold() in {"", "gene", "genes", "count", "基因"}):
+        return "genes"
     if _has_ratio_evidence(axis_title) and (not raw or bar_tolerance.unit_key(raw) == "ratio"):
         return "ratio"
     if _has_percent_evidence(axis_title) and (not raw or bar_tolerance.unit_key(raw) == "%"):
@@ -1057,8 +1060,63 @@ def _snapshot_codec(image_bytes, chart_id, provider_id, use_cwh):
     return URLSafeSerializer(security._master_key(), salt="chart-snapshot-v1:" + json.dumps(identity))
 
 
+def _no_auto_source(chart_info, chart_rows, reason):
+    return {"status": "source_unresolved", "review_reason": reason, "selection_source": "AI自动匹配",
+            "chart": chart_info, "chart_rows": chart_rows, "chart_csv": chart_data_csv(chart_rows),
+            "intermediate_json": _intermediate_json(chart_info, chart_rows),
+            "standard_rows": [], "standard_csv": None, "candidates": [], "candidate_count": 0,
+            "comparison": [], "diagnostics": diagnose(chart_info, chart_rows, []),
+            "metric": {"name": "源表自动匹配", "state": "unavailable", "value": None,
+                       "numerator": 0, "denominator": 0, "display": "未找到可验证的对应关系", "note": reason}}
+
+
+def _auto_source_rule(candidates, extract, chart, points, review_reason):
+    """Choose only among AI proposals, using labels and source structure, never bar heights."""
+    axis_title = str(chart.get("value_axis_title") or "")
+    chart_terms = {s.casefold() for s in re.findall(r"[^\W_]+", axis_title+" "+str(chart.get("chart_title") or ""))
+                   if len(s) >= 3 and not s.isdecimal() and s.casefold() not in {"the", "and", "unknown"}}
+    count_axis = bool(re.search(r"\b(number of|count of|gene count)\b|基因数", axis_title, re.I))
+    image_unit = chart.get("image_unit")
+    eligible = []
+    for rule in candidates:
+        headers = rule.get("headers") or {}
+        if rule.get("mode") == "count_distinct" and not re.search(r"number of genes|gene count|基因数", axis_title, re.I):
+            continue
+        if count_axis and rule.get("mode") != "count_distinct" and re.search(r"\b(ec\s*(number|no\.?|id)|gene[ _-]*id|accession|identifier)\b",
+                                    str(headers.get("value") or ""), re.I):
+            continue
+        if image_unit and rule.get("unit") and bar_tolerance.unit_key(image_unit) != bar_tolerance.unit_key(rule["unit"]):
+            continue
+        _, rows, _ = extract(rule)
+        if not rows or not any(r.get("numeric_value", r.get("value")) is not None for r in rows):
+            continue
+        # Clear measurements before testing label alignment. Numeric agreement is
+        # never evidence for selecting a sheet, even when several rules use the same keys.
+        labels = [dict(r, status="ready", reason="", value=None) for r in rows]
+        hints = [dict(p, chart_value=None, status="review") for p in points]
+        alignment, _ = _compare_rows(hints, labels, rule, False)
+        if not points or len(rows) != len(points) or not all(r.get("series_match_basis") for r in alignment):
+            continue
+        evidence = [rule.get("sheet"), headers.get("value"), *(headers.get("value_columns") or {}).values()]
+        evidence.extend(r.get("source_category", r.get("category")) for r in rows)
+        terms = set(re.findall(r"[^\W_]+", " ".join(str(x) for x in evidence if x).casefold()))
+        eligible.append((rule, chart_terms & terms))
+    if len(eligible) == 1 and (not review_reason or len(candidates) > 1):
+        return eligible[0][0], None
+    if len(eligible) > 1:
+        winners = [r for i,(r,terms) in enumerate(eligible) if all(
+            j == i or terms > other for j,(_,other) in enumerate(eligible))]
+        if len(winners) == 1:
+            return winners[0], None
+    if count_axis and not eligible:
+        return None, "图中纵轴表示计数。未找到与图中各类及统计范围对应的计数表或已验证的计数规则；标识符列不能当作计数。"
+    if len(eligible) > 1:
+        return None, "多套 AI 候选都覆盖了相同的图标签，标题、单位与源表表头不足以唯一确定数据范围。"
+    return None, review_reason or "AI 候选未能按图中的类别、系列和单位建立可验证的一对一对应。"
+
+
 def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None, chart_id=None,
-                       source_name=None, use_cwh=False, chart_snapshot=None):
+                       source_name=None, use_cwh=False, chart_snapshot=None, auto_source=False):
     """Read only the image, then independently extract and compare workbook/CSV values."""
     from itsdangerous import BadData
     from . import workbook_candidates, csv_candidates
@@ -1104,7 +1162,13 @@ def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None
             info, candidates, review_reason = csv_candidates.propose_candidates(
                 xlsx_bytes, [r["category"] for r in chart_rows if r["category"] != "未知"],
                 chart_info["image_unit"], source_name, provider_id)
-            if len(candidates) != 1 or review_reason:
+            if auto_source:
+                candidate, why = _auto_source_rule(candidates, lambda c: csv_candidates.extract_standard_rows(
+                    xlsx_bytes, c, source_name, info=info), chart_info, chart_rows, review_reason)
+                if candidate is None:
+                    return _no_auto_source(chart_info, chart_rows, why)
+                selected_by, review_reason = "AI自动匹配", None
+            elif len(candidates) != 1 or review_reason:
                 options = []
                 for item in candidates:
                     _, preview_rows, complete = csv_candidates.extract_standard_rows(
@@ -1124,8 +1188,9 @@ def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None
                                         else "请确认唯一候选区域"),
                             "note": review_reason or "多个候选结构，未选定前不生成标准结果。"},
                         "selection_source": None}
-            candidate = candidates[0]
-            selected_by = "AI唯一候选"
+            else:
+                candidate = candidates[0]
+                selected_by = "AI唯一候选"
         candidate, standard_rows, range_complete = csv_candidates.extract_standard_rows(
             xlsx_bytes, candidate, source_name)
         for row in standard_rows:
@@ -1147,19 +1212,24 @@ def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None
                 "scope_note": "视觉模型仅读取图像；CSV AI 仅读取数字遮蔽结构；Python 从原 CSV 提取并比较，来源为 CSV 记录/列。"}
 
     select = _analyze_workbook if use_cwh else _select_workbook
-    return select(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token)
+    return select(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source)
 
 
-def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token):
+def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False):
     """Map a workbook after the crop-only observation has been finalized."""
     from . import workbook_candidates
     try:
-        return _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token)
+        return _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source)
     except workbook_candidates.WorkbookCandidateError as exc:
         if candidate is not None:
             raise
         # Reopen to distinguish malformed uploads from a failed automatic mapping.
         sheets = workbook_candidates.inspect_workbook(xlsx_bytes, bar_labels=set())
+        if auto_source:
+            reason = str(exc)
+            if re.search(r"number of genes|gene count|基因数", str(chart_info.get("value_axis_title")), re.I):
+                reason = "未能验证分类基因计数所需的统计范围和来源。"+reason
+            return _no_auto_source(chart_info, chart_rows, reason)
         ranges = [{"sheet": sheet["sheet"], "range": address} for sheet in sheets
                   for address in sheet["bar_structure"]["numeric_ranges"]]
         return {"status": "awaiting_selection", "chart_snapshot": selection_token(),
@@ -1172,7 +1242,7 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
                            "display": "请选择工作表和区间", "note": str(exc)}, "selection_source": None}
 
 
-def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token):
+def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False):
     from . import workbook_candidates
     review_reason = None
     if candidate is not None:
@@ -1194,7 +1264,13 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
             chart_series=chart_info["chart_legend_series"],
             chart_types=chart_info["chart_types"],
             chart_keys=[(r["category"], r["series"]) for r in chart_rows])
-        if len(candidates) > 1 or review_reason:
+        if auto_source:
+            candidate, why = _auto_source_rule(candidates, lambda c: workbook_candidates.extract_standard_rows(
+                xlsx_bytes, c, sheets), chart_info, chart_rows, review_reason)
+            if candidate is None:
+                return _no_auto_source(chart_info, chart_rows, why)
+            selected_by, review_reason = "AI自动匹配", None
+        elif len(candidates) > 1 or review_reason:
             options = [_candidate_preview(xlsx_bytes, c, sheets) for c in candidates]
             ranges = [{"sheet": sheet["sheet"], "range": address} for sheet in sheets
                       for address in sheet.get("bar_structure", {}).get("numeric_ranges", [])] if not options else []
@@ -1210,8 +1286,9 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
                                     else "请确认唯一候选区域" if options else "请核对源表区域与提取规则"),
                         "note": review_reason or "多个候选结构，未选定前不生成标准结果。"},
                     "selection_source": None}
-        candidate = candidates[0]
-        selected_by = "AI唯一候选"
+        else:
+            candidate = candidates[0]
+            selected_by = "AI唯一候选"
 
     return _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, review_reason, selected_by)
 
@@ -1225,6 +1302,22 @@ def _complete_workbook(chart_info, chart_rows, xlsx_bytes, candidate, sheets, re
         candidate = {**candidate, "unit": "%"}
     comparison, metric = _compare_rows(chart_rows, standard_rows, candidate,
                                        range_complete, review_reason, selected_by)
+    if candidate.get("mode") == "count_distinct":
+        # The selection rule and the biological population are separate evidence.
+        # A plausible inventory filter cannot certify itself by reproducing bar heights.
+        scope = " ".join(str(chart_info.get(k) or "") for k in ("chart_title", "value_axis_title")).casefold()
+        header = (candidate["headers"].get("filter") or "").casefold()
+        verified = (header in scope if header else
+                    bool(re.search(r"\ball (?:the )?genes\b|全部基因|所有基因", scope)))
+        if not verified:
+            condition = (candidate["headers"]["filter"] + " = " + candidate["filter_equals"]
+                         if header else "整张工作表")
+            note = f"已按「{condition}」分组去重计数。图上标题未明确这项纳入条件，各类计数仅供核对。"
+            metric = {"state": "review", "name": "分类基因计数", "display": "统计范围待证实",
+                      "value": None, "numerator": 0, "denominator": len(standard_rows), "note": note}
+            for row in comparison:
+                if row["comparison_status"] in ("matched", "different"):
+                    row.update(comparison_status="review", comparison_reason=note)
     excel_csv = workbook_candidates.standard_csv(standard_rows)
     return {"status": "ready" if metric["state"] == "complete" else "review", "source_range_complete": range_complete,
             "intermediate_json": _intermediate_json(chart_info, chart_rows, candidate=candidate),

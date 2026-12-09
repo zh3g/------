@@ -458,43 +458,6 @@ async function run(locating = false) {
   }
 }
 
-async function confirmCandidate(candidate) {
-  const controller = startChartRequest()
-  loading.value = true; error.value = ''
-  pendingOperation.value = '读取已选标准表候选'
-  try {
-    await persistHistory()
-    const coordinates = Object.fromEntries(['sheet', 'header_row', 'data_start_row', 'data_end_row', 'category_col', 'series_col', 'value_col', 'value_cols', 'unit', 'reason', 'mode', 'header_rows', 'groups', 'category_aliases', 'series_aliases'].map((key) => [key, candidate[key]]))
-    const selected = selectedChartRegion.value
-    if (!selected || !regionFile.value) {
-      throw new Error('缺少已选择的图表裁剪上下文，请重新生成候选并选择图表区域')
-    }
-    const form = new FormData()
-    form.append('file', regionFile.value)
-    if (source.value) form.append('source', source.value)
-    const sibling_boxes = selected.page.candidates.filter((item) => item.id !== selected.candidate.id).map(({ id, box }) => ({ id, box }))
-    form.append('candidate', JSON.stringify({
-      id: selected.candidate.id,
-      box: selected.candidate.box,
-      page: selected.candidate.page ?? selected.page.page,
-      review_flags: selected.candidate.review_flags || [],
-      review_required: Boolean(selected.candidate.review_required),
-      sibling_boxes,
-    }))
-    form.append('source_candidate', JSON.stringify(coordinates))
-    if (result.value?.chart_snapshot) form.append('chart_snapshot', result.value.chart_snapshot)
-    const response = await postForm('/regions/analyze', form, controller.signal)
-    requireCurrentRequest(controller)
-    result.value = response
-    snapshotPanel()
-    // Manual source choices live only in this panel's history.
-  } catch (e) {
-    if (runController === controller && !disposed) error.value = e.name === 'AbortError' ? '已停止图片核验。' : (e.message || '候选确认失败')
-  } finally {
-    finishChartRequest(controller)
-  }
-}
-
 function selectPanel(candidate, page, mode) {
   clearTimeout(saveOptionsTimer)
   snapshotPanel()
@@ -567,14 +530,15 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
+const barReaderVersion = 4
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
-    readerVersion: 3, imageName: regionFile.value.name, image: await digest(regionFile.value),
+    readerVersion: barReaderVersion, imageName: regionFile.value.name, image: await digest(regionFile.value),
     source: source.value ? await digest(source.value) : null, sourceName: source.value?.name,
     enhancementEnabled: enhancement?.enabled, readerInputHash: enhancement?.output_sha256,
     providerId: providerId.value, model: provider.value?.model, page: page.page,
-    id: candidate.id, box: candidate.box, flags: candidate.review_flags, review: candidate.review_required,
+    id: candidate.id, box: candidate.box, types: candidate.chart_types, flags: candidate.review_flags, review: candidate.review_required,
     siblings: page.candidates.map(c => [c.id, c.box]),
   })
   return digest(new Blob([identity]))
@@ -597,8 +561,10 @@ async function readRegion(candidate, page, parentController, force = false) {
     return
   }
   selectPanel(candidate, page, 'structured')
-  const awaitingSelection = result.value?.status === 'awaiting_selection'
-  if (!force && result.value?.status && !awaitingSelection) { snapshotPanel(); await persistHistory(); return }
+  const awaitingSelection = ['awaiting_selection', 'source_unresolved'].includes(result.value?.status)
+  if (!force && result.value?.readerVersion === barReaderVersion && result.value.status && !awaitingSelection) {
+    snapshotPanel(); await persistHistory(); return
+  }
   const controller = parentController || startChartRequest()
   const signal = controller.signal
   loading.value = true; error.value = ''; regionError.value = ''
@@ -616,7 +582,7 @@ async function readRegion(candidate, page, parentController, force = false) {
         if (signal.aborted) throw e
       }
       requireCurrentRequest(controller)
-      if (cached?.found && cached.result?.status && cached.result.status !== 'awaiting_selection') {
+      if (cached?.found && cached.result?.status && !['awaiting_selection', 'source_unresolved'].includes(cached.result.status)) {
         result.value = cached.result; snapshotPanel(); return
       }
     }
@@ -624,8 +590,10 @@ async function readRegion(candidate, page, parentController, force = false) {
     form.append('file', regionFile.value)
     if (source.value) form.append('source', source.value)
     const sibling_boxes = page.candidates.filter((item) => item.id !== candidate.id).map(({ id, box }) => ({ id, box }))
+    form.append('source_match', 'auto')
     form.append('candidate', JSON.stringify({
       id: candidate.id,
+      chart_types: candidate.chart_types,
       box: candidate.box,
       page: candidate.page ?? page.page,
       review_flags: candidate.review_flags || [],
@@ -634,9 +602,10 @@ async function readRegion(candidate, page, parentController, force = false) {
     }))
     const response = await postForm('/regions/analyze', form, signal)
     requireCurrentRequest(controller)
+    response.readerVersion = barReaderVersion
     result.value = response
     snapshotPanel()
-    if (response.status === 'awaiting_selection') {
+    if (['awaiting_selection', 'source_unresolved'].includes(response.status)) {
       if (force) await updateCachedResult(cacheKey, null, signal)
     } else if (response.status) await updateCachedResult(cacheKey, response, signal)
   } catch (e) {
@@ -654,7 +623,7 @@ function scatterForm() {
   form.append('file', regionFile.value)
   form.append('source', source.value)
   form.append('candidate', JSON.stringify({
-    id: candidate.id, label: candidate.label, box: candidate.box, page: candidate.page ?? page.page,
+    id: candidate.id, label: candidate.label, box: candidate.box, chart_types: candidate.chart_types, page: candidate.page ?? page.page,
     review_flags: candidate.review_flags || [], review_required: Boolean(candidate.review_required),
     sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })),
   }))
@@ -668,7 +637,7 @@ async function readGeneral(candidate, page, force = false) {
   try {
     const form = new FormData()
     form.append('file', regionFile.value)
-    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, chart_types: candidate.chart_types, page: candidate.page ?? page.page,
       sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
     generalResult.value = await postForm('/general/read', form)
   } catch (e) { generalError.value = e.message || '读图失败' }
@@ -684,7 +653,7 @@ async function readPie(candidate, page, force = false) {
   try {
     const form = new FormData()
     form.append('file', regionFile.value)
-    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, page: candidate.page ?? page.page,
+    form.append('candidate', JSON.stringify({ id: candidate.id, box: candidate.box, chart_types: candidate.chart_types, page: candidate.page ?? page.page,
       sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
     generalResult.value = await postForm('/general/pie-read', form)
     pieImageRuleText.value = buildPieImageRuleText(generalResult.value.chart)
@@ -1047,12 +1016,12 @@ function geometryText(position, axis) {
             <strong>AI 推荐结果</strong>
             <button v-if="workbookSelected" type="button" class="recommendation-refresh" :class="{ 'is-loading': recommendationBusy }" :disabled="busy" :aria-label="recommendationBusy ? '正在重新推荐' : '重新推荐'" :title="recommendationBusy ? '正在重新推荐' : '重新推荐'" @click="refreshRecommendations"><AppIcon name="refresh" :size="17" /></button>
             <p v-if="recommendationError" class="err" role="alert">{{ recommendationError }}</p>
-            <p v-if="regionResult.source_recommendation?.panel_id">推荐关联源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
+            <p v-if="regionResult.source_recommendation?.panel_id">整图初筛推荐：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
             <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
             <div v-if="recommendedMatches.length && selectedChartRegion" class="match-list">
-              <p v-if="!selectedMatches.length">当前子图没有找到明确的表格推荐，可以手动选择工作表。</p>
+              <p v-if="!selectedMatches.length">{{ chartType === 'bar' ? '读取当前子图后，AI 将按图中标签自动匹配源表。' : '当前子图没有找到明确的表格推荐。' }}</p>
               <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
-                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · AI 估计区域 {{ match.range }}（请确认边界）</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
+                <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · AI 估计区域 {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
                 <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; lineRules = null; lineResult = null; lineConfirmed = false">选择此表</button>
               </div>
             </div>
@@ -1355,41 +1324,16 @@ function geometryText(position, axis) {
       </section>
 
       <section v-if="result.status === 'awaiting_selection'" class="card">
-        <h2>结构候选 · 请人工选择</h2>
-        <template v-if="!result.candidates?.length">
-          <p>{{ result.review_reason || result.metric?.note || '未生成可确认的源表结构候选' }}</p>
-          <template v-if="result.candidate_ranges?.length">
-            <p>Python 在工作簿中检测到以下数值区间。请核对源表，或使用「通用读图 CSV」手动指定列。</p>
-            <ul><li v-for="entry in result.candidate_ranges" :key="JSON.stringify([entry.sheet, entry.range])">{{ entry.sheet }} · {{ entry.range }}</li></ul>
-          </template>
-          <p v-else>未检测到可用数值区间，请检查源表或改用「通用读图 CSV」。</p>
-        </template>
-        <template v-else>
-          <p class="sub">候选标准值由 Python 原单元格读取，仅用于预览；选择前不生成最终对照结果。</p>
-          <p v-if="result.review_reason" class="sub">结构疑点：{{ result.review_reason }}</p>
-        </template>
-        <article v-for="(item, idx) in result.candidates" :key="idx" class="candidate">
-          <div class="candidate-head">
-          <strong>{{ idx + 1 }}. {{ sourceStructureName(item.candidate) }} · 表头第 {{ item.candidate.header_rows?.join('、') || item.candidate.header_row }} 行</strong>
-            <button class="ghost" :disabled="busy" @click="confirmCandidate(item.candidate)">确认此区域</button>
-          </div>
-          <p v-if="item.candidate.groups">{{ item.candidate.groups.length }} 组重复观测，按各组指定范围聚合。</p>
-          <p v-else>数据行 {{ item.candidate.data_start_row }}–{{ item.candidate.data_end_row }} · 类别 {{ candidateColumn(item.candidate, 'category_col') }}（{{ item.candidate.headers.category }}） · 系列 {{ item.candidate.series_col ? candidateColumn(item.candidate, 'series_col') : (item.candidate.value_cols?.length ? '数值列标题' : '无') }} · 数值 {{ candidateValueColumns(item.candidate) }} · 单位 {{ item.candidate.unit || '未标注' }}</p>
-          <p v-if="item.candidate.reason" class="sub">AI 说明：{{ item.candidate.reason }}</p>
-          <div class="table-wrap">
-            <table><thead><tr><th>类别</th><th>系列</th><th>源值</th><th>来源</th><th>状态</th><th>原因</th></tr></thead>
-              <tbody><tr v-for="(r, ri) in item.preview_rows" :key="ri" :class="r.status"><td>{{ r.category || '—' }}</td><td>{{ r.series || '—' }}</td><td class="mono">{{ fmt(r.numeric_value ?? r.value) }}</td><td class="mono">{{ sourceLocation(r) }}</td><td>{{ statusText(r.status) }}</td><td>{{ r.reason || '—' }}</td></tr></tbody>
-            </table>
-          </div>
-          <small>{{ item.range_note }}；{{ item.range_complete ? '预览范围暂未发现缺失' : '范围中存在待复核单元格' }}</small>
-        </article>
+        <h2>历史结果尚未匹配源表</h2>
+        <p>使用「重新读取柱状图」即可按当前子图自动匹配工作表和区域。</p>
       </section>
 
       <template v-if="result.candidate">
         <section class="card candidate-summary">
           <strong v-if="result.candidate.groups">{{ sourceStructureName(result.candidate) }} · {{ result.candidate.groups.length }} 组重复观测</strong>
           <strong v-else>当前结构：{{ sourceStructureName(result.candidate) }} · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</strong>
-          <span v-if="!result.candidate.groups">表头第 {{ result.candidate.header_row }} 行；类别列 {{ candidateColumn(result.candidate, 'category_col') }}，系列列 {{ result.candidate.series_col ? candidateColumn(result.candidate, 'series_col') : (result.candidate.value_cols?.length ? '数值列标题' : '未单列') }}，数值列 {{ candidateValueColumns(result.candidate) }}；{{ result.selection_source }}</span>
+          <span v-if="result.candidate.mode === 'count_distinct'">{{ result.selection_source }} · 按 {{ result.candidate.headers.category }} 拆分类别，按 {{ result.candidate.headers.value }} 去重计数 · {{ result.candidate.filter_col ? result.candidate.headers.filter + ' = ' + result.candidate.filter_equals : '全部记录' }}</span>
+          <span v-else-if="!result.candidate.groups">表头第 {{ result.candidate.header_row }} 行；类别列 {{ candidateColumn(result.candidate, 'category_col') }}，系列列 {{ result.candidate.series_col ? candidateColumn(result.candidate, 'series_col') : (result.candidate.value_cols?.length ? '数值列标题' : '未单列') }}，数值列 {{ candidateValueColumns(result.candidate) }}；{{ result.selection_source }}</span>
           <span>单位：图 {{ result.chart.image_unit || '未识别' }} / 表 {{ result.candidate.unit || '未标注' }}</span>
         </section>
 
@@ -1420,7 +1364,7 @@ function geometryText(position, axis) {
       </template>
 
       <section class="card" v-else-if="result.chart_rows?.length">
-        <h2>{{ result.status === 'image_only' ? '图读结果（无标准源表；不进行准确率比较）' : '图读结果（尚未确认源表区域）' }}</h2>
+        <h2>{{ result.status === 'image_only' ? '图读结果（无标准源表；不进行准确率比较）' : '图读结果（源表尚未匹配）' }}</h2>
         <div class="table-wrap"><table><thead><tr><th>图表</th><th>类别</th><th>系列</th><th>图读值</th><th>单位</th><th>位置 / 轴刻度</th><th>读取方式</th><th>置信度</th><th>状态</th><th>说明</th></tr></thead>
           <tbody><tr v-for="r in result.chart_rows" :key="r.index"><td>{{ r.chart_id || '—' }}</td><td>{{ r.category || '—' }}</td><td>{{ r.chart_series || r.series || '—' }}</td><td class="mono">{{ fmt(r.chart_value) }}</td><td>{{ r.unit || '—' }}</td><td>{{ geometryText(r.position, r.axis) }}</td><td>{{ readingMethodText(r.value_source) }}</td><td>{{ r.confidence_level || confidenceText(r.confidence) }}</td><td>{{ statusText(r.status) }}</td><td>{{ r.reason || '—' }}</td></tr></tbody>
         </table></div>

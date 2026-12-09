@@ -1,0 +1,153 @@
+"""Image geometry, inventory semantics and automatic source selection are independent."""
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook
+from PIL import Image
+
+from backend import app, chart_upload, cwh_integration, workbook_candidates as wc
+from backend.cwh_reader.enhance import enhance_image
+
+
+DATA = Path(__file__).resolve().parents[2] / "数据集"
+CLASSES = ["Specialized metabolism", "Carbohydrates", "Fatty acids and lipids", "Amino acids",
+           "Cofactors", "Hormones", "Energy metabolism", "Nucleotides", "Inorganic nutrients",
+           "Detoxification", "Redox", "Amines and polyamines", "Intermediate metabolism", "Others"]
+COUNTS = [242, 211, 198, 193, 168, 129, 128, 110, 55, 46, 37, 33, 31, 34]
+
+
+def inventory_rule(labels, sheet="Table S5"):
+    return dict(mode="count_distinct", sheet=sheet, header_row=2, category_col="C", id_col="A",
+                filter_col="D", filter_equals="Y", categories=labels, reason="实验验证基因分类")
+
+
+def chart_points(labels, values):
+    return [dict(category=c, series="单系列", unit="genes", image_unit="genes", chart_value=v,
+                 status="recognized", chart_type="bar", value_source="printed")
+            for c, v in zip(labels, values)]
+
+
+def test_auto_inventory_requires_independent_scope_and_preserves_source_rows(monkeypatch):
+    book = Workbook()
+    ws = book.active
+    ws.title = "Table S5"
+    ws.append(["Inventory"])
+    ws.append(["Gene", "EC number", "Class", "With experimental evidence"])
+    for row in [("a", 72591, "Redox, Hormones", "Y"), ("a", 72591, "Redox", "Y"),
+                ("b", 57111, "Redox", "Y"), ("c", 31723, "Hormones", "N")]:
+        ws.append(row)
+    out = BytesIO()
+    book.save(out)
+    blob = out.getvalue()
+    labels = ["Redox", "Hormones"]
+    points = chart_points(labels, [2, 1])
+    chart = dict(chart_title="Metabolism", image_unit="genes", chart_types=["bar"],
+                 chart_legend_series=[], value_axis_title="Number of genes")
+    monkeypatch.setattr(wc.providers, "get_config", lambda _: {"id": "codex-session"})
+    monkeypatch.setattr(wc.providers, "get_api_key", lambda _: "")
+
+    def proposal(_provider, _key, messages):
+        prompt = messages[-1]["content"]
+        assert "count_distinct" in prompt and "With experimental evidence" in prompt
+        assert "72591" not in prompt and "57111" not in prompt and "31723" not in prompt
+        return {"candidates": [inventory_rule(labels)], "review_reason": None}
+
+    monkeypatch.setattr(wc, "_request_structure", proposal)
+    def select():
+        return chart_upload._analyze_workbook(chart, points, blob, None, None, None, True)
+
+    result = select()
+    assert result["selection_source"] == "AI自动匹配"
+    assert [r["value"] for r in result["standard_rows"]] == [2, 1]
+    assert [r["source_rows"] for r in result["standard_rows"]] == [[3, 5], [3]]
+    assert result["metric"]["value"] is None and "统计范围" in result["metric"]["display"]
+    chart["chart_title"] = "Genes with experimental evidence"
+    assert select()["metric"]["display"].startswith("2/2")
+    assert chart_upload._normalized_chart_unit("", "Number of genes") == "genes"
+
+    rules = [dict(sheet=name, unit="genes", headers={"value": header})
+             for name, header in (("wrong", "EC number"), ("one", "Count"), ("two", "Count"))]
+    rows = result["standard_rows"]
+    def extract(rule):
+        return rule, [dict(r, value=100 if rule["sheet"] == "two" else r["value"]) for r in rows], True
+    assert chart_upload._auto_source_rule(rules[:2], extract, chart, points, None)[0] == rules[1]
+    assert chart_upload._auto_source_rule(rules, extract, chart, points, None)[0] is None
+
+
+def local_sample(path):
+    if not path.is_file():
+        pytest.skip(f"Local publication sample unavailable: {path.name}")
+    return path
+
+
+@pytest.mark.parametrize("enhanced", [False, True])
+@pytest.mark.parametrize("gene_panel", [True, False], ids=["617125-B", "642752-E"])
+def test_real_panel_from_crop_through_csv(monkeypatch, tmp_path, gene_panel, enhanced):
+    if gene_panel:
+        code, raw = "617125", (16, 443, 803, 1072)
+        siblings = [(0, 0, 650, 421), (689, 0, 1150, 990), (0, 975, 812, 1599)]
+        xs = [.2 + i*.05 for i in range(14)]
+        ys = [.029,.077,.104,.107,.149,.3,.3,.35,.7,.75,.78,.79,.79,.78]
+        ticks, ratios = [0,50,100,150,200], [.85,.725,.6,.475,.35]
+        labels, title, unit = CLASSES, "Number of genes", ""
+    else:
+        code, raw = "642752", (1151, 0, 1596, 366)
+        siblings = [(880, 0, 1220, 380), (1200, 470, 1599, 866)]
+        xs, ys = [.4,.555,.708,.86], [.61,.61,.39,.54]
+        ticks, ratios = [1.5,1,.5,0,-.5], [.16,.30,.44,.59,.73]
+        labels, title, unit = ["+/+ sham", "-/- sham", "+/+ I/R", "-/- I/R"], "Troponin-1", "ng/mL"
+    monkeypatch.setattr(app, "_source_image_ocr_boxes", lambda _: [])
+    with Image.open(local_sample(DATA / "figures" / f"{code}v2_fig1.png")) as image:
+        def normalized(box):
+            return [p / size for p, size in zip(box, image.size * 2)]
+        crop, geometry = app._boundary_aware_crop(image, normalized(raw),
+            [dict(id=str(i), box=normalized(b)) for i, b in enumerate(siblings)], "target", ["bar"])
+    left, _, right, bottom = geometry["crop_pixel_box"]
+    if gene_panel:
+        assert 628 < right < 700 and 930 < bottom < 975
+    else:
+        assert 1205 < left < 1230 and bottom >= 427
+    path = tmp_path / "crop.png"
+    crop.save(path)
+    if enhanced:
+        path = Path(enhance_image(path, tmp_path / "enhanced")["enhanced_path"])
+    points = [dict(category=c, series="", value_source="axis_position", confidence="high",
+                   review_status="ok", position_x_ratio=x, position_y_ratio=y)
+              for c, x, y in zip(labels, xs, ys)]
+    observation = dict(chart_type="bar", points=points, y_unit=unit, y_label=title,
+                       y_axis=dict(scale="linear", ticks=[dict(value=v, y_ratio=r) for v,r in zip(ticks, ratios)]))
+    data = path.read_bytes()
+    rows, readings, observation = cwh_integration.read_observation(data, "target", observation)
+    info, rows = chart_upload._package_chart_readings(data, "target", rows, readings, observation)
+    cv = observation["cv_refinement"]
+    assert cv["ticks_refined"] == 5
+    if gene_panel:
+        assert cv["points_refined"] == 14 and all(r["status"] == "recognized" for r in rows)
+        assert [r["chart_value"] for r in rows] == pytest.approx(COUNTS, abs=2)
+        assert info["image_unit"] == "genes"
+    else:
+        assert cv["points_refined"] == 3 and observation["y_axis"]["baseline_value"] == 0
+        assert rows[1]["chart_value"] is None and rows[1]["status"] == "review"
+        assert [rows[i]["chart_value"] for i in (0, 2, 3)] == pytest.approx([.0617,.7063,.2429], abs=.015)
+        blob = local_sample(DATA / "source" / "642752_file02.xlsx").read_bytes()
+        sheets = wc.inspect_workbook(blob, chart_labels=labels, bar_labels=set(labels))
+        rule = dict(sheet="Sheet1", header_row=1, data_start_row=14, data_end_row=17,
+                    category_col="C", value_col="D", unit=unit, reason="Troponin-1",
+                    category_aliases={label: "Troponin-1 SCoR2" + label for label in labels})
+        rule = wc.validate_candidate(rule, sheets, blob=blob)
+        extract = lambda item: wc.extract_standard_rows(blob, item, sheets)
+        assert chart_upload._auto_source_rule([rule], extract, info, rows, None)[0] == rule
+        result = chart_upload._complete_workbook(info, rows, blob, rule, sheets, None, "AI自动匹配")
+        assert [r["source_cell"] for r in result["comparison"]] == ["D14", "D15", "D16", "D17"]
+        assert [r["chart_category"] for r in result["comparison"]] == labels
+        assert result["comparison"][1]["comparison_status"] == "review"
+
+
+def test_real_inventory_count_matches_audited_records():
+    blob = local_sample(DATA / "source" / "617125_file31.xlsx").read_bytes()
+    sheets = wc.inspect_workbook(blob, chart_labels=CLASSES, bar_labels=set(CLASSES))
+    assert "count_distinct" in wc._prompt(sheets, CLASSES, "", value_axis_title="Number of genes")
+    _, rows, complete = wc.extract_standard_rows(blob, inventory_rule(CLASSES), sheets)
+    assert complete and [r["value"] for r in rows] == COUNTS
+    assert all(len(set(r["source_rows"])) == r["value"] for r in rows)

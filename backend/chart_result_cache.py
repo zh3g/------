@@ -31,8 +31,8 @@ def cache(key):
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not isinstance(body.get('result'), dict):
         return jsonify(error='无效结果'), 400
-    if body['result'].get('status') == 'awaiting_selection':
-        return jsonify(error='待选结果不能写入缓存'), 400
+    if body['result'].get('status') in ('awaiting_selection', 'source_unresolved'):
+        return jsonify(error='源表未匹配的结果不能写入缓存'), 400
     payload = json.dumps(body['result'], ensure_ascii=False, separators=(',', ':'))
     if len(payload.encode('utf-8')) > MAX_PAYLOAD_BYTES:
         return jsonify(error='结果超过缓存大小上限'), 413

@@ -11,7 +11,6 @@ const page = { page: 1, candidates: [candidate] }
 const json = body => Response.json(body)
 const imageFile = name => new File(['pixels'], name, { type: 'image/png' })
 const ready = { status: 'ready', marker: 'auto' }
-const pending = { status: 'awaiting_selection', chart_snapshot: 'snapshot' }
 
 function detection(types) {
   return { kind: 'image', detection_method: 'vlm', is_composite: false,
@@ -55,12 +54,16 @@ function panel(t, fetch) {
   return { state, history }
 }
 
-test('manual source confirmation is isolated and forced pending responses invalidate the automatic key', async t => {
+test('automatic source matching requests do not cache unresolved results', async t => {
   const requests = []
-  const analyses = [pending, { ...ready, marker: 'manual' }, pending]
+  const analyses = [ready, { status: 'source_unresolved' }]
   const { state } = panel(t, async (url, options) => {
     requests.push({ url, method: options?.method || 'GET', signal: options?.signal })
-    if (url.endsWith('/regions/analyze')) return json(analyses.shift())
+    if (url.endsWith('/regions/analyze')) {
+      assert.equal(options.body.get('source_match'), 'auto')
+      assert.equal(options.body.has('source_candidate'), false)
+      return json(analyses.shift())
+    }
     return json({ found: false })
   })
   const key = await state.resultCacheKey(candidate, page)
@@ -69,11 +72,10 @@ test('manual source confirmation is isolated and forced pending responses invali
   state.regionFile.value = imageFile('renamed.png')
   assert.notEqual(await state.resultCacheKey(candidate, page), key)
   await state.readRegion(candidate, page)
-  await state.confirmCandidate({ sheet: 'Manual' })
-  assert.equal(state.result.value.marker, 'manual')
+  assert.equal(state.result.value.marker, 'auto')
   await state.readRegion(candidate, page, undefined, true)
-  assert.equal(state.result.value.status, 'awaiting_selection')
-  assert.deepEqual(requests.map(r => r.method), ['GET', 'POST', 'POST', 'POST', 'DELETE'])
+  assert.equal(state.result.value.status, 'source_unresolved')
+  assert.deepEqual(requests.map(r => r.method), ['GET', 'POST', 'PUT', 'POST', 'DELETE'])
   assert.equal(requests[0].url, requests.at(-1).url)
   assert.ok(requests.every(r => r.signal instanceof AbortSignal))
 })
