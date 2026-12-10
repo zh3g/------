@@ -60,8 +60,9 @@ export function barEvidenceImages(data) {
     sources: [barEvidenceUrl(crop?.crop_path, 'original'), data.crop_preview_data_url || data.preview_data_url].filter(Boolean),
   }
   const enhanced = {
-    kind: 'enhanced', label: '增强图', size: enhancement.output_size,
-    sources: [barEvidenceUrl(enhancement.output_path, 'enhanced'), data.reader_image_data_url, data.enhanced_preview_data_url].filter(Boolean),
+    kind: 'enhanced', label: '识别输入图', size: enhancement.output_size,
+    // JPEG thumbnails are for browsing; only the saved reader PNG or its inline copy belongs here.
+    sources: [barEvidenceUrl(enhancement.reader_input_path || enhancement.output_path, 'enhanced'), data.reader_image_data_url].filter(Boolean),
   }
   if (enhancement.reader_input === 'original' || (enhancement.status && enhancement.status !== 'enhanced')) {
     return original.sources.length ? [original] : []

@@ -71,7 +71,7 @@ test('count rows show the exact contributing addresses and measured agreement', 
 test('numbered bar markers link to the same evidence row after filtering and reset with the panel', async t => {
   const { state } = panel(t)
   state.result.value = {
-    metric: { display: '1/3' }, crop_preview_data_url: 'crop', enhanced_preview_data_url: 'enhanced',
+    metric: { display: '1/3' }, crop_preview_data_url: 'crop', reader_image_data_url: 'enhanced',
     enhancement: { reader_input: 'enhanced' },
     comparison: [
       { comparison_status: 'matched', chart_value: 0, chart_position: { x: 0, y: 1 } },
@@ -127,7 +127,7 @@ test('bar results render the score and evidence before source details for compar
     metric: { name: '一致率', display: '1/1', note: '一个来源点' },
     comparison: [{ category: 'SCoR2+/+', chart_value: 0, value: 0, relative_error: 0,
       comparison_status: 'matched', chart_position: { x: 0.5, y: 0.75 }, source_sheet: 'Sheet1', source_cell: 'D14' }],
-    crop_preview_data_url: 'crop', enhanced_preview_data_url: 'enhanced', enhancement: { reader_input: 'enhanced' },
+    crop_preview_data_url: 'crop', reader_image_data_url: 'enhanced', enhancement: { reader_input: 'enhanced' },
     standard_csv: 'source values', chart_csv: 'image values',
   })
   const order = ['1/1', '柱顶定位', '逐柱对照', 'Sheet1!D14', '读图与源表规则 JSON']
@@ -142,13 +142,8 @@ test('bar results render the score and evidence before source details for compar
   assert.ok(originalLayer && enhancedLayer)
   assert.doesNotMatch(originalLayer, /bar-wipe-enhanced/)
   assert.match(enhancedLayer, /bar-wipe-enhanced/)
-  assert.doesNotMatch(originalLayer, /chart-ink-preview/)
-  assert.match(enhancedLayer, /chart-ink-preview/)
-  state.barDisplayClarity.value = false
-  const exact = await markup(state.result.value)
-  assert.doesNotMatch(exact.match(/<img\b[^>]*src="enhanced"[^>]*>/)[0], /chart-ink-preview/)
-  assert.match(exact, /本次读图输入/)
-  assert.deepEqual(exact.match(/<button\b[^>]*class="bar-mark[^>]*>/g), html.match(/<button\b[^>]*class="bar-mark[^>]*>/g))
+  assert.doesNotMatch(html, /chart-ink-preview|清晰显示/)
+  assert.match(enhancedLayer, /识别输入图/)
   assert.match(html, /--bar-split:\s*50%/)
   assert.match(html, /role="separator"/)
   assert.match(html, /aria-valuemin="0"/)
@@ -356,7 +351,7 @@ test('the wipe clips the full-size enhanced image and cannot resize the canvas d
   assert.doesNotMatch(css, /(?:width|height|aspect-ratio|grid-template-columns)\s*:[^;}]*var\(--bar-split\)/)
 })
 
-test('bar image panes use scoped lossless files with per-image historical preview fallback', t => {
+test('bar image panes use lossless reader inputs and reserve preview fallback for the original', t => {
   const { state } = panel(t)
   const folder = ['a'.repeat(24), 'b'.repeat(16), 'c'.repeat(24)].join('/')
   const saved = 'chart_region_crops/' + folder + '/'
@@ -365,13 +360,13 @@ test('bar image panes use scoped lossless files with per-image historical previe
   const result = {
     provenance: { crop_artifact: { crop_path: saved + 'crop.png', crop_sha256: 'same' } },
     enhancement: { status: 'enhanced', reader_input: 'enhanced', output_path: saved + enhancedName, source_crop_sha256: 'same' },
-    crop_preview_data_url: 'originalJPEG', enhanced_preview_data_url: 'enhancedJPEG',
+    crop_preview_data_url: 'originalJPEG', enhanced_preview_data_url: 'enhancedJPEG', reader_image_data_url: 'readerPNG',
   }
   const sources = () => Array.from(state.barImagePanels.value, pane => [pane.kind, pane.src])
   state.result.value = result
   assert.deepEqual(sources(), [['original', route + 'crop.png'], ['enhanced', route + enhancedName]])
   state.barImageFailed(state.barImagePanels.value[1])
-  assert.deepEqual(sources(), [['original', route + 'crop.png'], ['enhanced', 'enhancedJPEG']])
+  assert.deepEqual(sources(), [['original', route + 'crop.png'], ['enhanced', 'readerPNG']])
   state.barImageFailed(state.barImagePanels.value[1])
   assert.deepEqual(sources(), [['original', route + 'crop.png']])
   state.barImageFailed(state.barImagePanels.value[0])
@@ -388,7 +383,7 @@ test('bar image panes use scoped lossless files with per-image historical previe
 
 test('bar wipe divider moves on the full canvas, supports both endpoints and resets for a new original', async t => {
   const { state } = panel(t)
-  state.result.value = { crop_preview_data_url: 'crop-A', enhanced_preview_data_url: 'enhanced-A' }
+  state.result.value = { crop_preview_data_url: 'crop-A', reader_image_data_url: 'enhanced-A' }
   await nextTick()
   state.barImageGrid.value = { getBoundingClientRect: () => ({ left: 100, width: 1000 }) }
   const captures = new Set()
@@ -439,7 +434,7 @@ test('bar wipe divider moves on the full canvas, supports both endpoints and res
   state.moveBarSplit({ ...touch, clientX: 323 })
   assert.equal(state.barSplit.value, 22)
   state.endBarSplit(touch)
-  state.result.value = { crop_preview_data_url: 'crop-B', enhanced_preview_data_url: 'enhanced-B' }
+  state.result.value = { crop_preview_data_url: 'crop-B', reader_image_data_url: 'enhanced-B' }
   await nextTick()
   assert.equal(state.barSplit.value, 50)
 })

@@ -164,7 +164,6 @@ const barTable = ref(null)
 const barDetail = ref(null)
 const barIssuesOnly = ref(false)
 const showBarMarks = ref(true)
-const barDisplayClarity = ref(true)
 const barSourceInput = ref(null)
 const barOriginalInput = ref(null)
 const barSourceError = ref('')
@@ -1651,16 +1650,13 @@ function geometryText(position, axis) {
               :style="{ '--bar-aspect': barImagePanels[0].aspect }">
               <div class="bar-wipe-labels">
                 <span v-for="pane in barImagePanels" :key="pane.kind">{{ pane.label }}
-                  <label v-if="pane.kind === 'enhanced'" title="仅加深显示细节。关闭可查看未经显示处理的增强图。">
-                    <input v-model="barDisplayClarity" type="checkbox" aria-label="增强图清晰显示" /> 清晰显示
-                  </label>
-                  <small v-if="result.enhancement?.reader_input === pane.kind && (pane.kind !== 'enhanced' || !barDisplayClarity)">本次读图输入</small>
+                  <small v-if="pane.kind === 'original' && result.enhancement?.reader_input === 'original' && pane.src.startsWith('/api/chart-upload/bar-image/')">本次读图输入</small>
                 </span>
               </div>
               <div ref="barImageGrid" :id="'bar-wipe-' + historyId" class="bar-canvas bar-wipe-canvas"
                 :style="{ '--bar-split': barSplit + '%' }">
                 <img v-for="(pane, index) in barImagePanels" :key="pane.kind + ':' + pane.src" :src="pane.src" :data-image-kind="pane.kind"
-                  :class="{ 'bar-wipe-enhanced': index === 1, 'chart-ink-preview': pane.kind === 'enhanced' && barDisplayClarity }" :alt="pane.kind === 'original' ? '子图原始裁剪图' : '子图增强图'"
+                  :class="{ 'bar-wipe-enhanced': index === 1 }" :alt="pane.kind === 'original' ? '子图原始裁剪图' : '识别输入图'"
                   draggable="false" @error="barImageFailed(pane)" @load="barImageLoaded(pane, $event.target)" />
                 <button v-for="entry in (showBarMarks ? barMarks : [])" :key="entry.number" type="button"
                   class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue, 'category-only': entry.categoryOnly }"
