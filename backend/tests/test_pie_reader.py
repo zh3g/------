@@ -1,7 +1,12 @@
 """Unit tests for pie chart payload validation (image geometry and slices)."""
+import io
+import json
+
 import pytest
+from PIL import Image
 
 from backend.general_chart_reader import _validate_pie_payload
+from backend.vlm_chart_reader import VLMChartReaderError
 
 WIDTH, HEIGHT = 200, 200
 
@@ -115,3 +120,89 @@ def test_empty_slices_rejected():
     payload["slices"] = []
     with pytest.raises(ValueError):
         _validate_pie_payload(payload, WIDTH, HEIGHT, "c")
+
+
+# --- read_pie_chart 自动重试 ---
+
+def _png_bytes():
+    image = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(image, format="PNG")
+    return image.getvalue()
+
+
+def _chat_payload():
+    return {
+        "chart_title": "测试",
+        "value_name": "占比",
+        "value_unit": "%",
+        "geometry": {
+            "center": {"x": 50, "y": 50},
+            "radius": 40,
+            "start_angle": 0,
+            "direction": "clockwise",
+            "angle_convention": "12点钟为0度，顺时针",
+        },
+        "slices": [
+            {"label": "NA1", "printed_value": 25.0,
+             "label_position": {"x": 50, "y": 20},
+             "start_angle": 0, "end_angle": 90, "confidence": 0.9},
+            {"label": "NA2", "printed_value": 75.0,
+             "label_position": {"x": 50, "y": 80},
+             "start_angle": 90, "end_angle": 360, "confidence": None},
+        ],
+    }
+
+
+def _patch_provider(monkeypatch):
+    from backend import general_chart_reader
+    monkeypatch.setattr(general_chart_reader.providers, "get_config", lambda _: {"id": "ecloud"})
+    monkeypatch.setattr(general_chart_reader.providers, "get_api_key", lambda _: "test-key")
+    return general_chart_reader
+
+
+def test_read_pie_retries_until_valid(monkeypatch):
+    reader = _patch_provider(monkeypatch)
+    calls = {"n": 0}
+
+    def fake_chat(provider, key, messages, **kwargs):
+        calls["n"] += 1
+        payload = _chat_payload()
+        if calls["n"] < 3:  # 前两次第二个扇区缺标签
+            payload["slices"][1]["label"] = ""
+        return {"ok": True, "content": json.dumps(payload)}
+
+    monkeypatch.setattr(reader.ai, "chat", fake_chat)
+    chart = reader.read_pie_chart(_png_bytes(), chart_id="panel-B")
+    assert calls["n"] == 3
+    assert len(chart["points"]) == 2
+    assert chart["points"][1]["category"] == "NA2"
+
+
+def test_read_pie_hard_error_not_retried(monkeypatch):
+    reader = _patch_provider(monkeypatch)
+    calls = {"n": 0}
+
+    def fake_chat(provider, key, messages, **kwargs):
+        calls["n"] += 1
+        return {"ok": False, "error": "500 boom"}
+
+    monkeypatch.setattr(reader.ai, "chat", fake_chat)
+    with pytest.raises(VLMChartReaderError):
+        reader.read_pie_chart(_png_bytes(), chart_id="panel-B")
+    assert calls["n"] == 1
+
+
+def test_read_pie_exhausts_retries_raises(monkeypatch):
+    reader = _patch_provider(monkeypatch)
+    calls = {"n": 0}
+
+    def fake_chat(provider, key, messages, **kwargs):
+        calls["n"] += 1
+        payload = _chat_payload()
+        payload["slices"][1]["label"] = ""
+        return {"ok": True, "content": json.dumps(payload)}
+
+    monkeypatch.setattr(reader.ai, "chat", fake_chat)
+    with pytest.raises(VLMChartReaderError):
+        reader.read_pie_chart(_png_bytes(), chart_id="panel-B")
+    assert calls["n"] == 3

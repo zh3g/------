@@ -1,0 +1,28 @@
+{
+  "说明": "AI 根据图片和源表结构提出的提取位置；具体数值由 Python 从 Excel 原单元格读取后聚合。",
+  "charts": [
+    {
+      "panel": "A",
+      "chart_type": "pie",
+      "sheet": "Table S5",
+      "header_row": 2,
+      "gene_column": "A",
+      "pathway_column": "B",
+      "evidence_column": "D",
+      "evidence_required": true,
+      "pathway_separator": ",",
+      "category_name": "每通路基因数",
+      "value_name": "占比",
+      "value_unit": "%",
+      "聚合方式": "按通路分组统计有实验证据的基因数，再按每通路基因数分桶",
+      "buckets": [
+        {"label": "1 gene", "min": 1, "max": 1},
+        {"label": "2 genes", "min": 2, "max": 2},
+        {"label": "3 genes", "min": 3, "max": 3},
+        {"label": "4 genes", "min": 4, "max": 4},
+        {"label": "5 genes", "min": 5, "max": 5},
+        {"label": "≥6 genes", "min": 6, "max": null}
+      ]
+    }
+  ]
+}

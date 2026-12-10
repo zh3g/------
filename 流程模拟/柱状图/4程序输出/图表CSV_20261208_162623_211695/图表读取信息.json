@@ -1,0 +1,593 @@
+{
+  "panel_label": "B",
+  "chart_id": "p1-panel-2",
+  "chart_type": "grouped_bar",
+  "image": "1用户输入/642752v2_fig1.png",
+  "crop_file": "2程序输出/裁剪子图_B.png",
+  "enhanced_file": "4程序输出/图表CSV_20261208_162623_211695/增强子图_B.png",
+  "preview_file": "4程序输出/检测预览.png",
+  "rule": "4程序输出/AI给Python的读取规则.json",
+  "crop_pixel_box": [
+    344,
+    0,
+    687,
+    464
+  ],
+  "crop_size": [
+    343,
+    464
+  ],
+  "enhanced_size": [
+    686,
+    928
+  ],
+  "enhancement_steps": [],
+  "value_per_px": 0.21436225753570795,
+  "cv_refinement": {
+    "applied": true,
+    "image_size": {
+      "width": 686,
+      "height": 928
+    },
+    "axes": {
+      "": {
+        "ok": true,
+        "y_baseline": 634,
+        "x_spine": 174,
+        "y_top_spine": 163,
+        "y_bot_spine": 636,
+        "x_plot_span": [
+          156,
+          644
+        ],
+        "tick_ys": [
+          167.5,
+          261.0,
+          354.5,
+          448.0,
+          541.5,
+          634.0
+        ],
+        "x_tick_xs": [
+          255.0,
+          405.0,
+          417.0,
+          567.5,
+          579.0
+        ]
+      }
+    },
+    "y_baseline_px": 634,
+    "x_spine_px": 174,
+    "detected_ticks_count": 6,
+    "ticks_refined": 6,
+    "points_refined": 3,
+    "points_skipped": 3
+  },
+  "refined_observation": {
+    "panel_id": "p1-panel-2",
+    "panel_label": "B",
+    "chart_type": "grouped_bar",
+    "title": "",
+    "x_label": "",
+    "y_label": "Percentage",
+    "y_unit": "%",
+    "categories": [
+      "AON/LV",
+      "AON/AAR",
+      "AAR/LV"
+    ],
+    "series": [
+      "SCoR2+/+",
+      "SCoR2-/-"
+    ],
+    "legend": [
+      {
+        "series": "SCoR2+/+",
+        "color_or_marker": "黑色圆点"
+      },
+      {
+        "series": "SCoR2-/-",
+        "color_or_marker": "品红色方块"
+      }
+    ],
+    "x_axis": {
+      "scale": "categorical",
+      "ticks": []
+    },
+    "y_axis": {
+      "scale": "linear",
+      "baseline_value": 0,
+      "ticks": [
+        {
+          "value": 100,
+          "y_ratio": 0.1804957,
+          "vlm_y_ratio": 0.1794
+        },
+        {
+          "value": 80,
+          "y_ratio": 0.28125,
+          "vlm_y_ratio": 0.2805
+        },
+        {
+          "value": 60,
+          "y_ratio": 0.3820043,
+          "vlm_y_ratio": 0.3815
+        },
+        {
+          "value": 40,
+          "y_ratio": 0.4827586,
+          "vlm_y_ratio": 0.4828
+        },
+        {
+          "value": 20,
+          "y_ratio": 0.5835129,
+          "vlm_y_ratio": 0.5836
+        },
+        {
+          "value": 0,
+          "y_ratio": 0.6831897,
+          "vlm_y_ratio": 0.6843
+        }
+      ]
+    },
+    "y_axes": {},
+    "points": [
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/LV",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.3185,
+        "position_y_ratio": 0.5808,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": "",
+        "vlm_position_y_ratio": 0.5808
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/LV",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.4074,
+        "position_y_ratio": 0.6526,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "短柱顶边与部分方块重叠",
+        "vlm_position_y_ratio": 0.6526
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/AAR",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.5547,
+        "position_y_ratio": 0.4348685,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": "CV 精修柱顶比例 0.4382->0.4349",
+        "vlm_position_y_ratio": 0.438,
+        "cv_position_y_ratio": 0.4348685
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AON/AAR",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.6436,
+        "position_y_ratio": 0.6088,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "由柱顶两侧定位",
+        "vlm_position_y_ratio": 0.6088
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AAR/LV",
+        "series": "SCoR2+/+",
+        "position_x_ratio": 0.7908,
+        "position_y_ratio": 0.4594234,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "high",
+        "review_status": "ok",
+        "note": "CV 精修柱顶比例 0.4661->0.4594",
+        "vlm_position_y_ratio": 0.4661,
+        "cv_position_y_ratio": 0.4594234
+      },
+      {
+        "panel_id": "p1-panel-2",
+        "axis_id": "",
+        "category": "AAR/LV",
+        "series": "SCoR2-/-",
+        "position_x_ratio": 0.8797,
+        "position_y_ratio": 0.4581281,
+        "printed_value": null,
+        "value_source": "axis_position",
+        "confidence": "medium",
+        "review_status": "ok",
+        "note": "由可见横边定位; CV 精修柱顶比例 0.4646->0.4581",
+        "vlm_position_y_ratio": 0.4645,
+        "cv_position_y_ratio": 0.4581281
+      }
+    ],
+    "cv_refinement": {
+      "applied": true,
+      "image_size": {
+        "width": 686,
+        "height": 928
+      },
+      "axes": {
+        "": {
+          "ok": true,
+          "y_baseline": 634,
+          "x_spine": 174,
+          "y_top_spine": 163,
+          "y_bot_spine": 636,
+          "x_plot_span": [
+            156,
+            644
+          ],
+          "tick_ys": [
+            167.5,
+            261.0,
+            354.5,
+            448.0,
+            541.5,
+            634.0
+          ],
+          "x_tick_xs": [
+            255.0,
+            405.0,
+            417.0,
+            567.5,
+            579.0
+          ]
+        }
+      },
+      "y_baseline_px": 634,
+      "x_spine_px": 174,
+      "detected_ticks_count": 6,
+      "ticks_refined": 6,
+      "points_refined": 3,
+      "points_skipped": 3
+    }
+  },
+  "chart_rows": [
+    {
+      "index": 0,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AON/LV",
+      "series": "SCoR2+/+",
+      "model_series": "SCoR2+/+",
+      "chart_value": 20.4578288608987,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.3185,
+        "y": 0.5808
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": ""
+    },
+    {
+      "index": 1,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AON/LV",
+      "series": "SCoR2-/-",
+      "model_series": "SCoR2-/-",
+      "chart_value": 6.18357224537729,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.4074,
+        "y": 0.6526
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": "短柱顶边与部分方块重叠"
+    },
+    {
+      "index": 2,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AON/AAR",
+      "series": "SCoR2+/+",
+      "model_series": "SCoR2+/+",
+      "chart_value": 49.4698578203412,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.5547,
+        "y": 0.4348685
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": "CV 精修柱顶比例 0.4382->0.4349"
+    },
+    {
+      "index": 3,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AON/AAR",
+      "series": "SCoR2-/-",
+      "model_series": "SCoR2-/-",
+      "chart_value": 14.8912663924503,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.6436,
+        "y": 0.6088
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": "由柱顶两侧定位"
+    },
+    {
+      "index": 4,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AAR/LV",
+      "series": "SCoR2+/+",
+      "model_series": "SCoR2+/+",
+      "chart_value": 44.5882012218946,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.7908,
+        "y": 0.4594234
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": "CV 精修柱顶比例 0.4661->0.4594"
+    },
+    {
+      "index": 5,
+      "chart_id": "p1-panel-2",
+      "chart_title": "未知",
+      "chart_type": "bar",
+      "value_axis_title": "Percentage",
+      "category": "AAR/LV",
+      "series": "SCoR2-/-",
+      "model_series": "SCoR2-/-",
+      "chart_value": 44.845714377801,
+      "value_source": "estimated",
+      "unit": "%",
+      "image_unit": "%",
+      "position": {
+        "x": 0.8797,
+        "y": 0.4581281
+      },
+      "axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6831897
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "baseline_value": 0.0
+      },
+      "confidence": null,
+      "status": "recognized",
+      "reason": "由可见横边定位; CV 精修柱顶比例 0.4646->0.4581"
+    }
+  ],
+  "说明": "只依据原图、裁剪增强图与纯看图规则提取，经 OpenCV 刻度与柱顶精修后按线性纵轴换算；全过程不接触 Excel 源表数据。"
+}

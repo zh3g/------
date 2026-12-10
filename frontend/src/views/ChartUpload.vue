@@ -460,17 +460,35 @@ async function refreshRecommendations() {
   }
 }
 
+const POST_TIMEOUT_MS = 200000  // 略大于后端 AI 调用 180s 上限，防止请求无限挂起
+
 async function postForm(path, form, signal) {
   if (providerId.value) form.set('provider_id', providerId.value)
-  const res = await fetch(API + path, { method: 'POST', body: form, signal })
-  const isJson = /\bjson\b/i.test(res.headers.get('content-type') || '')
-  if (!isJson) throw new Error(`服务返回非 JSON 响应（HTTP ${res.status}）`)
-  let body
-  try { body = await res.json() } catch { throw new Error(`服务返回无效 JSON（HTTP ${res.status}）`) }
-  if (body === null || typeof body !== 'object') throw new Error(`服务响应缺少结果（HTTP ${res.status}）`)
-  if (!res.ok) throw new Error(body?.error || `分析失败（HTTP ${res.status}）`)
-  if (disposed) throw new DOMException('已离开核验页面', 'AbortError')
-  return body
+  let timeoutController = null
+  let timer = null
+  if (!signal) {
+    timeoutController = new AbortController()
+    signal = timeoutController.signal
+    timer = setTimeout(() => timeoutController.abort(), POST_TIMEOUT_MS)
+  }
+  try {
+    const res = await fetch(API + path, { method: 'POST', body: form, signal })
+    const isJson = /\bjson\b/i.test(res.headers.get('content-type') || '')
+    if (!isJson) throw new Error(`服务返回非 JSON 响应（HTTP ${res.status}）`)
+    let body
+    try { body = await res.json() } catch { throw new Error(`服务返回无效 JSON（HTTP ${res.status}）`) }
+    if (body === null || typeof body !== 'object') throw new Error(`服务响应缺少结果（HTTP ${res.status}）`)
+    if (!res.ok) throw new Error(body?.error || `分析失败（HTTP ${res.status}）`)
+    if (disposed) throw new DOMException('已离开核验页面', 'AbortError')
+    return body
+  } catch (e) {
+    if (timeoutController && signal.aborted) {
+      throw new Error('请求超时（超过 200 秒未响应），请重试')
+    }
+    throw e
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 async function run(locating = false) {

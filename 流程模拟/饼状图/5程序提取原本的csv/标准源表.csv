@@ -1,0 +1,7 @@
+﻿子图,图表类型,类别,数值名称,数值,单位,计数,来源,来源工作表,参与聚合通路数
+A,pie,1 gene,占比,25.04,%,159,Excel 原单元格聚合,Table S5,635
+A,pie,2 genes,占比,19.69,%,125,Excel 原单元格聚合,Table S5,635
+A,pie,3 genes,占比,11.65,%,74,Excel 原单元格聚合,Table S5,635
+A,pie,4 genes,占比,11.02,%,70,Excel 原单元格聚合,Table S5,635
+A,pie,5 genes,占比,8.03,%,51,Excel 原单元格聚合,Table S5,635
+A,pie,≥6 genes,占比,24.57,%,156,Excel 原单元格聚合,Table S5,635

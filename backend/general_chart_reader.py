@@ -289,21 +289,34 @@ def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
         "slices 按顺时针顺序排列，相邻扇区角度应连续，最后一个扇区 end_angle 接近 360。"
         "无法辨认的标签 printed_value 填 null，不要编造。除上述字段外不要增加字段。"
     )
-    response = ai.chat(provider, key, [{"role": "user", "content": [
-        {"type": "text", "text": prompt}, ai.image_part(png)]}],
-        max_tokens=8000, timeout=180, compact=True)
-    if not response.get("ok"):
-        raise _model_failure(response)
-    if response.get("finish_reason") == "length":
-        raise VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
-    raw = response.get("content") or ""
-    if len(raw) > MAX_RESPONSE_CHARS:
-        raise VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
-    try:
-        payload = ai.model_object(raw)
-        return _validate_pie_payload(payload, width, height, chart_id)
-    except (ValueError, TypeError, KeyError) as exc:
-        raise VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc)) from None
+    # 视觉模型偶发返回截断或无法通过校验的 JSON（如某个扇区缺标签）。硬错误
+    # （配额/认证/网络）不重试；可恢复错误带反馈最多重试 3 次，与折线图一致。
+    feedback = ""
+    for attempt in range(3):
+        response = ai.chat(provider, key, [{"role": "user", "content": [
+            {"type": "text", "text": prompt + feedback}, ai.image_part(png)]}],
+            max_tokens=8000, timeout=180, compact=True)
+        if not response.get("ok"):
+            raise _model_failure(response)
+        if response.get("finish_reason") == "length":
+            retry_error = VLMChartReaderError("truncated_response", "视觉模型输出被截断，请重试")
+        else:
+            raw = response.get("content") or ""
+            if len(raw) > MAX_RESPONSE_CHARS:
+                retry_error = VLMChartReaderError("invalid_response", "读图模型输出超过大小限制")
+            else:
+                try:
+                    payload = ai.model_object(raw)
+                    chart = _validate_pie_payload(payload, width, height, chart_id)
+                    return _refine_pie_geometry(png, chart)
+                except (ValueError, TypeError, KeyError) as exc:
+                    retry_error = VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc))
+        if attempt == 2:
+            raise retry_error
+        feedback = (
+            "\n上次回答不完整或未通过校验。请只返回一个完整 JSON 对象，确保每个扇区都有"
+            "非空 label、标签位置和连续角度，不要输出 Markdown 或额外文字。"
+        )
 
 
 def _coerce_printed_value(raw):
@@ -415,3 +428,72 @@ def _validate_pie_payload(payload, width, height, chart_id):
         },
         "points": points,
     }
+
+
+def _refine_pie_geometry(png_bytes, chart):
+    """用图像边缘精修模型给出的圆心/半径；失败则原样返回，不改动扇区角度。"""
+    try:
+        import cv2
+        import numpy as np
+
+        geometry = chart.get("geometry") if isinstance(chart, dict) else None
+        if not isinstance(geometry, dict):
+            return chart
+        center = geometry.get("center")
+        if not isinstance(center, dict) or not _finite(center.get("x")) or not _finite(center.get("y")):
+            return chart
+        radius = geometry.get("radius")
+        if not _finite(radius) or float(radius) <= 0:
+            return chart
+        cx, cy, r = float(center["x"]), float(center["y"]), float(radius)
+
+        bgr = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return chart
+        height, width = bgr.shape[:2]
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+        gx = cv2.Sobel(blur, cv2.CV_64F, 1, 0, ksize=3)
+        gy = cv2.Sobel(blur, cv2.CV_64F, 0, 1, ksize=3)
+
+        spokes = 120
+        edge = []
+        r_lo, r_hi = r * 0.75, r * 1.2
+        for k in range(spokes):
+            theta = 2 * math.pi * k / spokes
+            dx, dy = math.cos(theta), math.sin(theta)
+            best_r, best_v = None, 0.0
+            rr = r_lo
+            while rr <= r_hi:
+                x = int(round(cx + dx * rr))
+                y = int(round(cy + dy * rr))
+                if 1 <= x < width - 1 and 1 <= y < height - 1:
+                    v = abs(gx[y, x] * dx + gy[y, x] * dy)
+                    if v > best_v:
+                        best_v, best_r = v, rr
+                rr += 1.0
+            if best_r is not None:
+                edge.append((best_v, cx + dx * best_r, cy + dy * best_r))
+
+        if len(edge) < spokes * 0.6:
+            return chart
+        values = np.array([item[0] for item in edge])
+        threshold = max(25.0, float(np.median(values)) * 0.6)
+        points = np.array([(item[1], item[2]) for item in edge
+                           if item[0] >= threshold], dtype=np.float64)
+        if len(points) < spokes * 0.5:
+            return chart
+
+        matrix = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+        target = points[:, 0] ** 2 + points[:, 1] ** 2
+        xc, yc, const = np.linalg.lstsq(matrix, target, rcond=None)[0]
+        refined_r = math.sqrt(const + xc ** 2 + yc ** 2)
+        # 合理性检查：偏差过大视为误拟合，保留模型几何
+        if not (0.8 * r <= refined_r <= 1.2 * r) or math.hypot(xc - cx, yc - cy) > 0.2 * r:
+            return chart
+
+        geometry["center"] = {"x": float(xc), "y": float(yc)}
+        geometry["radius"] = float(refined_r)
+        return chart
+    except Exception:
+        return chart
