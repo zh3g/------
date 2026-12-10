@@ -498,6 +498,7 @@ function normalizeCompareRows(rows) {
       series: r.series || '',
       imageValue: finiteNum(imgVal) ? imgVal : null,
       sourceValue: finiteNum(src) ? src : null,
+      sourceCategory: r.source_category ?? null,
       absError,
       relError,
       status: r.status,
@@ -555,6 +556,8 @@ async function runCompare() {
         correct: out.within,
         total: out.matched,
         accuracy: out.accuracy,
+        unread: out.unread || 0,
+        unpaired: out.unpaired || 0,
         toleranceLabel: `相对误差容限 8%，量程 5% 以内按绝对误差判定${out.abs_floor ? `（±${out.abs_floor}）` : ''}`,
       }
       u.compareRows = normalizeCompareRows(out.rows)
@@ -630,6 +633,7 @@ function statusClass(status) {
   const s = String(status || '')
   if (s.includes('符合') || s === 'matched') return 'st-ok'
   if (s.includes('差异') || s === 'different') return 'st-bad'
+  if (s.includes('未读出') || s.includes('无该类')) return 'st-mute'
   return 'st-warn'
 }
 
@@ -899,6 +903,9 @@ onBeforeUnmount(() => {
                 符合 {{ compareMeta.correct }} / {{ compareMeta.total }} 项
                 <em v-if="compareMeta.accuracy != null">（一致率 {{ (compareMeta.accuracy * 100).toFixed(1) }}%）</em>
               </span>
+              <span v-if="compareMeta.unread || compareMeta.unpaired" class="skipped">
+                未计入：图未读出 {{ compareMeta.unread || 0 }} 项、源表无对应 {{ compareMeta.unpaired || 0 }} 项
+              </span>
               <span class="tol">{{ compareMeta.toleranceLabel }}</span>
             </div>
 
@@ -923,9 +930,12 @@ onBeforeUnmount(() => {
                     <td>{{ r.category }}</td>
                     <td class="c-dim">{{ r.series }}</td>
                     <td class="c-num mono">{{ fmtNumber(r.imageValue) }}</td>
-                    <td class="c-num mono">{{ fmtNumber(r.sourceValue) }}</td>
+                    <td class="c-num mono">
+                      {{ fmtNumber(r.sourceValue) }}
+                      <em v-if="r.sourceCategory != null" class="snap-hint">取自 {{ fmtNumber(r.sourceCategory) }}</em>
+                    </td>
                     <td class="c-num mono" :class="r.absError ? 'delta' : ''">{{ fmtAbs(r.absError) }}</td>
-                    <td class="c-num mono" :class="r.relError != null && r.relError > (isPieChart ? 0.08 : 0.05) ? 'bad' : ''">{{ fmtRel(r.relError) }}</td>
+                    <td class="c-num mono" :class="r.relError != null && r.relError > 0.08 ? 'bad' : ''">{{ fmtRel(r.relError) }}</td>
                     <td class="c-vis">
                       <div class="mbars">
                         <i class="mb-img" :style="{ width: barWidth(r.imageValue) }"></i>
@@ -1157,6 +1167,7 @@ onBeforeUnmount(() => {
 .st-ok { color: #15803d; background: rgba(34,197,94,.14); }
 .st-bad { color: #dc2626; background: rgba(239,68,68,.13); }
 .st-warn { color: #b45309; background: rgba(245,158,11,.16); }
+.st-mute { color: #6b7280; background: rgba(107,114,128,.12); }
 
 /* 对比区 */
 .cmp-block { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
@@ -1174,6 +1185,8 @@ onBeforeUnmount(() => {
 .cmp-meta .score.ok { color: #15803d; }
 .cmp-meta em { font-style: normal; color: var(--muted); font-weight: 400; }
 .cmp-meta .tol { color: var(--muted); }
+.cmp-meta .skipped { color: #6b7280; }
+.snap-hint { display: block; font-style: normal; font-size: 10.5px; color: #6b7280; }
 
 .c-vis { width: 120px; }
 .mbars { display: flex; flex-direction: column; gap: 3px; }

@@ -31,6 +31,8 @@ ABS_FLOOR_RATIO = 0.05
 # Panel labels such as "Fig 1c", "Figure 2A" or a bare "c".
 _LABEL_RE = re.compile(r"(?:fig(?:ure)?\.?|图)\s*([0-9]+)?\s*[-–_.]?\s*([a-z])\b", re.I)
 _BARE_LABEL_RE = re.compile(r"^\(?([a-z])\)?$", re.I)
+# Marks a cell that names a figure panel ("Fig 1c", "Figure 2A", "图3b").
+_FIGURE_RE = re.compile(r"fig(?:ure)?|图", re.I)
 # Replicate counters: "Set1", "rep2", "#3", plain "1".
 _GENERIC_RE = re.compile(
     r"^(?:set|rep|repeat|sample|run|trial|value|val|data|series|值|样本|重复|序号)?\s*#?\s*\d+$",
@@ -227,6 +229,11 @@ def _panel_blocks(rows, width):
             tokens = _label_tokens(text)
             if not tokens or col in marks:
                 continue
+            # A bare letter only counts next to a "Fig" marker; otherwise a
+            # plain column header such as "Y" would open a bogus block.
+            marked = any(ch.isdigit() for token in tokens for ch in token)
+            if not marked and not _FIGURE_RE.search(text):
+                continue
             marks[col] = {"start": col, "tokens": tokens, "text": text, "row": row_idx}
     ordered = [marks[col] for col in sorted(marks)]
     for index, block in enumerate(ordered):
@@ -283,7 +290,25 @@ def _category_rows(rows, cat_col):
         text = _cell_text(cell)
         if text and _is_generic_label(text):
             continue
+        if text and _label_tokens(text):
+            # A panel heading such as "Fig 1d" sits in the same column as the
+            # category values; it is a label, not a data row.
+            continue
         picked.append((row_idx, key))
+    return picked
+
+
+def _contiguous_rows(data, start_index):
+    """Keep the run of rows around ``start_index``; stop at big vertical gaps."""
+    picked = []
+    previous = None
+    for index, (row_idx, key) in enumerate(data):
+        if index < start_index:
+            continue
+        if previous is not None and row_idx - previous > 2:
+            break
+        picked.append((row_idx, key))
+        previous = row_idx
     return picked
 
 
@@ -351,23 +376,29 @@ def _panel_compare(rows, width, points, chart_categories, use_series, repeat_pol
     for cat_col in range(min(width, MAX_COLS)):
         if allowed and not (allowed[0] <= cat_col < allowed[1]):
             continue
-        data = [(row_idx, key) for row_idx, key in _category_rows(rows, cat_col) if key in chart_categories]
+        data_all = _category_rows(rows, cat_col)
+        data = [(row_idx, key) for row_idx, key in data_all if key in chart_categories]
         if not data:
             continue
+        first = next(i for i, item in enumerate(data_all) if item[0] == data[0][0])
+        data_all = _contiguous_rows(data_all, first)
+        data = [(row_idx, key) for row_idx, key in data_all if key in chart_categories]
         data_start = data[0][0]
         cols = [
             c for c in range(width)
             if c != cat_col
             and (not allowed or allowed[0] <= c < allowed[1])
-            and _column_has_numbers(rows, c, data)
+            and _column_has_numbers(rows, c, data_all)
         ]
         if not cols:
             continue
         names = _series_names(rows, cols, data_start, cat_col)
         # group -> {(category, series, opener): {column: value}}; a group is one
         # opener column plus the columns it labels, so panels never blend.
+        # Every real category row is kept (not just the charted ones) so a chart
+        # on a 0/8/12/24 grid can still snap onto a 0/6/12/18 table.
         groups = {}
-        for row_idx, key in data:
+        for row_idx, key in data_all:
             row = rows[row_idx]
             for col in cols:
                 if col >= len(row):
@@ -440,6 +471,46 @@ def _panel_compare(rows, width, points, chart_categories, use_series, repeat_pol
     return hits, mapping, meta
 
 
+def _cat_number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _nearest_key(mapping, cat_norm, series_norm, use_series):
+    """Nearest source category when the exact one is missing.
+
+    Only snaps within half of the smallest gap between neighbouring source
+    categories, so a chart whose time grid differs (8 h vs 6 h) still lines up
+    while an unrelated point (72 h against a table ending at 66 h) does not.
+    """
+    target = _cat_number(cat_norm)
+    if target is None:
+        return None, None
+    cats = {}
+    for (cat, series) in mapping:
+        if use_series and series != series_norm:
+            continue
+        value = _cat_number(cat)
+        if value is None:
+            continue
+        cats[cat] = value
+    if not cats:
+        return None, None
+    ordered = sorted(set(cats.values()))
+    limit = None
+    if len(ordered) > 1:
+        gaps = [b - a for a, b in zip(ordered, ordered[1:]) if b > a]
+        if gaps:
+            limit = min(gaps) / 2.0
+    best_cat, best_value = min(cats.items(), key=lambda item: abs(item[1] - target))
+    if limit is not None and abs(best_value - target) > limit:
+        return None, None
+    key = (best_cat, series_norm) if use_series else (best_cat, "")
+    return key, best_value
+
+
 def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_policy="mean"):
     """Align chart points to a source table and compute absolute/relative errors."""
     from .source_adapter import normalize_source
@@ -468,6 +539,7 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
 
     best = None  # (hits, mapping, meta)
     panel_best = None  # (hits, mapping, meta)
+    label_locked = False  # user picked a panel and the sheet has that panel label
     for sheet_name, rows in grids:
         sheet_width = min(MAX_COLS, max((len(r) for r in rows), default=0))
         if sheet_width < 2:
@@ -477,6 +549,7 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
             blocks = [b for b in _panel_blocks(rows, sheet_width) if b["tokens"] & hints]
             if blocks:
                 allowed = (min(b["start"] for b in blocks), max(b["end"] for b in blocks))
+                label_locked = True
         scan = min(MAX_HEADER_SCAN, max(0, len(rows) - 1))
         for header_idx in range(scan):
             header = rows[header_idx]
@@ -537,7 +610,11 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
                 panel_best = candidate
 
     if panel_best is not None:
-        if best is None or panel_best[0] > best[0]:
+        if label_locked:
+            # The user picked a panel and the sheet carries that panel label:
+            # that block wins over the header-scan guess.
+            best = panel_best
+        elif best is None or panel_best[0] > best[0]:
             best = panel_best
         elif panel_best[0] == best[0] and (
                 _median_rel_error(panel_best[1], points, use_series)
@@ -555,7 +632,7 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
     span = (max(source_values) - min(source_values)) if source_values else 0.0
     abs_floor = round(ABS_FLOOR_RATIO * span, 6)
     result_rows = []
-    matched = within = 0
+    matched = within = unread = unpaired = 0
     for point in points:
         category = point.get("category")
         series = point.get("series")
@@ -563,12 +640,26 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
         use_key = use_series and meta["mode"] in ("wide", "long", "panel")
         key = (_norm(category), _norm(series) if use_key else "")
         source_value = mapping.get(key)
+        source_category = category
+        snapped = False
+        if source_value is None:
+            near_key, near_cat = _nearest_key(mapping, key[0], key[1], use_key and use_series)
+            if near_key is not None:
+                source_value = mapping[near_key]
+                source_category = near_cat
+                snapped = True
         if source_value is None and not use_key:
             # Fall back to category-only lookup (covers stray series labels).
             source_value = mapping.get((_norm(category), ""))
         absolute_error = relative_error = None
         status = "待确认"
-        if image_value is not None and source_value is not None:
+        if image_value is None and source_value is not None:
+            status = "图未读出"
+            unread += 1
+        elif image_value is not None and source_value is None:
+            status = "源表无该类"
+            unpaired += 1
+        elif image_value is not None and source_value is not None:
             matched += 1
             absolute_error = round(image_value - source_value, 6)
             abs_error = abs(absolute_error)
@@ -583,6 +674,7 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
             "category": category, "series": series,
             "image_value": image_value, "source_value": source_value,
             "absolute_error": absolute_error, "relative_error": relative_error,
+            "source_category": source_category if snapped else None,
             "status": status,
         })
 
@@ -590,11 +682,14 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
         "rows": result_rows,
         "matched": matched,
         "within": within,
+        "unread": unread,
+        "unpaired": unpaired,
         "total": len(points),
         "tolerance": tolerance,
         "abs_floor": abs_floor,
         "mapping": {k: v for k, v in meta.items()},
         "accuracy": (within / matched) if matched else None,
         "note": "确定性对齐：按类别（多系列再按系列）标签匹配源表数值；容差为相对误差，"
-                "并以源表数值量程的固定比例作为绝对误差下界（贴近坐标轴的小数值不按纯相对误差判定）。",
+                "并以源表数值量程的固定比例作为绝对误差下界（贴近坐标轴的小数值不按纯相对误差判定）；"
+                "类别缺失时按最近的源表类别近似匹配（不超过源表最小间隔的一半）。",
     }
