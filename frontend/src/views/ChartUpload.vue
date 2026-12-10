@@ -5,6 +5,7 @@ import ChartDiagnostics from '../components/ChartDiagnostics.vue'
 import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
 import { vCropWipe } from './cropWipe.js'
 import PieOverlay from './PieOverlay.vue'
+import WorkbookSheetSelect from '../components/WorkbookSheetSelect.vue'
 import { sha256Hex } from '../utils/sha256.js'
 import { defaultProviderId, providers, loadProviders } from '../store'
 import { barEvidenceImages, barNeedsSource, barResultMatchesPanel, barSourceSelection, chartReadStatus, comparisonReason, continueSingleImageCandidate, sourceCellLabel } from './chartUploadRegionFlow.js'
@@ -24,7 +25,7 @@ function snapshotPanel() {
   const mode = panelMode.value
   let state = { result: result.value }
   if (mode === 'scatter') state = {
-    scatterRules: scatterRules.value, scatterResult: scatterResult.value,
+    scatterRules: scatterRules.value, scatterResult: scatterResult.value, scatterConfirmed: scatterConfirmed.value,
     scatterCropSize: scatterCropSize.value, scatterTab: scatterTab.value, scatterOnlyIssues: scatterOnlyIssues.value,
   }
   if (mode === 'general') state = {
@@ -58,6 +59,7 @@ function restorePanel(key, mode) {
   }
   scatterRules.value = scatter.scatterRules || null
   scatterResult.value = scatter.scatterResult || null
+  scatterConfirmed.value = Boolean(scatter.scatterConfirmed)
   scatterCropSize.value = scatter.scatterCropSize || null
   const tab = saved.scatterTab
   scatterTab.value = Number.isInteger(tab) && tab >= 0 && tab < (scatterResult.value?.runs?.length || 0) ? tab : 0
@@ -343,6 +345,16 @@ const lineError = ref('')
 const lineSheet = ref('')
 const lineSheets = ref([])
 const lineSheetError = ref('')
+function onWorkbookSheetChange() {
+  lineRules.value = null; lineResult.value = null; lineConfirmed.value = false
+  scatterRules.value = null; scatterResult.value = null
+  pieRuleText.value = ''; pieProposal.value = null; pieComparison.value = null
+  generalResult.value = null; result.value = null
+  if (selectedRegion.value) {
+    const saved = panelCache.value[selectedRegion.value] || {}
+    panelCache.value = { ...panelCache.value, [selectedRegion.value]: { ...saved, structured: null, line: null, scatter: null, general: null } }
+  }
+}
 const recommendationBusy = ref(false)
 const recommendationError = ref('')
 let lineRequestId = 0
@@ -393,6 +405,7 @@ const pieBusy = ref(false)
 const pieError = ref('')
 const pieTolerance = ref(8)
 const scatterResult = ref(null)
+const scatterConfirmed = ref(false)
 const scatterBusy = ref(false)
 let scatterRequestId = 0
 const scatterError = ref('')
@@ -401,7 +414,7 @@ const scatterCropSize = ref(null)
 const scatterPage = ref(0)
 const scatterOnlyIssues = ref(false)
 let saveOptionsTimer
-watch([lineResult, lineRules, lineConfirmed, lineSheet, chartType, result, scatterRules, scatterResult, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
+watch([lineResult, lineRules, lineConfirmed, lineSheet, chartType, result, scatterRules, scatterResult, scatterConfirmed, scatterTab, scatterOnlyIssues, generalResult, generalComparison, generalProposal,
   generalSheet, generalHeader, generalCategoryColumn, generalValueColumn, generalSeriesColumn, generalTolerance, generalExpected, generalConfirmUnits, generalSourceRows, generalAllRows, generalMappingConfirmed, pieProposal, pieRuleText, pieComparison], () => {
   if (!selectedRegion.value || !image.value) return
   clearTimeout(saveOptionsTimer)
@@ -420,6 +433,8 @@ const scatterImageRule = computed(() => {
   try { return JSON.parse(scatterRules.value?.image || '{}') } catch { return {} }
 })
 const scatterAllSourceRows = computed(() => {
+  const directRows = scatterResult.value?.runs?.[scatterTab.value]?.source_rows
+  if (Array.isArray(directRows)) return directRows
   const csv = scatterResult.value?.runs?.[scatterTab.value]?.source_comparison_csv || ''
   const rows = []; let row = []; let field = ''; let quoted = false
   for (let i = 0; i < csv.length; i++) {
@@ -437,7 +452,7 @@ const scatterAllSourceRows = computed(() => {
   const mapped = rows.map(values => Object.fromEntries(headers.map((key, i) => [key, values[i] || ''])))
   return mapped
 })
-const scatterSourceRows = computed(() => scatterOnlyIssues.value ? scatterAllSourceRows.value.filter(item => item.result !== '存在位置候选') : scatterAllSourceRows.value)
+const scatterSourceRows = computed(() => scatterOnlyIssues.value ? scatterAllSourceRows.value.filter(item => item.result !== '唯一候选（区域中心估计）') : scatterAllSourceRows.value)
 const API = '/api/chart-upload'
 const selectedProviderId = ref(props.initialFiles?.providerId || props.historyRecord?.providerId || '')
 const providerId = computed(() => {
@@ -456,6 +471,7 @@ const selectedMatches = computed(() => recommendedMatches.value.filter(m => m.pa
 watch(source, async (file) => {
   const id = ++sheetRequestId
   lineSheets.value = []; lineSheetError.value = ''
+  if (lineSheet.value) lineSheet.value = ''
   if (!file || !/\.(xlsx|xlsm)$/i.test(file.name)) return
   try {
     const form = new FormData(); form.append('source', file)
@@ -729,7 +745,7 @@ async function resultCacheKey(candidate, page) {
     readerVersion: barReaderVersion, imageName: regionFile.value.name, image: await digest(regionFile.value),
     source: source.value ? await digest(source.value) : null, sourceName: source.value?.name,
     enhancementEnabled: enhancement?.enabled, readerInputHash: enhancement?.output_sha256,
-    providerId: providerId.value, model: provider.value?.model, page: page.page,
+    providerId: providerId.value, model: provider.value?.model, sheet: lineSheet.value, page: page.page,
     id: candidate.id, label: candidate.label, box: candidate.box, types: candidate.chart_types, flags: candidate.review_flags, review: candidate.review_required,
     siblings: page.candidates.map(c => [c.id, c.box]),
   })
@@ -751,6 +767,7 @@ function barAnalysisForm(file, sheet, candidate, page, snapshot) {
   const form = new FormData()
   form.append('file', file)
   if (sheet) form.append('source', sheet)
+  if (lineSheet.value && workbookSelected.value) form.append('sheet', lineSheet.value)
   if (snapshot) form.append('chart_snapshot', snapshot)
   const sibling_boxes = (page.candidates || []).filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box }))
   form.append('source_match', 'auto')
@@ -919,6 +936,7 @@ function scatterForm() {
   const form = new FormData()
   form.append('file', regionFile.value)
   form.append('source', source.value)
+  if (lineSheet.value) form.append('sheet', lineSheet.value)
   form.append('candidate', JSON.stringify({
     id: candidate.id, label: candidate.label, box: candidate.box, chart_types: candidate.chart_types, page: candidate.page ?? page.page,
     review_flags: candidate.review_flags || [], review_required: Boolean(candidate.review_required),
@@ -943,7 +961,10 @@ async function readGeneral(candidate, page, force = false) {
 
 async function readPie(candidate, page, force = false) {
   selectPanel(candidate, page, 'general')
-  if (!force && generalResult.value) { snapshotPanel(); await persistHistory(); return }
+  if (!force && generalResult.value) {
+    if (workbookSelected.value && !pieRuleText.value.trim()) await proposePieSource()
+    snapshotPanel(); await persistHistory(); return
+  }
   generalBusy.value = true; generalError.value = ''; generalResult.value = null; generalComparison.value = null
   pieProposal.value = null; pieRuleText.value = ''; pieImageRuleText.value = ''; pieImageRuleError.value = ''
   pieRulesConfirmed.value = false; pieComparison.value = null; pieError.value = ''
@@ -954,6 +975,7 @@ async function readPie(candidate, page, force = false) {
       sibling_boxes: page.candidates.filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box })) }))
     generalResult.value = await postForm('/general/pie-read', form)
     pieImageRuleText.value = buildPieImageRuleText(generalResult.value.chart)
+    if (workbookSelected.value) await proposePieSource()
   } catch (e) { generalError.value = e.message || '饼图读图失败' }
   finally { generalBusy.value = false }
 }
@@ -1040,16 +1062,22 @@ function clearGeneralSourceRows() {
 }
 
 async function proposePieSource() {
+  const chartResult = generalResult.value
+  const sourceFile = source.value
   pieBusy.value = true; pieError.value = ''; pieProposal.value = null; pieComparison.value = null
   try {
     const form = new FormData()
-    form.append('source', source.value); form.append('chart', JSON.stringify(generalResult.value.chart))
+    form.append('source', sourceFile); form.append('chart', JSON.stringify(chartResult.chart))
+    if (lineSheet.value) form.append('sheet', lineSheet.value)
     const proposal = await postForm('/general/pie-proposal', form)
+    if (generalResult.value !== chartResult || source.value !== sourceFile) return
     pieProposal.value = proposal
     const rule = { ...proposal }
     delete rule.reason; delete rule.uncertain
     pieRuleText.value = JSON.stringify(rule, null, 2)
-  } catch (e) { pieError.value = e.message || '聚合规则推荐失败' }
+  } catch (e) {
+    if (generalResult.value === chartResult && source.value === sourceFile) pieError.value = e.message || '源表规则自动生成失败，请重新识图或手动填写'
+  }
   finally { pieBusy.value = false }
 }
 
@@ -1156,7 +1184,7 @@ async function proposeScatterRules(candidate, page) {
 
 async function compareScatter() {
   const requestId = ++scatterRequestId
-  scatterBusy.value = true; scatterError.value = ''; scatterResult.value = null
+  scatterBusy.value = true; scatterError.value = ''; scatterResult.value = null; scatterConfirmed.value = false
   try {
     const form = scatterForm()
     form.append('image_rule', pixelRuleJson(scatterRules.value))
@@ -1358,7 +1386,7 @@ function geometryText(position, axis) {
               @click="selectCandidate(candidate, page)">
               <img v-if="candidate.preview_data_url" :src="candidate.preview_data_url" :alt="`${candidate.id} 子图`" />
               <span><strong>{{ candidate.label ? `子图 ${candidate.label}` : candidate.id }}</strong>
-                <small>{{ candidate.id }}<template v-if="regionResult.source_recommendation?.panel_id === candidate.id || recommendedMatches.some(m => m.panel_id === candidate.id)"> · AI 推荐</template></small>
+                <small>{{ candidate.id }}<template v-if="regionResult.source_recommendation?.panel_id === candidate.id || recommendedMatches.some(m => m.panel_id === candidate.id)"> · 有源表可比对</template></small>
               </span>
             </button>
           </template>
@@ -1373,13 +1401,14 @@ function geometryText(position, axis) {
             <strong>AI 推荐结果</strong>
             <button v-if="workbookSelected" type="button" class="recommendation-refresh" :class="{ 'is-loading': recommendationBusy }" :disabled="busy" :aria-label="recommendationBusy ? '正在重新推荐' : '重新推荐'" :title="recommendationBusy ? '正在重新推荐' : '重新推荐'" @click="refreshRecommendations"><AppIcon name="refresh" :size="17" /></button>
             <p v-if="recommendationError" class="err" role="alert">{{ recommendationError }}</p>
-            <p v-if="regionResult.source_recommendation?.panel_id">整图初筛推荐：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
+            <p v-if="regionResult.source_recommendation?.panel_id">可能有对应源表的子图：{{ regionResult.source_recommendation.panel_id }}。{{ regionResult.source_recommendation.reason }}</p>
             <p v-else>{{ regionResult.source_recommendation?.reason || '暂无关联源表的推荐，请从左侧选择子图。' }}</p>
+            <p v-if="workbookSelected" class="sub">这是 AI 根据图表和表格结构给出的初步判断，具体对应关系以读取和核验结果为准。</p>
             <div v-if="recommendedMatches.length && selectedChartRegion" class="match-list">
               <p v-if="!selectedMatches.length">{{ chartType === 'bar' ? '读取当前子图后，AI 将按图中标签自动匹配源表。' : '当前子图没有找到明确的表格推荐。' }}</p>
               <div v-for="(match, i) in selectedMatches" :key="i" class="match-item">
                 <span><strong>{{ match.sheet }}</strong><template v-if="match.range"> · AI 估计区域 {{ match.range }}</template> · 模型自评 {{ match.confidence }}<br>{{ match.reason }}</span>
-                <button v-if="chartType === 'line' && lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; lineRules = null; lineResult = null; lineConfirmed = false">选择此表</button>
+                <button v-if="lineSheets.includes(match.sheet)" class="btn btn-sm" @click="lineSheet = match.sheet; onWorkbookSheetChange()">选择此表</button>
               </div>
             </div>
           </div>
@@ -1389,10 +1418,8 @@ function geometryText(position, axis) {
             <label class="chart-type">图表类型
               <select v-model="chartType" :disabled="busy" @change="onChartTypeChange"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
-            <label v-if="chartType === 'line'" class="chart-type">对应 Excel 工作表
-              <select v-model="lineSheet" :disabled="lineBusy" @change="lineRules = null; lineResult = null; lineConfirmed = false"><option value="">由 AI 推荐</option><option v-for="sheet in lineSheets" :key="sheet" :value="sheet">{{ sheet }}</option></select>
-            </label>
-            <p v-if="chartType === 'line' && lineSheetError" class="err">{{ lineSheetError }}</p>
+            <WorkbookSheetSelect v-if="workbookSelected" v-model="lineSheet" :sheets="lineSheets" :disabled="busy" @change="onWorkbookSheetChange" />
+            <p v-if="lineSheetError" class="err">{{ lineSheetError }}</p>
             <p v-if="chartType === 'bar'" class="sub">按柱顶和坐标轴读图；附上工作簿可逐柱核对。</p>
             <p v-else-if="chartType === 'pie'" class="sub">饼图可使用通用读图。</p>
             <p v-else-if="!workbookSelected" class="sub">请先上传 XLSX 或 XLSM 源表。</p>
@@ -1401,7 +1428,7 @@ function geometryText(position, axis) {
             <button v-else-if="chartType === 'pie'" class="primary start-view" :disabled="busy" @click="readPie(selectedChartRegion.candidate, selectedChartRegion.page)">{{ generalBusy ? '读图中…' : (generalResult ? '重新读取饼图' : '开始读图') }}</button>
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
-            <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
+            <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id || recommendedMatches.some(m => m.panel_id === selectedChartRegion.candidate.id)"> · 有源表可比对</template></strong>
             <code>整图归一化框: {{ selectedChartRegion.candidate.box.join(', ') }}</code>
             <small v-if="regionResult.detection_method === 'vlm'">{{ selectedChartRegion.candidate.shared_axes_group ? `共用坐标轴组：${selectedChartRegion.candidate.shared_axes_group}` : '未标记共用坐标轴' }}</small>
             <small v-if="selectedChartRegion.candidate.chart_types?.length">图表类型：{{ selectedChartRegion.candidate.chart_types.join(' + ') }}</small>
@@ -1468,17 +1495,13 @@ function geometryText(position, axis) {
                 <small v-if="pieImageRuleError" class="general-review">{{ pieImageRuleError }}</small>
               </label>
               <label>源表规则 JSON（聚合规则）
-                <button type="button" class="ghost" :disabled="pieBusy" @click="proposePieSource">AI 推荐聚合规则</button>
                 <p v-if="pieProposal" class="sub"><strong>AI 建议：</strong>{{ pieProposal.reason }}{{ pieProposal.uncertain ? '（需确认，请核对分组列与分桶）' : '' }}</p>
-                <textarea v-model="pieRuleText" rows="14" @input="pieComparison = null; pieRulesConfirmed = false" placeholder="点击上方按钮由 AI 生成，或手动填写" />
+                <textarea v-model="pieRuleText" rows="14" @input="pieComparison = null; pieRulesConfirmed = false" :placeholder="pieBusy ? '正在自动生成源表规则…' : '源表规则未生成，请重新识图或手动填写'" />
               </label>
             </div>
 
-            <label class="pie-tolerance">允许相对误差（%）
-              <input v-model.number="pieTolerance" type="number" min="0" step="any" @input="pieComparison = null; pieRulesConfirmed = false" />
-            </label>
             <p v-if="pieError" class="err">{{ pieError }}</p>
-            <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? '比较中…' : '确认规则并比较' }}</button>
+            <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? (pieRuleText.trim() ? '比较中…' : '生成源表规则中…') : '确认规则并比较' }}</button>
 
             <div v-if="pieComparison" class="general-comparison">
               <h4>② 扇区覆盖与逐扇区对照</h4>
@@ -1597,28 +1620,24 @@ function geometryText(position, axis) {
       <button class="ghost" :disabled="busy || !workbookSelected" @click="compareScatter">{{ scatterBusy ? '比较中…' : '确认规则并比较' }}</button>
     </section>
     <section v-if="scatterResult && chartType === 'scatter'" class="card">
-      <h3>散点图三尺寸比较</h3>
-      <p>加权源表位置覆盖率 {{ percent(scatterResult.weighted.source_coverage) }} · 加权图表区域候选匹配率 {{ percent(scatterResult.weighted.region_match_rate) }}</p>
-      <p class="sub">当前按绘图区内的前景色块提取，基准 6/4/2 按绘图区缩放为实际像素大小，按大、中、小框以 4:3:3 加权。位置候选表示坐标接近，密集色块分块不代表独立点，不能作为逐点准确率。</p>
+      <h3>散点图核验结果</h3>
+      <p>加权源表位置覆盖率：{{ percent(scatterResult.weighted.source_coverage) }}</p>
+      <p class="sub">覆盖率 = 落在图像标记区域或其匹配容差内的可比较源表点数 ÷ 可比较源表点总数；不可比较的源表行不计入分母。区域可能重叠，覆盖率不能证明逐点一一对应或读数准确。基准 6/4/2 按绘图区缩放，实际尺寸见下表；加权比例为 4:3:3。</p>
       <div class="scatter-size-picker">
         <strong>选择方框大小：</strong>
-        <button v-for="(run, index) in scatterResult.runs" :key="index" class="ghost" :aria-pressed="scatterTab === index" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">{{ run.box_size }} 像素{{ scatterTab === index ? '（当前）' : '' }}</button>
+        <button v-for="(run, index) in scatterResult.runs" :key="index" class="ghost" :aria-pressed="scatterTab === index" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">基准 {{ [6, 4, 2][index] }} 像素{{ scatterTab === index ? '（当前）' : '' }}</button>
       </div>
       <div v-crop-wipe="scatterResult"><ScatterCoverageOverlay :image="selectedChartRegion?.candidate?.preview_data_url" :size="scatterResult.crop_size || scatterCropSize" :rule="scatterResult.image_rule" :run="scatterResult.runs[scatterTab]" :sources="scatterAllSourceRows" /></div>
-      <button class="ghost" @click="downloadCsv(scatterResult.source_csv, 'scatter_source.csv')">下载源表 CSV</button>
-      <div class="table-wrap"><table><thead><tr><th>最大边长</th><th>图表框数</th><th>无候选框</th><th>源表位置覆盖率</th><th>区域候选匹配率</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="(run, index) in scatterResult.runs" :key="index"><td>{{ run.box_size }} 像素</td><td>{{ run.region_count }}</td><td>{{ run.unmatched_region_count }}</td><td>{{ percent(run.source_coverage) }}</td><td>{{ percent(run.region_match_rate) }}</td><td><button class="ghost" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">查看</button> <button class="ghost" @click="downloadCsv(run.chart_csv, `chart_regions_${run.box_size}.csv`)">图表 CSV</button> <button class="ghost" @click="downloadCsv(run.source_comparison_csv, `source_compare_${run.box_size}.csv`)">源表对照 CSV</button></td></tr></tbody></table></div>
-      <h3>源表逐行对照</h3>
-      <label><input v-model="scatterOnlyIssues" type="checkbox" @change="scatterPage = 0" /> 只看无候选或不可比较的行</label>
-      <div class="table-wrap"><table><thead><tr><th>名称</th><th>源横轴</th><th>源纵轴</th><th>来源</th><th>对应框编号</th><th>结果</th></tr></thead><tbody>
-        <tr v-for="(row, index) in scatterSourceRows.slice(scatterPage * 100, (scatterPage + 1) * 100)" :key="index" :class="{ 'scatter-review': row.result !== '存在位置候选' }"><td>{{ row.name || '未知' }}</td><td>{{ row.x }}</td><td>{{ row.y }}</td><td>{{ row.sheet }} / {{ row.x_cell }}、{{ row.y_cell }}</td><td>{{ row.region_ids || '—' }}</td><td>{{ row.result }}</td></tr>
+      <button v-if="!scatterConfirmed" class="primary" @click="scatterConfirmed = true; snapshotPanel()">确认预演并生成 CSV</button>
+      <div v-else class="candidate-actions">
+        <button class="ghost" @click="downloadCsv(scatterResult.runs[scatterTab].chart_csv, `scatter_regions_${scatterResult.runs[scatterTab].box_size}px.csv`)">下载图像区域 CSV</button>
+        <button class="ghost" @click="downloadCsv(scatterResult.source_csv, 'scatter_source_data.csv')">下载源表数据 CSV</button>
+      </div>
+      <p v-if="scatterConfirmed" class="sub">图像 CSV 为当前选中尺寸的区域范围，源表 CSV 为提取的源表坐标；图像区域不代表逐点精确读数。</p>
+      <h3>三种尺寸的源表位置覆盖结果</h3>
+      <div class="table-wrap"><table><thead><tr><th>基准尺寸</th><th>实际尺寸</th><th>有区域候选 / 可比较源表点</th><th>位置覆盖率</th><th>不可比较</th></tr></thead><tbody>
+        <tr v-for="(run, index) in scatterResult.runs" :key="index"><td>{{ [6, 4, 2][index] }} 像素</td><td>{{ run.box_size }} 像素</td><td>{{ run.source_covered_count }} / {{ run.source_count }}</td><td>{{ percent(run.source_coverage) }}</td><td>{{ run.source_unusable_count }} 行</td></tr>
       </tbody></table></div>
-      <div><button class="ghost" :disabled="scatterPage === 0" @click="scatterPage--">上一页</button> 第 {{ scatterPage + 1 }} 页，共 {{ scatterSourceRows.length }} 行 <button class="ghost" :disabled="(scatterPage + 1) * 100 >= scatterSourceRows.length" @click="scatterPage++">下一页</button></div>
-      <p class="sub">以下是 {{ scatterResult.runs[scatterTab].box_size }} 像素区域；表格底色表示未找到源表位置候选，覆盖图中对应蓝框。</p>
-      <div class="table-wrap"><table><thead><tr><th>框编号</th><th>颜色</th><th>横轴范围</th><th>纵轴范围</th><th>源表候选数</th><th>结果</th></tr></thead><tbody>
-        <tr v-for="row in scatterResult.runs[scatterTab].region_rows.slice(scatterRegionPage * 100, (scatterRegionPage + 1) * 100)" :key="row.id" :class="{ 'scatter-review': !row.candidate_count }"><td>{{ row.id }}</td><td>{{ row.color }}</td><td>{{ row.xmin.toFixed(4) }} 至 {{ row.xmax.toFixed(4) }}</td><td>{{ row.ymin.toFixed(4) }} 至 {{ row.ymax.toFixed(4) }}</td><td>{{ row.candidate_count }}</td><td>{{ row.status }}</td></tr>
-      </tbody></table></div>
-      <div><button class="ghost" :disabled="scatterRegionPage === 0" @click="scatterRegionPage--">上一页</button> 第 {{ scatterRegionPage + 1 }} 页，共 {{ scatterResult.runs[scatterTab].region_rows.length }} 个框 <button class="ghost" :disabled="(scatterRegionPage + 1) * 100 >= scatterResult.runs[scatterTab].region_rows.length" @click="scatterRegionPage++">下一页</button></div>
     </section>
     <div v-if="error" class="err">{{ error }}</div>
 

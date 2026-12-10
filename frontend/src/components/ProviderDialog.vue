@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
-import { addProvider, updateProvider, adminToken, defaultProviderId, providers, removeProvider } from '../store'
+import { addProvider, updateProvider, defaultProviderId, providers, removeProvider } from '../store'
 
 const props = defineProps({
   busy: { type: Boolean, default: false }
@@ -13,34 +13,21 @@ const editingId = ref('')
 const submitting = ref(false)
 const removingId = ref('')
 const formError = ref('')
-const tokenDraft = ref(adminToken.value)
-const tokenSaved = ref(!!adminToken.value)
 const firstField = ref(null)
 
 const canSubmit = computed(() => {
   const f = form.value
-  return !!(f.name.trim() && f.baseUrl.trim() && f.model.trim() && (f.apiKey.trim() || providers.value.some(p => p.id === editingId.value && p.hasKey)) && tokenDraft.value.trim())
+  return !!(f.name.trim() && f.baseUrl.trim() && f.model.trim() && (f.apiKey.trim() || providers.value.some(p => p.id === editingId.value && p.hasKey)))
 })
 
 const keyFilled = computed(() => form.value.apiKey.length > 0)
 
-function saveToken() {
-  if (!tokenDraft.value.trim()) {
-    formError.value = '管理员令牌不能为空。'
-    return
-  }
-  adminToken.value = tokenDraft.value.trim()
-  tokenSaved.value = true
-  formError.value = ''
-}
-
 async function submit() {
   formError.value = ''
   if (!canSubmit.value) {
-    formError.value = '请填写供应商名称、接口地址、模型、API 密钥与管理员令牌。'
+    formError.value = '请填写供应商名称、接口地址、模型和 API 密钥。'
     return
   }
-  saveToken()
   submitting.value = true
   try {
     const payload = {
@@ -74,11 +61,6 @@ function cancelEdit() {
 }
 
 async function remove(id) {
-  if (!tokenDraft.value.trim()) {
-    formError.value = '请先在上方填写并保存管理员令牌，才能删除供应商。'
-    return
-  }
-  saveToken()
   removingId.value = id
   formError.value = ''
   try {
@@ -202,34 +184,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             <p class="hint">仅保存在当前页面的内存中，提交后由后端负责保管。</p>
           </div>
 
-          <div class="field">
-            <label class="label" for="pv-token">管理员令牌（X-Admin-Token）</label>
-            <div class="key-row">
-              <input
-                id="pv-token"
-                v-model="tokenDraft"
-                class="input mono"
-                type="password"
-                placeholder="后端配置的管理员令牌"
-                autocomplete="off"
-                spellcheck="false"
-                @keyup.enter="saveToken"
-              />
-              <button class="btn btn-sm" :disabled="!tokenDraft.trim()" @click="saveToken">
-                {{ tokenSaved ? '更新' : '保存到内存' }}
-              </button>
-              <span v-if="tokenSaved" class="chip chip-ok">本次会话已保存</span>
-            </div>
-            <p class="hint">令牌只在此页面内存中保留，刷新即清除，也不会出现在任何界面上。</p>
-          </div>
-
           <p v-if="formError" class="alert-line">
             <AppIcon name="alert" :size="14" />
             {{ formError }}
           </p>
 
           <div class="dialog-actions">
-            <span class="hint">密钥与管理令牌既不会写入 localStorage，也不会显示在页面任何位置。</span>
+            <span class="hint">密钥不会写入浏览器 localStorage。</span>
             <div class="row">
               <button class="btn" @click="emit('close')">取消</button>
               <button class="btn btn-primary" :disabled="submitting || !canSubmit" @click="submit">

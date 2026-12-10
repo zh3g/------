@@ -50,10 +50,15 @@ def history_list():
         if request.args.get("summary") == "1":
             # Keep the preview images and analysis from every other case out of
             # memory while the history drawer is open. The detail route restores them.
-            fields = ("type", "title", "stage", "updatedAt", "auditId")
+            fields = ("type", "title", "stage", "updatedAt", "auditId", "imageName", "imageType")
             columns = ", ".join(f"json_extract(record, '$.{field}')" for field in fields)
-            entries = db.execute(f"SELECT id, {columns} FROM history ORDER BY rowid DESC")
-            return jsonify(items=[dict(zip(("id", *fields), row)) for row in entries])
+            entries = db.execute(f"SELECT id, {columns}, image FROM history ORDER BY rowid DESC")
+            items = []
+            for row in entries:
+                item = dict(zip(("id", *fields), row[:-1]))
+                item["image_url"] = url_for("persistence.history_file", record_id=row[0], kind="image") if row[-1] else None
+                items.append(item)
+            return jsonify(items=items)
         rows = db.execute("SELECT id, record, image, source FROM history ORDER BY rowid DESC").fetchall()
     return jsonify(items=[_payload(row) for row in rows])
 
@@ -127,14 +132,19 @@ def history_file(record_id, kind):
     if not _valid_id(record_id) or kind not in ("image", "source"):
         return jsonify(error="文件不存在"), 404
     with _connect() as db:
-        row = db.execute("SELECT image, source FROM history WHERE id=?", (record_id,)).fetchone()
+        row = db.execute("SELECT image, source, record FROM history WHERE id=?", (record_id,)).fetchone()
     name = row[0 if kind == "image" else 1] if row else None
     if not name or not re.fullmatch(r"[0-9a-f]{32}", name):
         return jsonify(error="文件不存在"), 404
     path = Path(config.DATA_DIR) / "persistence_files" / name
     if not path.is_file():
         return jsonify(error="文件不存在"), 404
-    return send_file(path, mimetype="application/octet-stream", as_attachment=False)
+    content_type = "application/octet-stream"
+    if kind == "image":
+        declared_type = json.loads(row[2]).get("imageType", "")
+        if declared_type in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+            content_type = declared_type
+    return send_file(path, mimetype=content_type, as_attachment=False)
 
 
 @blueprint.route("/api/persistence/settings", methods=["GET", "PUT"])

@@ -6,12 +6,6 @@ export const providers = ref([])
 export const defaultProviderId = ref('')
 export const providersState = reactive({ loaded: false, loading: false, error: '' })
 
-/**
- * 管理员令牌：只保存在内存，绝不写入 localStorage / sessionStorage，
- * 也绝不在界面上回显。刷新页面即失效，需要重新输入。
- */
-export const adminToken = ref('')
-
 export const health = reactive({ checked: false, checking: false, ok: false, detail: '' })
 
 export const toasts = ref([])
@@ -70,19 +64,19 @@ export async function loadProviders({ silent = false } = {}) {
 }
 
 export async function addProvider(payload) {
-  const data = await api.createProvider({ ...payload, adminToken: adminToken.value })
+  const data = await api.createProvider(payload)
   await loadProviders({ silent: true })
   return data?.provider || null
 }
 
 export async function updateProvider(id, payload) {
-  const data = await api.updateProvider(id, { ...payload, adminToken: adminToken.value })
+  const data = await api.updateProvider(id, payload)
   await loadProviders({ silent: true })
   return data?.provider || null
 }
 
 export async function removeProvider(id) {
-  await api.deleteProvider(id, adminToken.value)
+  await api.deleteProvider(id)
   if (defaultProviderId.value === String(id)) defaultProviderId.value = ''
   await loadProviders({ silent: true })
 }

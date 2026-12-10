@@ -14,6 +14,34 @@ from backend import config
 from backend.scatter_coverage import refine_image_rules
 
 
+def test_source_rule_respects_selected_sheet(monkeypatch):
+    from backend import scatter_coverage
+    monkeypatch.setattr(scatter_coverage, '_masked_sheets', lambda blob: [
+        {'sheet': 'First'}, {'sheet': 'Second'}])
+    captured = {}
+    def model(prompt, **kwargs):
+        captured['prompt'] = prompt
+        return {'sheet': 'Second'}
+    monkeypatch.setattr(scatter_coverage, '_model_json', model)
+    result = scatter_coverage.propose_source_rules(b'workbook', {}, selected_sheet='Second')
+    assert result['sheet'] == 'Second'
+    assert 'First' not in captured['prompt']
+
+
+def test_scatter_text_mask_preserves_colored_marker():
+    import numpy as np
+    from backend.scatter_coverage import extract_regions
+
+    image = np.full((100, 100, 3), 255, dtype=np.uint8)
+    image[20:25, 25:40] = (0, 0, 0)
+    image[30:35, 45:50] = (0, 0, 255)
+    ticks = [{'pixel': 10, 'value': 0}, {'pixel': 90, 'value': 10}]
+    text = [{'x0': 24, 'y0': 19, 'x1': 40, 'y1': 25, 'text': 'label', 'conf': 0.9}]
+    regions, _ = extract_regions(image, [10, 10, 90, 90], [ticks, ticks], 10, text_boxes=text)
+    assert any(region['color'] == '红色' for region in regions)
+    assert not any(region['color'] == '灰黑色' for region in regions)
+
+
 def test_codex_session_recommends_panel_without_api_key(monkeypatch):
     from backend import scatter_coverage
 

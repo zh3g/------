@@ -6,7 +6,7 @@ import AuditWorkspace from './views/AuditWorkspace.vue'
 import ChartUpload from './views/ChartUpload.vue'
 import ProviderDialog from './components/ProviderDialog.vue'
 import {
-  adminToken, checkHealth, defaultProviderId, health, loadProviders,
+  checkHealth, defaultProviderId, health, loadProviders,
   providers, providersState, toasts, dismissToast
 } from './store'
 import { auditStatusText, dateTimeText } from './utils/format'
@@ -117,10 +117,6 @@ function removeRecent(id) {
   try { sessionStorage.setItem('chartaudit.recent', JSON.stringify(recent.value)) } catch { /* 忽略 */ }
 }
 
-function clearToken() {
-  adminToken.value = ''
-}
-
 async function refreshHistory() {
   if (!historyOpen.value) return
   try {
@@ -221,8 +217,12 @@ watch(() => route.historyId, async (id) => {
             <strong>历史记录</strong>
             <p v-if="!historyRecords.length">暂无记录</p>
             <div v-for="record in historyRecords" :key="record.id" class="history-row">
-              <button class="history-item" @click="openHistoryRecord(record)">{{ record.title }} · {{ record.stage }} · {{ new Date(record.updatedAt).toLocaleString() }}</button>
-              <button @click="removeHistory(record.id)" :aria-label="`删除 ${record.title} 的历史记录`">删除</button>
+              <button class="history-item" @click="openHistoryRecord(record)">
+                <img v-if="record.image_url && record.type === 'image'" class="history-thumb" :src="record.image_url" alt="" loading="lazy" @error="$event.target.style.display = 'none'" />
+                <span v-else class="history-thumb history-placeholder"><AppIcon :name="record.type === 'pdf' ? 'pdf' : 'file'" :size="22" /></span>
+                <span class="history-text"><strong>{{ record.imageName || record.title }}</strong><small>{{ new Date(record.updatedAt).toLocaleString() }}</small></span>
+              </button>
+              <button class="history-delete" @click="removeHistory(record.id)" :aria-label="`删除 ${record.title} 的历史记录`">删除</button>
             </div>
             <p v-if="historyError">{{ historyError }}</p>
           </div>
@@ -326,7 +326,6 @@ watch(() => route.historyId, async (id) => {
         <span>ChartAudit · 本地演示</span>
         <span class="dot-sep">·</span>
         <span>核验结论仅说明提交材料在已检查项目上的吻合情况，不判断科学结论是否成立。</span>
-        <button v-if="adminToken" class="token-note" @click="clearToken">管理员令牌已保存在内存（点击清除）</button>
       </footer>
     </main>
 
@@ -379,7 +378,14 @@ watch(() => route.historyId, async (id) => {
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .history-wrap { position: relative; }
 .history-panel { position: absolute; right: 0; top: 36px; z-index: 100; width: min(360px, 85vw); max-height: 60vh; overflow-y: auto; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm); }
-.history-item { display: block; width: 100%; border: 0; border-top: 1px solid var(--border); background: transparent; padding: 10px 0; text-align: left; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+.history-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding: 10px 0; }
+.history-item { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); cursor: pointer; }
+.history-thumb { width: 54px; height: 54px; flex: none; object-fit: contain; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
+.history-placeholder { display: grid; place-items: center; color: var(--text-2); }
+.history-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.history-text strong { overflow-wrap: anywhere; font-size: 13px; }
+.history-text small { color: var(--text-2); font-size: 12px; }
+.history-delete { flex: none; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: white; color: var(--text); cursor: pointer; }
 .health {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 11px; color: var(--muted);

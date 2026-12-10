@@ -1908,12 +1908,16 @@ def standard_csv(rows):
 
 def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                        chart_title="未知", chart_series=None, chart_types=None,
-                       value_axis_title="未知", chart_keys=None, facet_labels=None, panel_label=None):
+                       value_axis_title="未知", chart_keys=None, facet_labels=None, panel_label=None, selected_sheet=None):
     bar_labels = (set(chart_labels) | set(chart_series or [])
                   if set(chart_types or ()) & {"bar", "grouped_bar", "stacked_bar"} else None)
     sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels,
                              facet_labels=facet_labels, facet_axis=value_axis_title,
                              bar_keys=chart_keys if bar_labels is not None else None, bar_title=chart_title)
+    if selected_sheet:
+        sheets = [sheet for sheet in sheets if sheet['sheet'] == selected_sheet]
+        if not sheets:
+            raise WorkbookCandidateError('所选工作表不存在或无法预览')
     provider = providers.get_config(provider_id)
     if not provider:
         raise WorkbookCandidateError("所选供应商模型配置不可用")

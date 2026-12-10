@@ -254,8 +254,12 @@ def recommend_panel(image_bytes, blob, candidates, provider_id=None):
     return {'panel_id': result['panel_id'], 'reason': str(result.get('reason') or '')[:300], 'matches':matches}
 
 
-def propose_source_rules(blob, chart_rules, provider_id=None):
+def propose_source_rules(blob, chart_rules, provider_id=None, selected_sheet=None):
     context = {'x_title': chart_rules.get('x_title'), 'y_title': chart_rules.get('y_title'), 'sheets': _masked_sheets(blob)}
+    if selected_sheet:
+        context['sheets'] = [sheet for sheet in context['sheets'] if sheet['sheet'] == selected_sheet]
+        if not context['sheets']:
+            raise ValueError('所选工作表不存在或无法预览')
     prompt = ('根据图表的坐标轴标题和已遮蔽数值的工作簿预览，推荐最可能的源数据位置。'
               '只返回严格JSON：{"sheet":"工作表名","header_row":1,"start_row":2,'
               '"end_row":100,"name_col":"A","x_col":"C","y_col":"G",'
@@ -266,6 +270,8 @@ def propose_source_rules(blob, chart_rules, provider_id=None):
     result = _model_json(prompt, provider_id=provider_id)
     if result.get('error'):
         raise ValueError('模型无法确定源表规则：' + str(result['error'])[:200])
+    if selected_sheet and result.get('sheet') != selected_sheet:
+        raise ValueError('AI 未能在所选工作表中确定规则')
     return result
 
 
@@ -319,7 +325,7 @@ def as_csv(rows, fields):
     return output.getvalue()
 
 
-def extract_regions(image, plot_box, axes, box_size, minimum_area=5):
+def extract_regions(image, plot_box, axes, box_size, minimum_area=5, text_boxes=None):
     """依据图像和刻度规则切分有颜色的散点区域。像素坐标以输入图左上角为原点。"""
     height, width = image.shape[:2]
     x0, y0, x1, y1 = map(int, plot_box)
@@ -353,6 +359,17 @@ def extract_regions(image, plot_box, axes, box_size, minimum_area=5):
     background = float(np.median(brightness))
     neutral = (saturation < 40) & (np.abs(brightness.astype(float) - background) > 28)
     neutral = neutral.astype(np.uint8) * 255
+    # Remove OCR-confirmed text from the neutral ink mask only. Colored markers
+    # remain available even when an annotation is close to a data point.
+    for text in text_boxes or []:
+        if float(text.get('conf', 0)) < 0.5 or not str(text.get('text', '')).strip():
+            continue
+        left = max(0, int(math.floor(text['x0'])) - x0 - 1)
+        right = min(x1 - x0, int(math.ceil(text['x1'])) - x0 + 2)
+        top = max(0, int(math.floor(text['y0'])) - y0 - 1)
+        bottom = min(y1 - y0, int(math.ceil(text['y1'])) - y0 + 2)
+        if left < right and top < bottom:
+            neutral[top:bottom, left:right] = 0
     for kernel in ((max(12, (x1-x0)//4), 1), (1, max(12, (y1-y0)//4))):
         lines = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kernel))
         neutral = cv2.subtract(neutral, lines)

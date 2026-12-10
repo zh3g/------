@@ -49,7 +49,6 @@ def main() -> None:
         return
 
     load_model_key()
-    security.admin_token()
     from backend.app import create_app
     from waitress import serve
 

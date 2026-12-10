@@ -154,8 +154,9 @@ const outerLabels = computed(() => {
 
 <template>
   <div v-if="image && W && H && geometry" class="pie-wrap">
+    <img :src="image" alt="饼图识别输入" class="pie-image"
+      :style="{ left: `${PAD_L / (W + PAD_L + PAD_R) * 100}%`, top: `${PAD_T / (H + PAD_T + PAD_B) * 100}%`, width: `${W / (W + PAD_L + PAD_R) * 100}%`, height: `${H / (H + PAD_T + PAD_B) * 100}%` }" />
     <svg :viewBox="viewBox" aria-label="饼图扇区识别标注">
-      <image :href="image" x="0" y="0" :width="W" :height="H" />
       <g v-for="item in innerSlices" :key="item.key">
         <path :d="item.path" :fill="hasComparison ? item.color : 'none'" :fill-opacity="hasComparison ? 0.28 : 0" :stroke="item.color" stroke-width="2.2" />
         <text :x="item.numberAt.x" :y="item.numberAt.y" :fill="item.color" font-size="15" font-weight="700" text-anchor="middle" dominant-baseline="central" class="label-stroke">{{ item.number }}</text>
@@ -175,7 +176,8 @@ const outerLabels = computed(() => {
 
 <style scoped>
 .pie-wrap { position: relative; max-width: 880px; margin: 12px 0; }
-.pie-wrap svg { display: block; width: 100%; height: auto; }
+.pie-image { position: absolute; display: block; }
+.pie-wrap svg { position: relative; z-index: 1; pointer-events: none; display: block; width: 100%; height: auto; }
 .pie-note { color: var(--muted); font-size: 12px; }
 .label-stroke { paint-order: stroke; stroke: rgba(255, 255, 255, 0.85); stroke-width: 3px; stroke-linejoin: round; }
 </style>

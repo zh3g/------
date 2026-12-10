@@ -4,8 +4,8 @@ Routes
 ------
 GET    /api/health
 GET    /api/providers
-POST   /api/providers                (X-Admin-Token)
-DELETE /api/providers/<id>           (X-Admin-Token)
+POST   /api/providers
+DELETE /api/providers/<id>
 POST   /api/audits                   multipart: pdf, source?, provider_id?, mode?
 GET    /api/audits/<id>
 GET    /api/audits/<id>/pdf
@@ -74,13 +74,6 @@ def create_app():
 
 def _error(message, status=400):
     return jsonify({"error": str(message)}), status
-
-
-def _require_admin():
-    token = request.headers.get("X-Admin-Token")
-    if not security.check_admin_token(token):
-        return _error("需要有效的 X-Admin-Token", 401)
-    return None
 
 
 def _public_finding(finding, resolutions):
@@ -1495,7 +1488,7 @@ def _register_routes(app):
             if not source:
                 return _error('请上传 XLSX 源表', 400)
             chart = json.loads(request.form.get('chart') or '{}')
-            return jsonify(propose_aggregation_rule(source.read(), chart))
+            return jsonify(propose_aggregation_rule(source.read(), chart, selected_sheet=request.form.get('sheet') or None))
         except (ValueError, TypeError, KeyError) as exc:
             return _error(str(exc), 422)
         except Exception:
@@ -1666,7 +1659,7 @@ def _register_routes(app):
             candidate = json.loads(request.form.get('candidate') or 'null')
             crop, evidence = _reader_crop(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate, 'scatter')
             image_rule = propose_image_rules(crop, provider_id=request.form.get('provider_id'))
-            source_rule = propose_source_rules(source.read(), image_rule, provider_id=request.form.get('provider_id'))
+            source_rule = propose_source_rules(source.read(), image_rule, provider_id=request.form.get('provider_id'), selected_sheet=request.form.get('sheet') or None)
             image_rule = {**image_rule, 'reader_input_sha256': evidence['enhancement']['output_sha256']}
             return jsonify({'image_rule': image_rule, 'source_rule': source_rule,
                             **evidence})
@@ -1698,17 +1691,25 @@ def _register_routes(app):
                 raise ValueError('绘图区无效')
             axes = (image_rule['x_ticks'], image_rule['y_ticks'])
             sources = extract_source(source.read(), source_rule)
+            try:
+                from .chart_upload import _ocr_boxes
+                text_boxes = _ocr_boxes(image)
+            except Exception:
+                app.logger.warning('散点图文字检测失败，未排除文字', exc_info=True)
+                text_boxes = []
             sizes = [max(1, round(short_side * n / 304)) for n in (6, 4, 2)]
             runs = []
             for size in sizes:
-                regions, slopes = extract_regions(image, box, axes, size)
+                regions, slopes = extract_regions(image, box, axes, size, text_boxes=text_boxes)
                 if not regions:
                     raise ValueError('绘图区未找到可读的红色或蓝色色块，请检查裁剪、规则和图中颜色')
                 report = compare_regions(regions, sources, slopes[0] + 0.0000005, 4 * slopes[1] + 0.0000005)
                 csv_rows = []
                 region_boxes = []
+                regions_by_id = {}
                 source_region_ids = [[] for _ in range(report['source_count'])]
                 for region in report.pop('regions'):
+                    regions_by_id[str(region['id'])] = region
                     region_boxes.append({key: region[key] for key in ('id', 'color', 'pixel_box', 'candidate_count')})
                     for source_index in region.pop('source_indices'):
                         source_region_ids[source_index].append(str(region['id']))
@@ -1720,8 +1721,23 @@ def _register_routes(app):
                 source_comparison = [{**row, 'candidate_count': count, 'region_ids': ','.join(region_ids),
                                       'result': '存在位置候选' if count else '无候选，请检查'}
                                      for row, count, region_ids in zip(valid_sources, source_counts, source_region_ids)]
+                for row in source_comparison:
+                    ids = row['region_ids'].split(',') if row['region_ids'] else []
+                    region = regions_by_id.get(ids[0]) if len(ids) == 1 else None
+                    if region and region['candidate_count'] == 1:
+                        for axis in ('x', 'y'):
+                            center = (region[axis + 'min'] + region[axis + 'max']) / 2
+                            source_value = float(row[axis])
+                            row['chart_' + axis] = center
+                            row[axis + '_absolute_error'] = abs(center - source_value)
+                            row[axis + '_relative_error'] = (abs(center - source_value) / abs(source_value)
+                                                             if source_value != 0 else None)
+                        row['result'] = '唯一候选（区域中心估计）'
+                    elif ids:
+                        row['result'] = '多个候选，待复核'
                 source_comparison.extend({**row, 'candidate_count': '', 'result': '不可比较'} for row in invalid_sources)
-                report['source_comparison_csv'] = as_csv(source_comparison, ['name','x','y','status','sheet','x_cell','y_cell','candidate_count','region_ids','result'])
+                report['source_comparison_csv'] = as_csv(source_comparison, ['name','x','y','chart_x','chart_y','x_absolute_error','y_absolute_error','x_relative_error','y_relative_error','status','sheet','x_cell','y_cell','candidate_count','region_ids','result'])
+                report['source_rows'] = source_comparison
                 report['box_size'] = size
                 report['region_boxes'] = region_boxes
                 report['region_rows'] = csv_rows
@@ -1807,6 +1823,7 @@ def _register_routes(app):
             result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                       **({'selected_sheet': request.form['sheet']} if request.form.get('sheet') else {}),
                                        **({"expected_panel_label": provenance["candidate_label"]}
                                           if provenance.get("candidate_label") else {}),
                                        **({"figure_context": (source_bytes, provenance["crop_pixel_box"])}
@@ -1995,7 +2012,6 @@ def _register_routes(app):
             "status": "ok",
             "version": "0.1.0",
             "data_dir": str(config.DATA_DIR),
-            "admin_token_source": security.admin_token_source(),
             "frontend_dist": str(config.FRONTEND_DIST),
             "frontend_available": (config.FRONTEND_DIST / "index.html").exists(),
             "time": utc_now(),
@@ -2007,9 +2023,6 @@ def _register_routes(app):
 
     @app.post("/api/providers")
     def create_provider():
-        denied = _require_admin()
-        if denied:
-            return denied
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return _error("需要 JSON 请求体")
@@ -2021,9 +2034,6 @@ def _register_routes(app):
 
     @app.put("/api/providers/<provider_id>")
     def update_provider(provider_id):
-        denied = _require_admin()
-        if denied:
-            return denied
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return _error("需要 JSON 请求体")
@@ -2034,9 +2044,6 @@ def _register_routes(app):
 
     @app.delete("/api/providers/<provider_id>")
     def remove_provider(provider_id):
-        denied = _require_admin()
-        if denied:
-            return denied
         try:
             removed = providers.delete_provider(provider_id)
         except providers.ProviderError as exc:

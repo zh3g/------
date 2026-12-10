@@ -1224,7 +1224,7 @@ def _auto_source_rule(candidates, extract, chart, points, review_reason, *, ambi
 
 def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None, chart_id=None,
                        source_name=None, use_cwh=False, chart_snapshot=None, auto_source=False, figure_context=None,
-                       expected_panel_label=None):
+                       expected_panel_label=None, selected_sheet=None):
     """Read only the image, then independently extract and compare workbook/CSV values."""
     from itsdangerous import BadData
     from . import workbook_candidates, csv_candidates
@@ -1353,15 +1353,15 @@ def analyze_structured(image_bytes, xlsx_bytes, provider_id=None, candidate=None
                 "scope_note": "视觉模型仅读取图像；CSV AI 仅读取数字遮蔽结构；Python 从原 CSV 提取并比较，来源为 CSV 记录/列。"})
 
     select = _analyze_workbook if use_cwh else _select_workbook
-    result = select(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source)
+    result = select(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source, **({'selected_sheet': selected_sheet} if selected_sheet else {}))
     return retain_reading_for_source_retry(result)
 
 
-def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False):
+def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False, selected_sheet=None):
     """Map a workbook after the crop-only observation has been finalized."""
     from . import workbook_candidates
     try:
-        return _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source)
+        return _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source, **({'selected_sheet': selected_sheet} if selected_sheet else {}))
     except workbook_candidates.WorkbookCandidateError as exc:
         if candidate is not None:
             raise
@@ -1390,7 +1390,7 @@ def _analyze_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate
                            "display": "请选择工作表和区间", "note": str(exc)}, "selection_source": None}
 
 
-def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False):
+def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate, selection_token, auto_source=False, selected_sheet=None):
     from . import workbook_candidates
     review_reason = None
     observed_panel = (chart_info.get("observation") or {}).get("panel_label")
@@ -1421,6 +1421,7 @@ def _select_workbook(chart_info, chart_rows, xlsx_bytes, provider_id, candidate,
             chart_series=chart_info["chart_legend_series"],
             chart_types=chart_info["chart_types"],
             chart_keys=[(r["category"], r["series"]) for r in chart_rows],
+            **({'selected_sheet': selected_sheet} if selected_sheet else {}),
             **({"panel_label": panel_label} if panel_label else {}),
             **({"facet_labels":chart_info["facet_sample_labels"]} if chart_info.get("facet_sample_labels") else {}))
         if auto_source:

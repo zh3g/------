@@ -3,8 +3,8 @@
  * 约定（与后端联调）：
  *   GET    /api/health
  *   GET    /api/providers                       -> {providers:[{id,name,base_url,model,has_key}], default_id}
- *   POST   /api/providers      X-Admin-Token     {name,base_url,model,api_key} -> {provider}
- *   DELETE /api/providers/<id> X-Admin-Token
+ *   POST   /api/providers      {name,base_url,model,api_key} -> {provider}
+ *   DELETE /api/providers/<id>
  *   POST   /api/audits         multipart(pdf, source?, provider_id?, mode?)
  *   GET    /api/audits/<id>    -> {id,status,error,pdf_name,source_name,findings,events}
  *   GET    /api/audits/<id>/pdf           原始 PDF
@@ -47,7 +47,7 @@ function errorText(payload, fallback, status) {
 }
 
 function httpFallback(status) {
-  if (status === 401 || status === 403) return `没有权限（HTTP ${status}），请检查管理员令牌。`
+  if (status === 401 || status === 403) return `没有权限（HTTP ${status}）。`
   if (status === 404) return '接口不存在（HTTP 404），请确认后端已挂载该路由。'
   if (status >= 500) return `后端服务异常（HTTP ${status}），请稍后重试。`
   return `请求失败（HTTP ${status}）`
@@ -80,24 +80,21 @@ export const api = {
 
   listProviders: (opts) => request('/api/providers', opts),
 
-  createProvider: ({ adminToken, name, baseUrl, model, apiKey }) =>
+  createProvider: ({ name, baseUrl, model, apiKey }) =>
     request('/api/providers', {
       method: 'POST',
-      headers: { 'X-Admin-Token': adminToken || '' },
       json: { name, base_url: baseUrl, model, api_key: apiKey }
     }),
 
-  updateProvider: (id, { adminToken, name, baseUrl, model, apiKey }) =>
+  updateProvider: (id, { name, baseUrl, model, apiKey }) =>
     request(`/api/providers/${encodeURIComponent(id)}`, {
       method: 'PUT',
-      headers: { 'X-Admin-Token': adminToken || '' },
       json: { name, base_url: baseUrl, model, api_key: apiKey }
     }),
 
-  deleteProvider: (id, adminToken) =>
+  deleteProvider: (id) =>
     request(`/api/providers/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: { 'X-Admin-Token': adminToken || '' }
+      method: 'DELETE'
     }),
 
   createAudit: ({ pdf, source, providerId, mode, analysisPage, analysisFocus, onProgress }) =>

@@ -632,7 +632,7 @@ def _detect_count_in_sheet(sheet, header_row, max_col, labels, printed, bucket_s
     return local_best
 
 
-def auto_detect_aggregation(blob, chart):
+def auto_detect_aggregation(blob, chart, selected_sheet=None):
     """Deterministically infer a weighted/count rule from the real workbook layout."""
     labels, printed = _slice_labels_and_printed(chart)
     # 没有完整的图读数值就无法做拟合，宁可交给 AI 也不盲目猜测
@@ -649,6 +649,8 @@ def auto_detect_aggregation(blob, chart):
         if len(workbook.worksheets) > MAX_SHEETS:
             return None
         for sheet in workbook.worksheets:
+            if selected_sheet and sheet.title != selected_sheet:
+                continue
             max_row, max_col = sheet.max_row or 0, sheet.max_column or 0
             if not max_row or max_col > MAX_COLS:
                 continue
@@ -668,9 +670,9 @@ def auto_detect_aggregation(blob, chart):
     return best["rule"]
 
 
-def propose_aggregation_rule(blob, chart):
+def propose_aggregation_rule(blob, chart, selected_sheet=None):
     """Recommend sheet/group/filter coordinates using masked workbook previews."""
-    detected = auto_detect_aggregation(blob, chart)
+    detected = auto_detect_aggregation(blob, chart, selected_sheet=selected_sheet)
     if detected is not None:
         detected["reason"] = "程序根据工作表结构自动识别"
         detected["uncertain"] = False
@@ -678,6 +680,10 @@ def propose_aggregation_rule(blob, chart):
     if not isinstance(chart, dict) or not isinstance(chart.get("points"), list):
         raise PieAggregationError("图读结果无效")
     sheets = workbook_preview(blob)
+    if selected_sheet:
+        sheets = [sheet for sheet in sheets if sheet['sheet'] == selected_sheet]
+        if not sheets:
+            raise PieAggregationError('所选工作表不存在或无法预览')
     context = {
         "chart_type": chart.get("chart_type", "pie"),
         "slice_labels": [str(p.get("category", ""))[:MAX_LABEL_LEN]

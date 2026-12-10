@@ -34,7 +34,7 @@ function key(e) {
   </div>
   <div v-if="both" class="crop-controls" :style="bounds">
     <span v-if="split > 12" class="left">原图</span>
-    <span v-if="split < 88" class="right">识别输入图</span>
+    <span v-if="split < 88" class="right">增强后</span>
     <button type="button" role="separator" aria-label="移动原图与增强图的分界线" aria-orientation="vertical"
       aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(split)" :style="{left: split + '%'}"
       @pointerdown="down" @pointermove="e => e.currentTarget.hasPointerCapture(e.pointerId) && move(e)"
