@@ -946,6 +946,36 @@ function percent(value) {
   return value == null ? '无法计算' : `${(value * 100).toFixed(2)}%`
 }
 
+function csvCell(value) {
+  const s = String(value ?? '')
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+// 把饼图几何预测的 points 组装成可直接下载的 CSV
+function buildPredictedCsv(chart) {
+  const header = ['扇区编号', '类别', '预测占比(%)', '单位', '数据来源', '起始角度', '结束角度']
+  const lines = [header.map(csvCell).join(',')]
+  for (const [i, p] of (chart?.points || []).entries()) {
+    const a0 = p.slice?.start_angle
+    const a1 = p.slice?.end_angle
+    const row = [
+      i + 1,
+      p.category ?? '',
+      p.value == null ? '' : Number(p.value).toFixed(2),
+      p.unit ?? '',
+      p.value_source ?? '',
+      a0 == null ? '' : Number(a0).toFixed(2),
+      a1 == null ? '' : Number(a1).toFixed(2),
+    ]
+    lines.push(row.map(csvCell).join(','))
+  }
+  return lines.join('\r\n')
+}
+
+function downloadPredictedCsv() {
+  downloadCsv(buildPredictedCsv(generalResult.value?.chart), 'pie_geometry_predicted.csv')
+}
+
 function downloadCsv(text, name) {
   if (!text) return
   const blob = new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' })
@@ -1179,6 +1209,7 @@ function geometryText(position, axis) {
           <li><span class="pie-dot" style="background:#e11d48"></span>印刷真值</li>
           <li><span class="pie-dot" style="background:#ea580c"></span>几何预测值</li>
         </ul>
+        <button class="ghost predicted-csv-btn" @click="downloadPredictedCsv">下载预测 CSV（含全部扇区预测占比）</button>
       </div>
 
       <p v-if="source && !workbookSelected">通用源表比较需要 XLSX 或 XLSM 工作簿。</p>
