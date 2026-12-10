@@ -1,17 +1,17 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { defaultProviderId } from '../store'
 
 const API = '/api/chart-upload'
 const POST_TIMEOUT_MS = 200000
 
 const file = ref(null)
+const imgUrl = ref('')
 const sourceFile = ref(null)
 const busy = ref(false)
 const error = ref('')
 const result = ref(null)
 const dragOver = ref(false)
-const sourceDragOver = ref(false)
 const tried = ref(0)
 
 const compareBusy = ref(false)
@@ -22,6 +22,16 @@ const compareMeta = ref(null)
 const points = computed(() => result.value?.chart?.points || [])
 const haveCount = computed(() => points.value.filter((p) => p.value != null).length)
 const isPieChart = computed(() => isPie(result.value?.chart?.chart_type))
+const maxAbs = computed(() => {
+  const rows = compareRows.value || []
+  const list = []
+  rows.forEach((r) => {
+    if (typeof r.imageValue === 'number') list.push(Math.abs(r.imageValue))
+    if (typeof r.sourceValue === 'number') list.push(Math.abs(r.sourceValue))
+  })
+  const m = Math.max(...list, 0)
+  return m > 0 ? m : 1
+})
 
 function isPie(type) {
   const s = String(type || '').toLowerCase()
@@ -41,13 +51,22 @@ function finiteNum(v) {
   return typeof v === 'number' && Number.isFinite(v)
 }
 
+function releaseImg() {
+  if (imgUrl.value) {
+    URL.revokeObjectURL(imgUrl.value)
+    imgUrl.value = ''
+  }
+}
+
 function pickFile(files) {
   const f = Array.from(files || []).find((x) => /image\/(png|jpe?g)/.test(x.type))
   if (!f) {
     error.value = '请选择 PNG 或 JPG 图片'
     return
   }
+  releaseImg()
   file.value = f
+  imgUrl.value = URL.createObjectURL(f)
   runRead()
 }
 
@@ -68,9 +87,8 @@ function onDrop(e) {
   pickFile(e.dataTransfer.files)
 }
 
-function onSourceDrop(e) {
-  sourceDragOver.value = false
-  pickSource(e.dataTransfer.files)
+function openFullImage() {
+  if (imgUrl.value) window.open(imgUrl.value, '_blank')
 }
 
 function buildForm() {
@@ -113,7 +131,6 @@ async function runRead() {
       tried.value = attempt + 1
       try {
         let body = await readOnce('/general/read')
-        // 饼图改走带量角器几何预测的接口，确保无印刷值也能拿到占比
         if (isPie(body.chart?.chart_type)) body = await readOnce('/general/pie-read')
         result.value = body
         lastErr = null
@@ -148,7 +165,6 @@ function normalizeCompareRows(rows) {
       absError,
       relError,
       status: r.status,
-      sourceCell: r.source_cell || '',
     }
   })
 }
@@ -159,7 +175,7 @@ async function runCompare() {
     return
   }
   if (!sourceFile.value) {
-    compareError.value = '请先上传源表'
+    compareError.value = '请先选择源表'
     return
   }
   compareBusy.value = true
@@ -169,7 +185,6 @@ async function runCompare() {
   try {
     const chart = result.value.chart
     if (isPie(chart.chart_type)) {
-      // 饼图：先让后端给出聚合规则，再按规则聚合并对比（相对误差 8%）
       const proposalForm = new FormData()
       proposalForm.append('source', sourceFile.value)
       proposalForm.append('chart', JSON.stringify(chart))
@@ -192,7 +207,6 @@ async function runCompare() {
       }
       compareRows.value = normalizeCompareRows(out.rows)
     } else {
-      // 非饼图：确定性按标签对齐整表，直接给出图读值/源表值/绝对与相对误差
       const compareForm = new FormData()
       compareForm.append('source', sourceFile.value)
       compareForm.append('chart', JSON.stringify(chart))
@@ -214,6 +228,7 @@ async function runCompare() {
 }
 
 function reset() {
+  releaseImg()
   file.value = null
   sourceFile.value = null
   result.value = null
@@ -265,132 +280,180 @@ function statusClass(status) {
   return 'st-warn'
 }
 
+function fmtNumber(v, digits = 4) {
+  if (v == null) return '—'
+  const abs = Math.abs(v)
+  if (abs >= 1000) return v.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  if (abs >= 1) return v.toFixed(Math.min(2, digits))
+  return v.toFixed(digits)
+}
+
 function fmtAbs(v) {
-  return v == null ? '—' : v.toFixed(4)
+  if (v == null) return '—'
+  const sign = v > 0 ? '+' : ''
+  return sign + fmtNumber(v)
 }
 
 function fmtRel(v) {
   return v == null ? '—' : (v * 100).toFixed(2) + '%'
 }
+
+function barWidth(v) {
+  if (typeof v !== 'number') return '0%'
+  return Math.min(100, (Math.abs(v) / maxAbs.value) * 100) + '%'
+}
+
+onBeforeUnmount(releaseImg)
 </script>
 
 <template>
   <div class="one-piece">
     <section class="card op-card">
       <div class="op-head">
-        <h2>一键通用图识别</h2>
-        <p>上传散点、折线、柱状或饼图，AI 直接识别整图；再上传对应源表（XLSX/CSV），一键对比相对与绝对误差。</p>
+        <div>
+          <h2>一键通用图识别</h2>
+          <p>上传散点、折线、柱状或饼图，AI 直接识别整图；再选对应源表（XLSX/CSV），一键对比相对与绝对误差。</p>
+        </div>
       </div>
 
+      <!-- 图片：完整预览 -->
       <div
-        class="dropzone"
+        class="img-shell"
         :class="{ over: dragOver, disabled: busy }"
-        @click="!busy && $refs.fileInput.click()"
         @dragover.prevent="dragOver = true"
         @dragleave.prevent="dragOver = false"
         @drop.prevent="onDrop">
-        <template v-if="!file">
-          <strong>点击选择或拖入图片</strong>
-          <span>支持 PNG / JPG</span>
+        <template v-if="!imgUrl">
+          <div class="img-empty" @click="!busy && $refs.fileInput.click()">
+            <div class="img-empty-icon">＋</div>
+            <strong>点击选择或拖入图片</strong>
+            <span>支持 PNG / JPG，整图完整显示</span>
+          </div>
         </template>
         <template v-else>
-          <strong>{{ file.name }}</strong>
-          <span>{{ busy ? `识别中…（第 ${tried} 次尝试）` : '已选择' }}</span>
+          <div class="img-frame">
+            <img :src="imgUrl" alt="输入图片" class="op-img" @click="openFullImage" />
+            <div class="img-bar">
+              <span class="img-name" :title="file.name">{{ file.name }}</span>
+              <span v-if="busy" class="img-state">识别中…（第 {{ tried }} 次）</span>
+              <span v-else class="img-state ok">已识别</span>
+              <button class="btn-mini" @click.stop="!busy && $refs.fileInput.click()">换图</button>
+            </div>
+          </div>
         </template>
         <input ref="fileInput" type="file" accept="image/png,image/jpeg" hidden @change="pickFile($event.target.files)" />
       </div>
 
-      <div v-if="busy" class="op-state">AI 正在识别整图，请稍候…</div>
+      <div v-if="busy" class="op-state"><span class="spinner"></span> AI 正在识别整图，请稍候…</div>
       <div v-if="error" class="op-error">
         <span>{{ error }}</span>
         <button class="ghost" @click="runRead">重试</button>
       </div>
 
+      <!-- 识图结果 -->
       <div v-if="result" class="op-result">
-        <div class="op-meta">
-          <span>识别类型：<strong>{{ normalizeType(result.chart.chart_type) }}</strong>（原始：{{ result.chart.chart_type }}）</span>
-          <span>共 {{ points.length }} 项，成功读值 {{ haveCount }} 项</span>
+        <div class="result-head">
+          <div class="chips">
+            <span class="chip type">{{ normalizeType(result.chart.chart_type) }}</span>
+            <span class="chip">共 {{ points.length }} 项</span>
+            <span class="chip ok">读值 {{ haveCount }} 项</span>
+          </div>
+          <div class="head-actions">
+            <button class="ghost sm" @click="downloadCsv">下载识图 CSV</button>
+            <button class="ghost sm" @click="runRead">重新识别</button>
+            <button class="ghost sm" @click="reset">清空</button>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table>
+
+        <div class="table-wrap excel">
+          <table class="excel-table">
             <thead>
-              <tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr>
+              <tr>
+                <th class="c-idx">#</th>
+                <th>类别</th>
+                <th>系列</th>
+                <th class="c-num">数值</th>
+                <th>单位</th>
+                <th>来源</th>
+              </tr>
             </thead>
             <tbody>
               <tr v-for="(p, i) in points" :key="i">
+                <td class="c-idx">{{ i + 1 }}</td>
                 <td>{{ p.category }}</td>
-                <td>{{ p.series }}</td>
-                <td>{{ p.value ?? '未知' }}</td>
-                <td>{{ p.unit }}</td>
-                <td>{{ p.value_source }}</td>
+                <td class="c-dim">{{ p.series }}</td>
+                <td class="c-num mono">{{ p.value == null ? '未知' : fmtNumber(p.value) }}</td>
+                <td class="c-dim">{{ p.unit }}</td>
+                <td><span class="tag" :class="p.value_source === 'printed' ? 'tag-solid' : 'tag-line'">{{ p.value_source }}</span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="op-actions">
-          <button class="ghost" @click="downloadCsv">下载识图 CSV</button>
-          <button class="ghost" @click="runRead">重新识别</button>
-          <button class="ghost" @click="reset">换一张图</button>
-        </div>
 
-        <div class="source-block">
-          <h3>源表对比</h3>
-          <div
-            class="source-zone"
-            :class="{ over: sourceDragOver, disabled: compareBusy }"
-            @click="!compareBusy && $refs.sourceInput.click()"
-            @dragover.prevent="sourceDragOver = true"
-            @dragleave.prevent="sourceDragOver = false"
-            @drop.prevent="onSourceDrop">
-            <template v-if="!sourceFile">
-              <strong>点击选择或拖入源表</strong>
-              <span>支持 XLSX / XLSM / CSV</span>
-            </template>
-            <template v-else>
-              <strong>{{ sourceFile.name }}</strong>
-              <span>已选择，可重新替换</span>
-            </template>
-            <input ref="sourceInput" type="file" accept=".xlsx,.xlsm,.csv" hidden @change="pickSource($event.target.files)" />
+        <!-- 源表对比 -->
+        <div class="cmp-block">
+          <div class="cmp-head">
+            <h3>源表对比</h3>
+            <div class="src-line">
+              <button class="ghost sm" :disabled="compareBusy" @click="$refs.sourceInput.click()">
+                {{ sourceFile ? '更换源表' : '选择源表' }}
+              </button>
+              <span class="src-name" :title="sourceFile?.name">{{ sourceFile ? sourceFile.name : '未选择（XLSX / XLSM / CSV）' }}</span>
+              <button class="primary sm" :disabled="compareBusy || !sourceFile" @click="runCompare">
+                {{ compareBusy ? '对比中…' : '开始对比' }}
+              </button>
+              <button v-if="compareRows" class="ghost sm" @click="downloadCompareCsv">下载对比 CSV</button>
+              <input ref="sourceInput" type="file" accept=".xlsx,.xlsm,.csv" hidden @change="pickSource($event.target.files)" />
+            </div>
           </div>
 
-          <div class="compare-actions">
-            <button class="primary" :disabled="compareBusy || !sourceFile" @click="runCompare">
-              {{ compareBusy ? '对比中…' : '开始对比' }}
-            </button>
-            <button v-if="compareRows" class="ghost" @click="downloadCompareCsv">下载对比 CSV</button>
-            <span v-if="isPieChart" class="hint">饼图按聚合规则自动分桶后对比</span>
-          </div>
           <div v-if="compareError" class="op-error cmp-error"><span>{{ compareError }}</span></div>
 
           <div v-if="compareRows" class="compare-result">
             <div v-if="compareMeta" class="cmp-meta">
-              <span v-if="compareMeta.total != null">
-                符合 <strong>{{ compareMeta.correct }}</strong> / {{ compareMeta.total }} 项
+              <span class="score" :class="compareMeta.matched && compareMeta.correct === compareMeta.matched ? 'ok' : ''">
+                符合 {{ compareMeta.correct }} / {{ compareMeta.total }} 项
                 <em v-if="compareMeta.accuracy != null">（一致率 {{ (compareMeta.accuracy * 100).toFixed(1) }}%）</em>
               </span>
-              <span>{{ compareMeta.toleranceLabel }}</span>
+              <span class="tol">{{ compareMeta.toleranceLabel }}</span>
             </div>
-            <div class="table-wrap">
-              <table>
+
+            <div class="table-wrap excel">
+              <table class="excel-table">
                 <thead>
                   <tr>
-                    <th>类别</th><th>系列</th><th>图读值</th><th>源表值</th>
-                    <th>绝对误差<br />(图-源)</th><th>相对误差</th><th>状态</th>
+                    <th class="c-idx">#</th>
+                    <th>类别</th>
+                    <th>系列</th>
+                    <th class="c-num">图读值</th>
+                    <th class="c-num">源表值</th>
+                    <th class="c-num">绝对误差</th>
+                    <th class="c-num">相对误差</th>
+                    <th class="c-vis">对比</th>
+                    <th>状态</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="(r, i) in compareRows" :key="i">
+                    <td class="c-idx">{{ i + 1 }}</td>
                     <td>{{ r.category }}</td>
-                    <td>{{ r.series }}</td>
-                    <td>{{ r.imageValue ?? '—' }}</td>
-                    <td>{{ r.sourceValue ?? '—' }}</td>
-                    <td>{{ fmtAbs(r.absError) }}</td>
-                    <td>{{ fmtRel(r.relError) }}</td>
+                    <td class="c-dim">{{ r.series }}</td>
+                    <td class="c-num mono">{{ fmtNumber(r.imageValue) }}</td>
+                    <td class="c-num mono">{{ fmtNumber(r.sourceValue) }}</td>
+                    <td class="c-num mono" :class="r.absError ? 'delta' : ''">{{ fmtAbs(r.absError) }}</td>
+                    <td class="c-num mono" :class="r.relError != null && r.relError > (isPieChart ? 0.08 : 0.05) ? 'bad' : ''">{{ fmtRel(r.relError) }}</td>
+                    <td class="c-vis">
+                      <div class="mbars">
+                        <i class="mb-img" :style="{ width: barWidth(r.imageValue) }"></i>
+                        <i class="mb-src" :style="{ width: barWidth(r.sourceValue) }"></i>
+                      </div>
+                    </td>
                     <td><span class="badge" :class="statusClass(r.status)">{{ r.status }}</span></td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            <p class="mb-legend"><i class="mb-img"></i>图读值 <i class="mb-src"></i>源表值</p>
           </div>
         </div>
       </div>
@@ -403,56 +466,123 @@ function fmtRel(v) {
 .op-card { padding: 22px 24px 24px; }
 .op-head h2 { margin: 0 0 6px; font-size: 18px; }
 .op-head p { margin: 0 0 16px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
-.dropzone {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  padding: 34px 16px; border: 1.5px dashed var(--border); border-radius: 12px;
-  background: var(--surface-2); cursor: pointer; transition: border-color .15s, background .15s;
-}
-.dropzone:hover, .dropzone.over { border-color: var(--primary); background: var(--primary-soft); }
-.dropzone.disabled { cursor: default; opacity: .8; }
-.dropzone strong { font-size: 14px; }
-.dropzone span { font-size: 12px; color: var(--muted); }
-.op-state { margin-top: 14px; font-size: 12.5px; color: var(--primary); }
-.op-error {
-  display: flex; align-items: center; gap: 12px; margin-top: 14px;
-  font-size: 12.5px; color: var(--fail);
-}
-.op-result { margin-top: 18px; }
-.op-meta {
-  display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 12px;
-  font-size: 12.5px; color: var(--text-2);
-}
-.op-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
-.source-block {
-  margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border);
+/* 图片区 */
+.img-shell {
+  border: 1.5px dashed var(--border); border-radius: 12px;
+  background: var(--surface-2); transition: border-color .15s, background .15s;
 }
-.source-block h3 { margin: 0 0 12px; font-size: 15px; }
-.source-zone {
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-  padding: 22px 16px; border: 1.5px dashed var(--border); border-radius: 10px;
-  background: var(--surface-2); cursor: pointer; transition: border-color .15s, background .15s;
+.img-shell.over { border-color: var(--primary); background: var(--primary-soft); }
+.img-shell.disabled { opacity: .85; }
+.img-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 40px 16px; cursor: pointer;
 }
-.source-zone:hover, .source-zone.over { border-color: var(--primary); background: var(--primary-soft); }
-.source-zone.disabled { cursor: default; opacity: .8; }
-.source-zone strong { font-size: 13.5px; }
-.source-zone span { font-size: 12px; color: var(--muted); }
-.compare-actions {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px;
+.img-empty-icon {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--border); color: var(--primary);
+  font-size: 18px; margin-bottom: 2px;
 }
-.compare-actions .hint { font-size: 12px; color: var(--muted); }
-.cmp-error { margin-top: 12px; }
-.compare-result { margin-top: 16px; }
-.cmp-meta {
-  display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 10px;
-  font-size: 12.5px; color: var(--text-2);
+.img-empty strong { font-size: 14px; }
+.img-empty span { font-size: 12px; color: var(--muted); }
+.img-frame { padding: 10px; }
+.op-img {
+  display: block; width: 100%; height: auto; max-height: 460px; object-fit: contain;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px; cursor: zoom-in;
 }
-.cmp-meta em { font-style: normal; color: var(--muted); }
+.img-bar {
+  display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 0 2px;
+  font-size: 12px; color: var(--text-2);
+}
+.img-name { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
+.img-state { color: var(--muted); }
+.img-state.ok { color: var(--pass, #15803d); }
+.btn-mini {
+  margin-left: auto; height: 24px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+  font-size: 12px; cursor: pointer;
+}
+.btn-mini:hover { border-color: var(--primary); color: var(--primary); }
+
+.op-state { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; color: var(--primary); }
+.spinner {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--primary-soft); border-top-color: var(--primary);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.op-error { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 12.5px; color: var(--fail); }
+
+.op-result { margin-top: 18px; }
+.result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 11.5px; padding: 2px 9px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
+}
+.chip.type { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); font-weight: 600; }
+.chip.ok { color: var(--pass, #15803d); border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.1); }
+.head-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Excel 表 */
+.table-wrap.excel {
+  overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 10px;
+  background: #fff;
+}
+.excel-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.excel-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: #f3f5f9; color: var(--text-2); font-weight: 600;
+  padding: 8px 10px; text-align: left; white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.excel-table td { padding: 7px 10px; border-bottom: 1px solid #eef1f5; vertical-align: middle; }
+.excel-table tbody tr:nth-child(even) td { background: #fafbfd; }
+.excel-table tbody tr:hover td { background: var(--primary-soft); }
+.excel-table th.c-num, .excel-table td.c-num { text-align: right; }
+.excel-table .c-idx { width: 42px; text-align: right; color: var(--faint, #98a2b3); font-size: 11.5px; }
+.excel-table .c-dim { color: var(--muted); }
+.excel-table .mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+.excel-table td.delta { color: var(--text-2); }
+.excel-table td.bad { color: #dc2626; font-weight: 600; }
+
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 5px; white-space: nowrap; }
+.tag-solid { background: rgba(59,111,182,.12); color: #2b5aa0; }
+.tag-line { border: 1px solid var(--border); color: var(--muted); }
+
 .badge {
   display: inline-block; padding: 2px 9px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; white-space: nowrap;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
 }
-.st-ok { color: #15803d; background: rgba(34, 197, 94, .14); }
-.st-bad { color: #dc2626; background: rgba(239, 68, 68, .13); }
-.st-warn { color: #b45309; background: rgba(245, 158, 11, .16); }
+.st-ok { color: #15803d; background: rgba(34,197,94,.14); }
+.st-bad { color: #dc2626; background: rgba(239,68,68,.13); }
+.st-warn { color: #b45309; background: rgba(245,158,11,.16); }
+
+/* 对比区 */
+.cmp-block { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+.cmp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.cmp-head h3 { margin: 0; font-size: 15px; }
+.src-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.src-name {
+  max-width: 240px; font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cmp-error { margin-top: 12px; }
+.compare-result { margin-top: 14px; }
+.cmp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin-bottom: 10px; font-size: 12.5px; color: var(--text-2); }
+.cmp-meta .score { font-weight: 600; }
+.cmp-meta .score.ok { color: #15803d; }
+.cmp-meta em { font-style: normal; color: var(--muted); font-weight: 400; }
+.cmp-meta .tol { color: var(--muted); }
+
+.c-vis { width: 120px; }
+.mbars { display: flex; flex-direction: column; gap: 3px; }
+.mbars i, .mb-legend i { display: block; height: 5px; border-radius: 3px; }
+.mb-img { background: linear-gradient(90deg, #3b6fb6, #6f9ad6); }
+.mb-src { background: linear-gradient(90deg, #c9a227, #e0c062); }
+.mb-legend { display: flex; align-items: center; gap: 6px; margin: 8px 2px 0; font-size: 11px; color: var(--muted); }
+.mb-legend i { width: 14px; }
+
+.ghost.sm, .primary.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 </style>
