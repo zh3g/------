@@ -134,8 +134,10 @@ def test_real_panel_from_crop_through_csv(monkeypatch, tmp_path, gene_panel, enh
         assert [r["chart_value"] for r in rows] == pytest.approx(COUNTS, abs=2)
         assert info["image_unit"] == "genes"
     else:
-        assert cv["points_refined"] == 3 and observation["y_axis"]["baseline_value"] == 0
-        assert rows[1]["chart_value"] is None and rows[1]["status"] == "review"
+        assert cv["points_refined"] == 4 and observation["y_axis"]["baseline_value"] == 0
+        assert observation["bar_statistic_evidence"] == "scatter_mean_and_symmetric_caps"
+        assert rows[1]["chart_value"] == pytest.approx(.01181, abs=.004)
+        assert rows[1]["status"] == "recognized" and rows[1]["position"] is not None
         assert [rows[i]["chart_value"] for i in (0, 2, 3)] == pytest.approx([.0617,.7063,.2429], abs=.015)
         blob = local_sample(DATA / "source" / "642752_file02.xlsx").read_bytes()
         sheets = wc.inspect_workbook(blob, chart_labels=labels, bar_labels=set(labels))
@@ -148,7 +150,7 @@ def test_real_panel_from_crop_through_csv(monkeypatch, tmp_path, gene_panel, enh
         result = chart_upload._complete_workbook(info, rows, blob, rule, sheets, None, "AI自动匹配")
         assert [r["source_cell"] for r in result["comparison"]] == ["D14", "D15", "D16", "D17"]
         assert [r["chart_category"] for r in result["comparison"]] == labels
-        assert result["comparison"][1]["comparison_status"] == "review"
+        assert result["comparison"][1]["comparison_status"] == "matched"
 
 
 def test_real_inventory_count_matches_audited_records():
@@ -160,7 +162,31 @@ def test_real_inventory_count_matches_audited_records():
     assert all(len(set(r["source_rows"])) == r["value"] for r in rows)
 
 
+def test_ldh_f_reads_its_four_bar_strokes_instead_of_the_scatter_marks(tmp_path):
+    labels = ["+/+ sham", "-/- sham", "+/+ I/R", "-/- I/R"]
+    with Image.open(local_sample(DATA / "figures" / "642752v2_fig1.png")) as image:
+        path = tmp_path / "panel-f.png"
+        image.crop((5, 419, 352, 868)).save(path)
+    path = Path(enhance_image(path, tmp_path / "enhanced")["enhanced_path"])
+    obs = dict(panel_label="F", chart_type="bar", y_label="LDH", y_unit="U/mL",
+               y_axis=dict(scale="linear", ticks=[dict(value=v, y_ratio=y) for v, y in
+                           [(0, .736), (.5, .558), (1, .378), (1.5, .197)]]),
+               points=[dict(category=c, series="", value_source="axis_position", review_status="ok",
+                            confidence="high", position_x_ratio=x, position_y_ratio=y) for c, x, y in
+                       zip(labels, [.37, .54, .70, .86], [.705, .713, .555, .66])])
+    rows, _, measured = cwh_integration.read_observation(path.read_bytes(), "F", obs)
+    assert measured["cv_refinement"]["ticks_refined"] == 4
+    assert measured["cv_refinement"]["image_size"] == {"width":694, "height":898}
+    assert all(r["unit"] == "U/mL" and r["status"] == "recognized" for r in rows)
+    # Centers of the printed horizontal strokes, measured on the 694 x 898 crop.
+    assert [r["position"]["y"]*898 for r in rows] == pytest.approx([632, 639, 500, 595], abs=1.5)
+    assert [r["position"]["x"]*694 for r in rows] == pytest.approx([258, 370, 482, 594], abs=1.5)
+    assert [r["chart_value"] for r in rows] == pytest.approx([.088, .066, .498, .203], abs=.005)
+
+
 def test_online_signed_axis_with_shifted_x_and_two_summary_columns(monkeypatch, tmp_path):
+    from copy import deepcopy
+    from PIL import ImageDraw
     from backend.cwh_reader.chart_reader import refine_bar_y_ratios_with_cv
     labels = ["+/+ sham", "-/- sham", "+/+ I/R", "-/- I/R"]
     path = tmp_path / "panel.png"
@@ -172,11 +198,13 @@ def test_online_signed_axis_with_shifted_x_and_two_summary_columns(monkeypatch, 
               for c,x,y in zip(labels, [.27,.45,.63,.81], [.54,.55,.36,.48])]
     payload = dict(chart_type="bar", points=points, y_axis=dict(scale="linear", ticks=[
         dict(value=v, y_ratio=r) for v,r in zip([1.5,1,.5,0,-.5],[.125,.27,.415,.56,.705])]))
+    original = deepcopy(payload)
     cv = refine_bar_y_ratios_with_cv(path, payload)
-    assert cv["ticks_refined"] == 5 and cv["points_refined"] == 3
+    assert cv["ticks_refined"] == 5 and cv["points_refined"] == 4
     assert [p["position_x_ratio"] for p in points] == pytest.approx([.378,.537,.697,.858], abs=.01)
     assert points[0]["cv_position_y_ratio"] == pytest.approx((503-.0617*255)/888, abs=.004)
-    assert points[1]["position_y_ratio"] is None and points[1]["review_status"] == "review"
+    assert points[1]["position_y_ratio"] == pytest.approx((503-.0118*255)/888, abs=.002)
+    assert points[1]["review_status"] == "ok"
 
     blob = local_sample(DATA / "source" / "642752_file02.xlsx").read_bytes()
     info = dict(chart_title="未知", value_axis_title="Troponin-I", chart_types=["bar"],
@@ -198,6 +226,31 @@ def test_online_signed_axis_with_shifted_x_and_two_summary_columns(monkeypatch, 
         assert r["absolute_error"] is None and r["relative_error"] is None
     assert "statistic" in result["standard_csv"]
 
+    info["observation"]["bar_statistic_evidence"] = payload["bar_statistic_evidence"]
+    bars[1].update(chart_value=.01155, status="recognized")
+    result = chart_upload._analyze_workbook(info, bars, blob, None, None, None, True)
+    assert [r["source_cell"] for r in result["comparison"]] == ["D14", "D15", "D16", "D17"]
+    assert all(r["comparison_status"] == "matched" for r in result["comparison"])
+
+    # Move only the upper whisker cap. The three dots and zero line remain,
+    # but their mean no longer agrees with the asymmetric whisker midpoint.
+    with Image.open(path) as picture:
+        changed = picture.convert("RGB")
+    x = round(points[1]["position_x_ratio"] * changed.width)
+    y = round(points[1]["whisker_measurement"]["cap_y_px"][0])
+    draw = ImageDraw.Draw(changed)
+    for side in (-1, 1):
+        a, b = sorted((x+side*10, x+side*24))
+        draw.rectangle((a, y-5, b, y+5), fill="white")
+    draw.line((x-20, y-18, x+20, y-18), fill=(190, 0, 75), width=4)
+    draw.line((x, y-18, x, y), fill=(190, 0, 75), width=3)
+    altered_path = tmp_path / "asymmetric.png"
+    changed.save(altered_path)
+    original["bar_statistic_evidence"] = "scatter_mean_and_symmetric_caps"
+    refine_bar_y_ratios_with_cv(altered_path, original)
+    assert "bar_statistic_evidence" not in original
+    assert original["points"][1]["position_y_ratio"] is None
+
 
 def test_inventory_resolves_unique_header_names_from_model():
     blob = local_sample(DATA / "source" / "617125_file31.xlsx").read_bytes()
@@ -205,6 +258,27 @@ def test_inventory_resolves_unique_header_names_from_model():
     rule = dict(inventory_rule(CLASSES), category_col="Class", id_col="Gene", filter_col="With experimental evidence")
     confirmed = wc.validate_candidate(rule, sheets)
     assert [confirmed[k] for k in ("id_col","category_col","filter_col")] == ["A","C","D"]
+
+
+def test_ldh_panel_reports_both_source_values_outside_tolerance_without_rescaling():
+    blob = local_sample(DATA / "source" / "642752_file02.xlsx").read_bytes()
+    labels = ["+/+ sham", "-/- sham", "+/+ I/R", "-/- I/R"]
+    sheets = wc.inspect_workbook(blob, chart_labels=labels, bar_labels=set(labels))
+    rule = dict(sheet="Sheet1", header_row=1, data_start_row=18, data_end_row=21, category_col="C",
+                value_col="D", category_aliases={c: "LDH SCoR2"+c for c in labels}, unit="U/mL", reason="1F LDH")
+    points = [{**p, "chart_id":"F", "unit":"U/mL"} for p in chart_points(labels, [.1, .08, .51, .21])]
+    chart = dict(chart_title="LDH", chart_types=["bar"], value_axis_title="LDH", image_unit="U/mL")
+    def compare():
+        return chart_upload._summary_comparison(chart, points, blob, rule, sheets, {"mean":"D","median":"F"})
+    result = compare()
+    assert result["metric"]["value"] is None and "4 行与两列数值均不符" in result["metric"]["display"]
+    for i, row in enumerate(result["comparison"], 18):
+        assert row["both_summary_values_differ"]
+        assert [a["source_cell"] for a in row["source_alternatives"]] == [f"D{i}", f"F{i}"]
+    points[0]["chart_value"] = 1
+    points[1].update(chart_value=None, status="review")
+    rows = compare()["comparison"]
+    assert not rows[0].get("both_summary_values_differ") and not rows[1].get("both_summary_values_differ")
 
 
 def test_tight_online_panel_retains_rotated_axis_title(monkeypatch):

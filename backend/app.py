@@ -327,7 +327,7 @@ def _save_optional_crop_artifact(crop_artifact, filename, content):
 
 
 def _enhance_crop_artifacts(crop_png, crop_artifact, *, source_pdf=None,
-                            pdf_page=None, crop_box=None, page_image_size=None):
+                            pdf_page=None, crop_box=None, page_image_size=None, bar=False, chart_kind=None):
     """Apply CWH's automatic enhancement and keep the raw crop as evidence."""
     import hashlib
     from io import BytesIO
@@ -342,7 +342,8 @@ def _enhance_crop_artifacts(crop_png, crop_artifact, *, source_pdf=None,
         "output_format": "PNG", "source_sha256": crop_artifact.get("crop_sha256"),
         "output_sha256": crop_artifact.get("crop_sha256"),
         "source_size": None, "output_size": None,
-        "method": "cwh-auto",
+        "method": ("cwh-bar-paper-v2" if bar or chart_kind == "bar" else
+                   "cwh-chart-paper-v2" if chart_kind else "cwh-auto"),
     }
     try:
         with Image.open(BytesIO(crop_png)) as source_image:
@@ -363,10 +364,19 @@ def _enhance_crop_artifacts(crop_png, crop_artifact, *, source_pdf=None,
                 directory = Path(temporary)
                 original = directory / "original.png"
                 original.write_bytes(crop_png)
-                meta = enhance_image(original, directory, preset="auto", **pdf_options)
+                meta = enhance_image(original, directory, preset="bar" if bar or chart_kind else "auto",
+                                     **({"max_scale": 1.0} if chart_kind == "line" else {}), **pdf_options)
                 processed = Path(meta["enhanced_path"]).read_bytes()
             size = meta["enhanced_size"]
             dimensions = [size["width"], size["height"]]
+            # Preserve the line detector's calibrated marker radii, including for PDF rerenders.
+            if chart_kind == "line" and dimensions != enhancement["source_size"]:
+                with Image.open(BytesIO(processed)) as hires:
+                    out = BytesIO()
+                    hires.resize(tuple(enhancement["source_size"]), Image.Resampling.LANCZOS).save(out, "PNG")
+                    processed = out.getvalue()
+                dimensions = enhancement["source_size"]
+                meta["steps_applied"].append("preserve_line_pixel_grid")
             if (len(processed) > _MAX_INPUT_BYTES or max(dimensions) > _MAX_DIMENSION
                     or dimensions[0] * dimensions[1] > _MAX_PIXELS):
                 raise ValueError("增强图超过读图输入限制")
@@ -924,6 +934,31 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, char
     return image.crop(bounded).convert("RGB"), geometry
 
 
+def _enhancement_kind(types):
+    types = set(types or ())
+    if types.intersection({"bar", "grouped_bar", "stacked_bar"}):
+        return "bar"
+    return next((kind for kind in ("line", "scatter", "pie") if kind in types), None)
+
+
+def _reader_crop(blob, filename, candidate, kind, *, image_rule=None):
+    """Bind pixel rules and displayed evidence to the same reader input."""
+    crop, info = _crop_chart_candidate(blob, filename, candidate)
+    evidence = {key: info[key] for key in ("crop_size", "crop_artifact", "crop_preview_data_url", "crop_pixel_box")}
+    if image_rule is not None and not image_rule.get("reader_input_sha256"):
+        # Legacy pixel rules were drawn on the original crop.
+        evidence["enhancement"] = {"status": "legacy_rule", "reader_input": "original",
+                                   "source_size": info["crop_size"]}
+        return crop, evidence
+    image, meta, preview = _enhance_crop_artifacts(
+        crop, info["crop_artifact"], chart_kind=kind, source_pdf=blob if info["pdf_page"] is not None else None,
+        pdf_page=info["pdf_page"], crop_box=info["crop_pixel_box"], page_image_size=info["original_size"])
+    if image_rule is not None and image_rule["reader_input_sha256"] != meta["output_sha256"]:
+        raise ValueError("子图或增强设置已变化，请重新生成图片规则")
+    evidence.update(crop_size=meta["reader_input_size"], enhancement=meta, enhanced_preview_data_url=preview)
+    return image, evidence
+
+
 def _render_candidate_crop_artifacts(image, box, source_bytes, candidate_id,
                                      sibling_boxes=None, *, pdf_page=None, chart_types=(),
                                      ocr_boxes=_OCR_NOT_RUN):
@@ -940,7 +975,8 @@ def _render_candidate_crop_artifacts(image, box, source_bytes, candidate_id,
     artifacts = _save_region_artifacts(source_bytes, candidate_id, crop_png, preview_jpeg)
     _, enhancement, enhanced_preview = _enhance_crop_artifacts(
         crop_png, artifacts, source_pdf=source_bytes if pdf_page is not None else None,
-        pdf_page=pdf_page, crop_box=geometry["crop_pixel_box"], page_image_size=image.size)
+        pdf_page=pdf_page, crop_box=geometry["crop_pixel_box"], page_image_size=image.size,
+        chart_kind=_enhancement_kind(chart_types))
     return crop, geometry, preview_data_url, artifacts, enhancement, enhanced_preview
 
 
@@ -1061,6 +1097,7 @@ def _crop_chart_candidate(blob, filename, candidate):
         "source_filename": Path(filename).name,
         "pdf_page": pdf_page,
         "candidate_id": candidate_id,
+        "candidate_label": candidate.get("label") if isinstance(candidate.get("label"), str) else None,
         "original_box": [round(v, 8) for v in normalized],
         "original_pixel_box": pixel_box,
         "initial_crop_pixel_box": geometry.get("initial_crop_pixel_box", geometry["crop_pixel_box"]),
@@ -1311,14 +1348,9 @@ def _register_routes(app):
                 return _error('请上传图表图片', 400)
             candidate = json.loads(request.form.get('candidate') or 'null')
             source_bytes = uploaded.read()
-            crop, provenance = _crop_chart_candidate(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate)
-            enhanced, enhancement, _ = _enhance_crop_artifacts(
-                crop, provenance['crop_artifact'],
-                source_pdf=source_bytes if provenance['pdf_page'] is not None else None,
-                pdf_page=provenance['pdf_page'], crop_box=provenance['crop_pixel_box'],
-                page_image_size=provenance['original_size'])
+            enhanced, evidence = _reader_crop(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate, _enhancement_kind((candidate or {}).get('chart_types')))
             data = read_chart_direct(enhanced, chart_id=str(candidate.get('id', 'chart')), provider_id=request.form.get('provider_id'))
-            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data), 'crop_size': provenance['crop_size'], 'enhancement': enhancement})
+            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data), **evidence, 'crop_size': evidence['enhancement']['source_size']})
         except VLMChartReaderError as exc:
             return jsonify({'error': str(exc), 'code': exc.code}), 422
         except (ValueError, TypeError, KeyError) as exc:
@@ -1337,25 +1369,12 @@ def _register_routes(app):
                 return _error('请上传图表图片', 400)
             candidate = json.loads(request.form.get('candidate') or 'null')
             source_bytes = uploaded.read()
-            crop, provenance = _crop_chart_candidate(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate)
-            enhanced, enhancement, _ = _enhance_crop_artifacts(
-                crop, provenance['crop_artifact'],
-                source_pdf=source_bytes if provenance['pdf_page'] is not None else None,
-                pdf_page=provenance['pdf_page'], crop_box=provenance['crop_pixel_box'],
-                page_image_size=provenance['original_size'])
+            enhanced, evidence = _reader_crop(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate, 'pie')
             data = read_pie_chart(enhanced, chart_id=str(candidate.get('id', 'chart')),
                                   provider_id=request.form.get('provider_id'))
             import base64
-            from io import BytesIO
-            from PIL import Image
-            reader_image_data_url = ("data:image/png;base64,"
-                                     + base64.b64encode(enhanced).decode("ascii"))
-            with Image.open(BytesIO(enhanced)) as reader_image:
-                reader_size = [reader_image.width, reader_image.height]
-            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data),
-                            'crop_size': reader_size,
-                            'reader_image_data_url': reader_image_data_url,
-                            'enhancement': enhancement})
+            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data), **evidence,
+                            'reader_image_data_url': "data:image/png;base64," + base64.b64encode(enhanced).decode("ascii")})
         except VLMChartReaderError as exc:
             return jsonify({'error': str(exc), 'code': exc.code}), 422
         except (ValueError, TypeError, KeyError) as exc:
@@ -1568,13 +1587,14 @@ def _register_routes(app):
             workbook = source.read(config.MAX_SOURCE_BYTES + 1)
             if len(image) > config.MAX_UPLOAD_BYTES or len(workbook) > config.MAX_SOURCE_BYTES:
                 return _error('输入文件过大', 413)
-            crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            crop, evidence = _reader_crop(image, _safe_name(uploaded.filename, 'figure.png'), candidate, 'line')
             image_rule = line_chart.image_rules(crop)
             label = candidate.get('label') or candidate.get('id', '')
             figure_match = re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
             figure_number = figure_match.group(1) if figure_match else ''
             source_rule = line_chart.source_rules(workbook, image_rule, (request.form.get('sheet') or '').strip(), label, figure_number)
-            return jsonify({'image_rule': image_rule, 'source_rule': source_rule, 'crop_size': provenance['crop_size']})
+            image_rule = {**image_rule, 'reader_input_sha256': evidence['enhancement']['output_sha256']}
+            return jsonify({'image_rule': image_rule, 'source_rule': source_rule, **evidence})
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             return _error('折线图规则生成失败：' + str(exc), 422)
         except Exception:
@@ -1593,14 +1613,14 @@ def _register_routes(app):
             workbook = source.read(config.MAX_SOURCE_BYTES + 1)
             if len(image) > config.MAX_UPLOAD_BYTES or len(workbook) > config.MAX_SOURCE_BYTES:
                 return _error('输入文件过大', 413)
-            crop, provenance = _crop_chart_candidate(image, _safe_name(uploaded.filename, 'figure.png'), candidate)
             image_rule = json.loads(request.form.get('image_rule') or '{}')
+            crop, evidence = _reader_crop(image, _safe_name(uploaded.filename, 'figure.png'), candidate, 'line', image_rule=image_rule)
             source_rule = json.loads(request.form.get('source_rule') or '{}')
             figure_match = re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
             line_chart.validate_source_alignment(workbook, image_rule, source_rule,
                 candidate.get('label') or candidate.get('id', ''), figure_match.group(1) if figure_match else '')
             result = line_chart.run(crop, workbook, image_rule, source_rule, candidate['id'], json.loads(request.form.get('shared_confirmations') or '[]'))
-            result.update({'crop_size': provenance['crop_size'], 'crop_preview_data_url': provenance['crop_preview_data_url'], 'crop_artifact': provenance['crop_artifact']})
+            result.update(evidence)
             return jsonify(result)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             return _error('折线图核验失败：' + str(exc), 422)
@@ -1620,7 +1640,7 @@ def _register_routes(app):
             if len(image_bytes)>config.MAX_UPLOAD_BYTES or len(source_bytes)>config.MAX_SOURCE_BYTES:
                 return _error('输入文件过大', 413)
             candidate=json.loads(request.form.get('candidate') or 'null')
-            crop,provenance=_crop_chart_candidate(image_bytes,_safe_name(uploaded.filename,'figure.png'),candidate)
+            crop, evidence = _reader_crop(image_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate, 'line')
             # Image inference is completed before workbook structure is inspected.
             image_rule=line_chart.image_rules(crop)
             selected_sheet=(request.form.get('sheet') or '').strip()
@@ -1628,8 +1648,7 @@ def _register_routes(app):
             figure_match=re.search(r'fig(?:ure)?[\s_.-]*(\d+)', uploaded.filename or '', re.I)
             table_rule=line_chart.source_rules(source_bytes,image_rule,selected_sheet,label,figure_match.group(1) if figure_match else '')
             result=line_chart.run(crop,source_bytes,image_rule,table_rule,candidate['id'])
-            result.update({'crop_size':provenance['crop_size'],'crop_preview_data_url':provenance['crop_preview_data_url'],
-                           'crop_artifact':provenance['crop_artifact']})
+            result.update(evidence)
             return jsonify(result)
         except (ValueError,KeyError,TypeError,json.JSONDecodeError) as exc:
             return _error('折线图核验失败：'+str(exc),422)
@@ -1645,11 +1664,12 @@ def _register_routes(app):
             if not uploaded or not source or not source.filename.lower().endswith(('.xlsx', '.xlsm')):
                 return _error('请上传图片和对应的 XLSX 源表', 400)
             candidate = json.loads(request.form.get('candidate') or 'null')
-            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
+            crop, evidence = _reader_crop(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate, 'scatter')
             image_rule = propose_image_rules(crop, provider_id=request.form.get('provider_id'))
             source_rule = propose_source_rules(source.read(), image_rule, provider_id=request.form.get('provider_id'))
+            image_rule = {**image_rule, 'reader_input_sha256': evidence['enhancement']['output_sha256']}
             return jsonify({'image_rule': image_rule, 'source_rule': source_rule,
-                            'crop_size': provenance['crop_size']})
+                            **evidence})
         except (ValueError, KeyError, TypeError) as exc:
             return _error(str(exc), 422)
         except Exception:
@@ -1668,7 +1688,7 @@ def _register_routes(app):
             candidate = json.loads(request.form.get('candidate') or 'null')
             image_rule = json.loads(request.form.get('image_rule') or '{}')
             source_rule = json.loads(request.form.get('source_rule') or '{}')
-            crop, provenance = _crop_chart_candidate(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate)
+            crop, evidence = _reader_crop(uploaded.read(), _safe_name(uploaded.filename, 'figure.png'), candidate, 'scatter', image_rule=image_rule)
             image = cv2.imdecode(np.frombuffer(crop, dtype=np.uint8), cv2.IMREAD_COLOR)
             if image is None or image_rule.get('scale') != 'linear':
                 raise ValueError('图片或线性坐标轴规则无效')
@@ -1708,8 +1728,7 @@ def _register_routes(app):
                 report['chart_csv'] = as_csv(csv_rows, ['id','color','pixel_box','xmin','xmax','ymin','ymax','component','candidate_count','status'])
                 runs.append(report)
             return jsonify({'runs': runs, 'weighted': weighted_rates(runs), 'weights': [0.4, 0.3, 0.3],
-                            'crop_size': provenance['crop_size'],
-                            'crop_pixel_box': provenance['crop_pixel_box'],
+                            **evidence,
                             'region_box_coordinates': 'crop_pixel_xyxy_inclusive',
                             'source_csv': as_csv(sources, ['name','x','y','status','sheet','x_cell','y_cell']),
                             'image_rule': image_rule, 'source_rule': source_rule})
@@ -1718,6 +1737,33 @@ def _register_routes(app):
         except Exception:
             app.logger.exception('scatter comparison failed')
             return _error('散点图比较失败，请检查输入和规则', 422)
+
+    @app.get("/api/chart-upload/bar-image/<source>/<candidate>/<artifact>/<filename>")
+    def bar_evidence_image(source, candidate, artifact, filename):
+        """Serve the saved PNG at native resolution for the bar comparison panes."""
+        if not (re.fullmatch(r"[0-9a-f]{24}", source) and re.fullmatch(r"[0-9a-f]{16}", candidate)
+                and re.fullmatch(r"[0-9a-f]{24}", artifact)
+                and re.fullmatch(r"(?:crop|enhanced-cwh-[0-9a-f]{24})\.png", filename)):
+            return _error("子图不存在", 404)
+        root = (config.DATA_DIR / "chart_region_crops").resolve()
+        path = (root / source / candidate / artifact / filename).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return _error("子图不存在", 404)
+        response = send_file(path, mimetype="image/png", conditional=True, max_age=86400)
+        response.cache_control.public = False
+        response.cache_control.private = True
+        return response
+
+    @app.post("/api/chart-upload/bar-scale-diagnostic")
+    def bar_scale_diagnostic():
+        """Explain comparable bar readings, including previously saved reports."""
+        from .chart_diagnostics import bar_scale_discrepancy
+
+        body = request.get_json(silent=True)
+        rows = body.get("comparison") if isinstance(body, dict) else None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            return _error("需要逐柱对照数据")
+        return jsonify(finding=bar_scale_discrepancy(rows))
 
     @app.post("/api/chart-upload/regions/analyze")
     def chart_upload_region_analyze():
@@ -1752,7 +1798,7 @@ def _register_routes(app):
                 crop_bytes, provenance["crop_artifact"],
                 source_pdf=source_bytes if pdf_page is not None else None,
                 pdf_page=pdf_page, crop_box=provenance["crop_pixel_box"],
-                page_image_size=provenance["original_size"])
+                page_image_size=provenance["original_size"], bar=True)
             provenance["enhancement"] = enhancement
             xlsx_bytes = source.read() if source and source.filename else None
             source_name = _safe_name(source.filename, "source.csv") if xlsx_bytes is not None else None
@@ -1761,6 +1807,8 @@ def _register_routes(app):
             result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                       **({"expected_panel_label": provenance["candidate_label"]}
+                                          if provenance.get("candidate_label") else {}),
                                        **({"figure_context": (source_bytes, provenance["crop_pixel_box"])}
                                           if pdf_page is None and request.form.get("source_match") == "auto" else {}),
                                         **({"auto_source": True} if request.form.get("source_match") == "auto" else {}),
@@ -1772,6 +1820,9 @@ def _register_routes(app):
                     "source_crop_sha256": provenance.get("crop_artifact", {}).get("crop_sha256"),
                     "enhancement_status": enhancement.get("status"),
                 })
+            if xlsx_bytes is not None:
+                import hashlib
+                result["standard_file"] = {"name": source_name, "sha256": hashlib.sha256(xlsx_bytes).hexdigest()}
             result["provenance"] = provenance
             result["crop_preview_data_url"] = crop_preview_data_url
             result["enhanced_preview_data_url"] = enhanced_preview_data_url

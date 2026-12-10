@@ -235,7 +235,7 @@ def test_http_line_route_uses_selected_workbook_and_image_before_source(tmp_path
         assert blob==b'cropped' and data==workbook_bytes and panel=='C'
         return {'chart_csv':'same-header\n','standard_csv':'same-header\n'}
     workbook_bytes=workbook()
-    with patch('backend.app._crop_chart_candidate',return_value=(b'cropped',{'crop_size':[2,2],'crop_preview_data_url':'data:image/jpeg;base64,','crop_artifact':{}})), patch.object(line_chart,'image_rules',side_effect=image_rule), patch.object(line_chart,'source_rules',side_effect=source_rule), patch.object(line_chart,'run',side_effect=run):
+    with patch('backend.app._reader_crop',return_value=(b'cropped',{'crop_size':[2,2],'crop_preview_data_url':'data:image/jpeg;base64,','crop_artifact':{}})), patch.object(line_chart,'image_rules',side_effect=image_rule), patch.object(line_chart,'source_rules',side_effect=source_rule), patch.object(line_chart,'run',side_effect=run):
         response=app.test_client().post('/api/chart-upload/line/run',data={'file':(io.BytesIO(b'raw'),'figure.png'),'source':(io.BytesIO(workbook_bytes),'data.xlsx'),'candidate':json.dumps({'id':'C','box':[0,0,1,1]}),'sheet':'实验'},content_type='multipart/form-data')
     assert response.status_code==200
     assert sequence==[('image',b'cropped'),('source',workbook_bytes)]

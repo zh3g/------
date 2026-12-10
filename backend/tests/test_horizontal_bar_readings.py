@@ -1,4 +1,5 @@
-from io import BytesIO
+import csv
+from io import BytesIO, StringIO
 
 import pytest
 from openpyxl import Workbook
@@ -52,17 +53,22 @@ def test_horizontal_facet_id_does_not_hide_shared_proportion_axis():
     assert points[0]["axis"]["axis_id"] == "Moisture"
 
 
-def test_horizontal_outside_ticks_and_invalid_scales_do_not_produce_measurements():
-    axis = {"scale":"linear","ticks":[{"value":0,"x_ratio":.1},{"value":1,"x_ratio":.4}]}
-    pt = {"value_source":"axis_position","category":"one","position_y_ratio":.5,"position_x_ratio":.8,
+def test_horizontal_tip_outside_ticks_uses_its_own_scale_unless_invalid():
+    axis = {"scale":"Linear","ticks":[{"value":0,"x_ratio":.1},{"value":1,"x_ratio":.25}]}
+    pt = {"value_source":"axis_position","category":"one","position_y_ratio":.28,"position_x_ratio":.31,
           "review_status":"ok","confidence":"medium"}
     observation = {"chart_type":"bar","bar_orientation":"horizontal","x_axis":axis,"points":[pt]}
     rows, _, _ = cwh_integration.read_observation(picture(), "B", observation)
-    assert rows[0]["chart_value"] is None
-    axis["ticks"].append({"value":1.001,"x_ratio":.4})
-    pt["position_x_ratio"] = .3
+    # The bar extends from pixel 40 to 120. Its last labelled tick is at pixel 100.
+    assert rows[0]["position"]["x"] == pytest.approx(.3)
+    assert rows[0]["chart_value"] == pytest.approx(4 / 3)
+    assert rows[0]["tick_extrapolated"] and rows[0]["status"] == "recognized"
+    exported = next(csv.DictReader(StringIO(chart_upload.chart_data_csv(rows))))
+    assert exported["tick_extrapolated"] == "true"
+    axis["ticks"].append({"value":1.001,"x_ratio":.25})
     rows, _, _ = cwh_integration.read_observation(picture(), "B", observation)
     assert rows[0]["chart_value"] is None
+    assert not rows[0]["tick_extrapolated"]
 
 
 def test_exact_zero_tick_is_zero_even_when_other_printed_ticks_have_pixel_roundoff():

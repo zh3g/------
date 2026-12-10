@@ -14,22 +14,26 @@ def as_bytes(book):
     return b.getvalue()
 
 
-@pytest.mark.parametrize("start,expected", [(0.7, 0.4), (None, None), (0.95, None)])
-def test_stacked_segment_requires_two_calibrated_edges(tmp_path, start, expected):
+@pytest.mark.parametrize("start,end,expected,extrapolated", [
+    (.7, .38, .4, False), (.95, .38, .7125, True), (.7, .06, .8, True),
+    (None, .38, None, False), (.7, None, None, False), (1.01, .38, None, False),
+])
+def test_stacked_segment_requires_two_calibrated_edges(tmp_path, start, end, expected, extrapolated):
     import csv
     from backend.cwh_reader import chart_reader
 
     point = dict(category="A", series="black", confidence="high", review_status="ok",
-                 value_source="axis_position", position_x_ratio=.5, position_y_ratio=.38,
+                 value_source="axis_position", position_x_ratio=.5, position_y_ratio=end,
                  segment_start_ratio=start)
     chart = dict(chart_type="stacked_bar", points=[point], y_axis=dict(scale="linear",
                  ticks=[dict(value=0, y_ratio=.9), dict(value=1, y_ratio=.1)]))
     result = chart_reader.refine_bar_y_ratios_with_cv(tmp_path / "unused", chart)
-    assert not result["applied"] and point["position_y_ratio"] == .38
+    assert not result["applied"] and point["position_y_ratio"] == end
     path = tmp_path / "chart.csv"
     chart_reader.chart_json_to_csv(chart, path)
     with path.open(encoding="utf-8-sig", newline="") as f:
         row = next(csv.DictReader(f))
+    assert row["tick_extrapolated"] == ("true" if extrapolated else "")
     if expected is None:
         assert row["review_status"] == "review" and not row["value"]
     else:
