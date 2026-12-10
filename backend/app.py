@@ -1329,6 +1329,25 @@ def _register_routes(app):
             app.logger.exception('pie chart reading failed')
             return _error('饼图读取失败，请检查图片和模型配置', 422)
 
+    @app.post("/api/chart-upload/general/auto-compare")
+    def chart_general_auto_compare():
+        """Deterministic label-based alignment used by the one-piece page."""
+        from .auto_align import auto_compare
+        try:
+            source = request.files.get('source')
+            if not source:
+                return _error('请上传 XLSX/CSV 源表', 400)
+            chart = json.loads(request.form.get('chart') or '{}')
+            tolerance = float(request.form.get('tolerance', '0.05'))
+            if not 0 <= tolerance <= 1e9:
+                raise ValueError('误差范围无效')
+            return jsonify(auto_compare(source.read(), source.filename, chart, tolerance))
+        except (ValueError, TypeError, KeyError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('auto compare failed')
+            return _error('源表自动对齐失败，请检查工作表和列', 422)
+
     @app.post("/api/chart-upload/general/source-proposal")
     def chart_general_source_proposal():
         from .general_chart_workflow import propose_source_mapping
