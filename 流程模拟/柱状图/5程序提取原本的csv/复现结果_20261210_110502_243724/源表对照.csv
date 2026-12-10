@@ -1,0 +1,7 @@
+﻿category,series,chart_value,value,unit,absolute_error,relative_error,tolerance_limit,comparison_status,comparison_reason,source_sheet,source_cell,category_cell,series_cell,series_match_basis
+AON/LV,SCoR2+/+,21.5484229841746,20.97,%,0.5784,0.027583,1.0485,matched,图表与源表标签唯一对齐；单位一致,Sheet1,"Sheet1!D2:D2 (mean, n=1)",C2,C2,declared_labels
+AON/LV,SCoR2-/-,7.46184644459541,6.318,%,1.1438,0.181046,0.5,different,图表与源表标签唯一对齐；误差超过逐点容差,Sheet1,"Sheet1!D3:D3 (mean, n=1)",C3,C3,declared_labels
+AON/AAR,SCoR2+/+,49.9252960498136,49.29,%,0.6353,0.012889,2.4645,matched,图表与源表标签唯一对齐；单位一致,Sheet1,"Sheet1!D4:D4 (mean, n=1)",C4,C4,declared_labels
+AON/AAR,SCoR2-/-,16.2158462342071,15.43,%,0.7858,0.05093,0.7715000000000001,different,图表与源表标签唯一对齐；误差超过逐点容差,Sheet1,"Sheet1!D5:D5 (mean, n=1)",C5,C5,declared_labels
+AAR/LV,SCoR2+/+,44.4202277696062,43.78,%,0.6402,0.014624,2.189,matched,图表与源表标签唯一对齐；单位一致,Sheet1,"Sheet1!D6:D6 (mean, n=1)",C6,C6,declared_labels
+AAR/LV,SCoR2-/-,44.7618337069558,43.93,%,0.8318,0.018935,2.1965,matched,图表与源表标签唯一对齐；单位一致,Sheet1,"Sheet1!D7:D7 (mean, n=1)",C7,C7,declared_labels

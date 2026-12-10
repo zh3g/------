@@ -1,0 +1,78 @@
+{
+  "说明": "F图规则草案：人工根据图像像素确定描边范围，刻度位置为目视估计。",
+  "image": "1用户输入/642752v2_fig1.png",
+  "image_sha256": "690ccd344a94a17a5905520e72d2750721fb51d0169250647949543e848c59de",
+  "panel_label": "F",
+  "chart_type": "bar",
+  "crop_xyxy": [
+    0,
+    435,
+    350,
+    868
+  ],
+  "axis": {
+    "title": "LDH",
+    "unit": "U/mL",
+    "ticks": [
+      {
+        "value": 0,
+        "y_original_px": 749
+      },
+      {
+        "value": 1.5,
+        "y_original_px": 507
+      }
+    ],
+    "provenance": "目视估计"
+  },
+  "bars": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "x_range": [
+        117,
+        151
+      ],
+      "stroke_y_bounds_original_px": [
+        731,
+        735
+      ]
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "x_range": [
+        174,
+        208
+      ],
+      "stroke_y_bounds_original_px": [
+        736,
+        740
+      ]
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "x_range": [
+        229,
+        263
+      ],
+      "stroke_y_bounds_original_px": [
+        667,
+        671
+      ]
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "x_range": [
+        284,
+        318
+      ],
+      "stroke_y_bounds_original_px": [
+        714,
+        718
+      ]
+    }
+  ]
+}

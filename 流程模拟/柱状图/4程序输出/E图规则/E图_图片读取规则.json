@@ -1,0 +1,84 @@
+{
+  "说明": "E图图像规则草案，包含人工检查的描边范围及接近基线的遮挡情况；位置和单位须复核。",
+  "image": "1用户输入/642752v2_fig1.png",
+  "image_sha256": "690ccd344a94a17a5905520e72d2750721fb51d0169250647949543e848c59de",
+  "panel_label": "E",
+  "chart_type": "bar",
+  "crop_xyxy": [
+    1235,
+    0,
+    1600,
+    435
+  ],
+  "axis": {
+    "scale": "linear",
+    "title": "Troponin-1",
+    "unit": "ng/mL",
+    "ticks": [
+      {
+        "value": 1.5,
+        "y_original_px": 60
+      },
+      {
+        "value": 0,
+        "y_original_px": 251
+      },
+      {
+        "value": -0.5,
+        "y_original_px": 315
+      }
+    ],
+    "provenance": "按原图目视估计，未自动校准"
+  },
+  "bars": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "x_range": [
+        1355,
+        1385
+      ],
+      "stroke_y_bounds_original_px": [
+        242.5,
+        247.5
+      ],
+      "provenance": "原图像素人工检查"
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "x_range": [
+        1414,
+        1445
+      ],
+      "stroke_y_bounds_original_px": null,
+      "reason": "柱顶与0轴重叠，无法可靠区分"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "x_range": [
+        1470,
+        1505
+      ],
+      "stroke_y_bounds_original_px": [
+        160.5,
+        166.5
+      ],
+      "provenance": "原图像素人工检查"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "x_range": [
+        1530,
+        1565
+      ],
+      "stroke_y_bounds_original_px": [
+        220.5,
+        228.5
+      ],
+      "provenance": "原图像素人工检查"
+    }
+  ]
+}

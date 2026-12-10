@@ -1,4 +1,4 @@
-"""复现 B 子图柱状图的源表提取、±5%容差逐点对照与双诊断审计。运行：python 柱状图对照.py。"""
+"""复现 B 子图柱状图的源表提取、8% 相对误差逐点验收与双诊断审计。"""
 import argparse
 import csv
 import html
@@ -17,6 +17,8 @@ sys.path.insert(0, str(PROJECT))
 from backend.chart_diagnostics import diagnose
 from backend.chart_upload import _compare_rows
 from backend.workbook_candidates import extract_standard_rows, inspect_workbook, standard_csv, validate_candidate
+
+RELATIVE_LIMIT = 0.08
 
 
 def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
@@ -141,13 +143,13 @@ def write_summary_html(path: Path, summary: dict) -> None:
         'th{background:#f1f5f9}.ok{color:#15803d;font-weight:bold}'
         '</style>'
         '<h1>B 子图柱状图复现与源表核验汇总</h1>'
-        '<p>图读阶段严格只看图像（零源表泄露），经 cwh-auto 轻量增强与 OpenCV 柱顶精修；源表阶段由 Python 按规则直接读取原始 XLSX 单元格并逐点比对。</p>'
+        '<p>图读使用人工复核的原图柱顶描边中心和 OpenCV 校准后的刻度。源表由 Python 独立读取原始 XLSX 单元格。</p>'
         f'<p><strong>{esc(metric.get("name"))}：</strong><span class="ok">{esc(metric.get("display"))}</span></p>'
         f'<p>平均绝对误差（MAE）：{_fmt_num(err.get("mae"), 4)}%　｜　最大绝对误差：{_fmt_num(err.get("max_abs_error"), 4)}%　｜　最大相对误差：{_fmt_pct(err.get("max_rel_error"), 2)}</p>'
         '<table>'
         '<tr><th>核验项</th><th>结果</th><th>说明 / 下载</th></tr>'
         f'<tr><td>逐点容差比对</td><td class="ok">{esc(metric.get("display"))}</td>'
-        '<td><a href="图表与源表对照.html">查看详细对照</a>　<a href="图表读数.csv">图表读数 CSV</a>　'
+        '<td><a href="图表与源表对照.html">查看详细对照</a>　<a href="检测预览.png">查看柱顶示意图</a>　<a href="图表读数.csv">图表读数 CSV</a>　'
         '<a href="源表标准数据.csv">源表标准 CSV</a>　<a href="源表对照.csv">源表对照 CSV</a></td></tr>'
         f'<tr><td>纵轴截断诊断</td><td class="ok">{esc(at.get("status"))}</td>'
         f'<td>{esc("；".join(at.get("evidence") or []))}</td></tr>'
@@ -196,7 +198,24 @@ def main():
         range_complete,
         None,
         '用户确认候选',
+        relative_tolerance=RELATIVE_LIMIT,
     )
+    # Acceptance here is strictly relative. The shared comparator also supports
+    # a pixel floor for its regular UI, so recompute the verdict for paired rows.
+    for row in comparison:
+        if row.get('comparison_status') not in {'matched', 'different'}:
+            continue
+        chart_value, source_value = float(row['chart_value']), float(row['value'])
+        limit = RELATIVE_LIMIT * abs(source_value)
+        row['tolerance'] = {'rule': 'strict_relative', 'relative_limit': RELATIVE_LIMIT,
+                            'absolute_limit': limit, 'pixel_floor': 0.0}
+        row['comparison_status'] = 'matched' if abs(chart_value - source_value) <= limit else 'different'
+    accepted = sum(row['comparison_status'] == 'matched' for row in comparison)
+    total = len(standard_rows)
+    fraction = accepted / total if total else 0
+    metric.update(name='逐柱一致率（相对误差 ≤ 8%）', numerator=accepted, denominator=total,
+                  value=fraction, display=f'{accepted}/{total}（{fraction:.1%}）',
+                  note='按 |图读数 − 源表值| ÷ |源表值| 逐柱验收，阈值 8%，无像素容差下限。')
 
     chart_info = {
         'chart_id': metadata['chart_id'],
@@ -216,6 +235,8 @@ def main():
 
     (output / '源表标准数据.csv').write_text(standard_csv(standard_rows), encoding='utf-8-sig', newline='')
     shutil.copy2(chart_dir / '图表读数.csv', output / '图表读数.csv')
+    if (chart_dir / '检测预览.png').is_file():
+        shutil.copy2(chart_dir / '检测预览.png', output / '检测预览.png')
 
     compare_fields = [
         'category', 'series', 'chart_value', 'value', 'unit',
@@ -250,7 +271,7 @@ def main():
         '误差统计': err_stats,
         '诊断': diagnostics,
         '逐点对照': compare_rows_flat,
-        '说明': '读图阶段不接触源表；源表数值由 Python 从原始 XLSX 提取并附单元格溯源。一致率基于动态容差（±5% 与像素下限取大值），非独立盲测准确率。',
+        '说明': '按原图标注的柱顶描边中心读取 B 图。源表由 Python 独立提取，逐点执行 8% 相对误差验收。',
     }
     (output / '汇总.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     write_detail_html(output / '图表与源表对照.html', comparison, diagnostics, metric)

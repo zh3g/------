@@ -1,0 +1,118 @@
+{
+  "panel_label": "E",
+  "method": "出版方图 1E 的三枚散点分别换算后求算术均值",
+  "unit": "ng/mL",
+  "image": "eLife图1_出版方原图.png",
+  "image_sha256": "3f38f4bf8949ed7ca24407f3eb90f8513136aa209c88734be0075a6845da8503",
+  "image_size": [
+    2428,
+    1295
+  ],
+  "publication_url": "https://elifesciences.org/articles/106601/figures#fig1",
+  "image_download_url": "https://iiif.elifesciences.org/lax:106601%2Felife-106601-fig1-v1.tif/full/full/0/default.png",
+  "axis": {
+    "ticks": [
+      {
+        "value": 1.5,
+        "y_px": 73.25184687709873
+      },
+      {
+        "value": 1,
+        "y_px": 171.0
+      },
+      {
+        "value": 0.5,
+        "y_px": 268.5
+      },
+      {
+        "value": 0,
+        "y_px": 366.2518468770987
+      },
+      {
+        "value": -0.5,
+        "y_px": 464.0
+      }
+    ],
+    "zero_y_px": 366.2518468770987,
+    "pixels_per_ng_per_ml": 195.37407656145064,
+    "calibration": "用 0 刻度的中心定位零点，以 1.5 和 −0.5 刻度的距离计算比例"
+  },
+  "bars": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "replicate_centers_xy_px": [
+        [
+          2074,
+          332.5
+        ],
+        [
+          2118,
+          338.5
+        ],
+        [
+          2096,
+          392.5
+        ]
+      ],
+      "evidence": "按可见散点轮廓人工定位中心"
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "replicate_centers_xy_px": [
+        [
+          2186.05158194433,
+          339.885002742156
+        ],
+        [
+          2186.0,
+          362.5357142857143
+        ],
+        [
+          2186.096633452797,
+          389.7205862965032
+        ]
+      ],
+      "evidence": "按品红色散点两侧拟合圆心，中间点只使用零轴上方的可见圆弧"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "replicate_centers_xy_px": [
+        [
+          2276,
+          151
+        ],
+        [
+          2276,
+          242
+        ],
+        [
+          2276,
+          292.5
+        ]
+      ],
+      "evidence": "按可见散点轮廓人工定位中心"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "replicate_centers_xy_px": [
+        [
+          2367,
+          294
+        ],
+        [
+          2345,
+          314
+        ],
+        [
+          2367,
+          342.5
+        ]
+      ],
+      "evidence": "按可见散点轮廓人工定位中心"
+    }
+  ]
+}

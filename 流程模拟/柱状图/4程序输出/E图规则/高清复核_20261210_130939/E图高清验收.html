@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>E 图高清复核</title>
+<style>body{font:16px/1.6 system-ui;max-width:880px;margin:32px auto;padding:0 16px;color:#12233c}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #c9d3de}th{background:#edf2f8}canvas{max-width:100%;height:auto}</style>
+<h1>E 图高清复核</h1><p>严格 8% 相对误差验收 · 4/4 通过。单位 ng/mL。</p>
+<p>使用 eLife 发布的清晰图 1E。四组读数均从图中每组的三个散点换算并取平均。最短一组的一个散点由可见圆弧拟合。其余组的散点中心由人工检查原图定位。旧版低分辨率截图的预演结果仍可另行查看。</p>
+<canvas width="530" height="635" id="plot" aria-label="E 图及十二个散点中心"></canvas>
+<script>
+const canvas = document.querySelector('#plot');
+const ctx = canvas.getContext('2d');
+const img = new Image();
+img.onload = () => {
+  ctx.drawImage(img,1898,0,530,635,0,0,530,635);
+  ctx.strokeStyle = '#00aaff'; ctx.lineWidth=2;
+  for (const [x,y] of [[2074, 332.5], [2118, 338.5], [2096, 392.5], [2186.05158194433, 339.885002742156], [2186.0, 362.5357142857143], [2186.096633452797, 389.7205862965032], [2276, 151], [2276, 242], [2276, 292.5], [2367, 294], [2345, 314], [2367, 342.5]]) {
+    ctx.beginPath(); ctx.arc(x-1898,y,10,0,2*Math.PI); ctx.stroke();
+  }
+};
+img.src = '../eLife图1_出版方原图.png';
+</script>
+<table><thead><tr><th>类别</th><th>系列</th><th>图上散点均值</th><th>Excel 均值</th><th>相对误差</th><th>Sheet1 单元格</th></tr></thead><tbody><tr><td>sham</td><td>SCoR2+/+</td><td>0.06015</td><td>0.06171</td><td>2.53%</td><td>D14</td></tr><tr><td>sham</td><td>SCoR2-/-</td><td>0.01128</td><td>0.01181</td><td>4.45%</td><td>D15</td></tr><tr><td>I/R</td><td>SCoR2+/+</td><td>0.70507</td><td>0.70630</td><td>0.17%</td><td>D16</td></tr><tr><td>I/R</td><td>SCoR2-/-</td><td>0.25294</td><td>0.24290</td><td>4.13%</td><td>D17</td></tr></tbody></table>
+<p><a href="E图逐项比较.csv">下载逐项比较 CSV</a>　<a href="../E图_高清散点读取规则.json">查看图像规则</a>　<a href="https://elifesciences.org/articles/106601/figures#fig1">出版方图 1</a></p></html>

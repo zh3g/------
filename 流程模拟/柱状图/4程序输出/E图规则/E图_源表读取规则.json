@@ -1,0 +1,35 @@
+{
+  "file": "1用户输入/642752_file02.xlsx",
+  "sheet": "Sheet1",
+  "unit": "ng/mL（由图中坐标轴读取，源表单位未明确）",
+  "groups": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "cell": "D14",
+      "label_cell": "C14",
+      "figure_cell": "B14"
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "cell": "D15",
+      "label_cell": "C15",
+      "figure_cell": "B15"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "cell": "D16",
+      "label_cell": "C16",
+      "figure_cell": "B16"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "cell": "D17",
+      "label_cell": "C17",
+      "figure_cell": "B17"
+    }
+  ]
+}

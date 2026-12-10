@@ -1,0 +1,11 @@
+{
+  "说明": "全工作簿精确搜索图号 1G，没有找到对应行；S1G 是补充图，不作为 1G。",
+  "file": "1用户输入/642752_file02.xlsx",
+  "sheet_names": [
+    "Sheet1"
+  ],
+  "target_figure": "1G",
+  "matches": [],
+  "status": "未找到对应源表",
+  "groups": []
+}

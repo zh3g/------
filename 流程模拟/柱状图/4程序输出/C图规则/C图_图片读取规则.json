@@ -1,0 +1,115 @@
+{
+  "说明": "模拟网页 AI 的图片规则草案，仅根据原图识别；坐标范围为目视近似搜索区域，Python 需重新定位、校准。 FS 黑柱补充人工核验的边界；使用该字段需与本图像素坐标一致。",
+  "image": "1用户输入/642752v2_fig1.png",
+  "image_sha256": "690ccd344a94a17a5905520e72d2750721fb51d0169250647949543e848c59de",
+  "image_size": [
+    1600,
+    868
+  ],
+  "panel_label": "C",
+  "chart_type": "grouped_bar",
+  "crop_xyxy": [
+    685,
+    0,
+    1000,
+    435
+  ],
+  "coordinate_system": "原图像素，左上为原点；裁剪右下不包含",
+  "axis": {
+    "orientation": "vertical",
+    "scale": "linear",
+    "title": null,
+    "unit": "%（基于图像上下文推断，待确认）",
+    "visible_ticks": [
+      0,
+      20,
+      40,
+      60,
+      80
+    ],
+    "baseline": 0,
+    "pixel_positions": null
+  },
+  "categories": [
+    "EF",
+    "FS"
+  ],
+  "series": [
+    {
+      "name": "SCoR2+/+",
+      "color": "黑色/灰色",
+      "marker": "黑色圆点"
+    },
+    {
+      "name": "SCoR2-/-",
+      "color": "粉色",
+      "marker": "粉色方块"
+    }
+  ],
+  "bars": [
+    {
+      "category": "EF",
+      "series": "SCoR2+/+",
+      "x_search_original_px": [
+        758,
+        800
+      ],
+      "top_y_search_original_px": [
+        145,
+        190
+      ],
+      "stroke_y_bounds_crop_px": null
+    },
+    {
+      "category": "EF",
+      "series": "SCoR2-/-",
+      "x_search_original_px": [
+        807,
+        850
+      ],
+      "top_y_search_original_px": [
+        95,
+        145
+      ],
+      "stroke_y_bounds_crop_px": null
+    },
+    {
+      "category": "FS",
+      "series": "SCoR2+/+",
+      "x_search_original_px": [
+        892,
+        930
+      ],
+      "top_y_search_original_px": [
+        242,
+        253
+      ],
+      "stroke_y_bounds_crop_px": null,
+      "stroke_y_bounds_original_px": [
+        244.5,
+        250.5
+      ],
+      "stroke_bounds_evidence": "人工复核原图像素：y=235–236 的横线下方没有持续柱体，可能为误差棒帽；y=245–250 覆盖柱宽且与下方柱体连续，作为柱顶描边候选。",
+      "bounds_provenance": "人工按原图像素检查，非模型自动输出"
+    },
+    {
+      "category": "FS",
+      "series": "SCoR2-/-",
+      "x_search_original_px": [
+        940,
+        980
+      ],
+      "top_y_search_original_px": [
+        190,
+        225
+      ],
+      "stroke_y_bounds_crop_px": null
+    }
+  ],
+  "instructions": [
+    "根据原图实际像素校准坐标轴和刻度",
+    "在每根柱的搜索范围内定位柱顶描边的上边界和下边界，取中心",
+    "散点和误差棒不作为柱顶；位置有歧义时保留待确认",
+    "图片读数过程不得使用 Excel 数值"
+  ]
+}

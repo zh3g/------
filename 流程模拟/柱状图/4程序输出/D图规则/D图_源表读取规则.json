@@ -1,0 +1,22 @@
+{
+  "说明": "根据图号 1D 和标签匹配 Sheet1，数值由 Python 后续读取。",
+  "file": "1用户输入/642752_file02.xlsx",
+  "sheet": "Sheet1",
+  "unit": "mm（图轴标注；源表未单独注明）",
+  "groups": [
+    {
+      "category": "LVID-s",
+      "series": "SCoR2+/+",
+      "cell": "D12",
+      "label_cell": "C12",
+      "figure_cell": "B12"
+    },
+    {
+      "category": "LVID-s",
+      "series": "SCoR2-/-",
+      "cell": "D13",
+      "label_cell": "C13",
+      "figure_cell": "B13"
+    }
+  ]
+}

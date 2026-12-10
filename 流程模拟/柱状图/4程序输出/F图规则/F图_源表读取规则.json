@@ -1,0 +1,36 @@
+{
+  "file": "1用户输入/642752_file02.xlsx",
+  "sheet": "Sheet1",
+  "unit": "源表未说明，不能确认与图相同",
+  "value_scale": 1,
+  "groups": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "cell": "D18",
+      "label_cell": "C18",
+      "figure_cell": "B18"
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "cell": "D19",
+      "label_cell": "C19",
+      "figure_cell": "B19"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "cell": "D20",
+      "label_cell": "C20",
+      "figure_cell": "B20"
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "cell": "D21",
+      "label_cell": "C21",
+      "figure_cell": "B21"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 """根据纯看图生成的 B 子图读取规则，执行裁剪、轻量增强、OpenCV 精修与线性标定，输出图表读数 CSV 与检测预览。"""
 import copy
+import hashlib
 import json
 import sys
 import tempfile
@@ -53,12 +54,12 @@ def _render_preview(enhanced_bytes: bytes, observation: dict, rows: list[dict], 
     font_tag = _load_font(15)
 
     draw.rectangle([0, 0, w, banner_h - 1], fill=(241, 245, 249), outline=(203, 213, 225))
-    draw.text((14, 10), 'Panel B 柱状图检测与 OpenCV 精修预览', fill=(15, 23, 42), font=font_title)
-    draw.text((14, 38), '青线: 纵轴主干/刻度   绿虚线: 0 基线   橙点: VLM初值   红标: CV精修柱顶   紫标: VLM定位', fill=(51, 65, 85), font=font_sub)
+    draw.text((14, 10), 'B 子图柱顶描边中心与坐标轴', fill=(15, 23, 42), font=font_title)
+    draw.text((14, 38), '青线: 纵轴/刻度   绿线: 0 基线   橙点: VLM初值   红标: 柱顶描边中心', fill=(51, 65, 85), font=font_sub)
     cv_info = observation.get('cv_refinement') or {}
     summary = (
         f"图像: {w}×{h} (cwh-auto 2x) | 精修刻度: {cv_info.get('ticks_refined', 0)}/6 | "
-        f"CV精修柱顶: {cv_info.get('points_refined', 0)}/{len(rows)}"
+        f"柱顶中心: {len(rows)}"
     )
     draw.text((14, 60), summary, fill=(30, 64, 175), font=font_sub)
 
@@ -91,7 +92,7 @@ def _render_preview(enhanced_bytes: bytes, observation: dict, rows: list[dict], 
         x_px = int(round(float(pt['position_x_ratio']) * w))
         y_final = int(round(float(pt['position_y_ratio']) * h)) + banner_h
         y_vlm = int(round(float(pt.get('vlm_position_y_ratio', pt['position_y_ratio'])) * h)) + banner_h
-        refined = pt.get('cv_position_y_ratio') is not None
+        refined = pt.get('stroke_y_bounds_crop_px') is not None
 
         # VLM 初始位置（橙色小圆点）
         draw.ellipse([x_px - 4, y_vlm - 4, x_px + 4, y_vlm + 4], fill=(249, 115, 22), outline=(154, 52, 18))
@@ -104,7 +105,7 @@ def _render_preview(enhanced_bytes: bytes, observation: dict, rows: list[dict], 
         # 读数标签（错开高度避免重叠）
         val = row.get('chart_value')
         label = f"{val:.1f}%" if val is not None else 'review'
-        tag = f"#{idx + 1} {label}" + (' [CV]' if refined else '')
+        tag = f"#{idx + 1} {label}"
         bbox = draw.textbbox((0, 0), tag, font=font_tag)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
         dy = -34 if idx % 2 == 0 else -58
@@ -122,10 +123,34 @@ def _render_preview(enhanced_bytes: bytes, observation: dict, rows: list[dict], 
     canvas.save(out_path, format='PNG')
 
 
+def _read_stroke_centers(observation, input_points, rows, crop_height, image_height):
+    """Apply reviewed stroke bounds on the original crop to the calibrated axis."""
+    by_label = {(p['category'], p['series']): p for p in input_points}
+    rows_by_label = {(row['category'], row['series']): row for row in rows}
+    ticks = observation['y_axis']['ticks']
+    slope, offset = np.polyfit([t['y_ratio'] for t in ticks], [t['value'] for t in ticks], 1)
+    for point in observation['points']:
+        key = (point['category'], point['series'])
+        upper, lower = by_label[key]['stroke_y_bounds_crop_px']
+        if not 0 <= upper < lower < crop_height:
+            raise ValueError(f'柱顶描边范围无效：{key}')
+        center = (upper + lower) / 2
+        # A resize maps the centers of original pixels to the enhanced image.
+        ratio = (center + 0.5) / crop_height - 0.5 / image_height
+        reason = f'原图柱顶描边 {upper:g}–{lower:g} px，中心 {center:g} px'
+        point['pre_center_cv_position_y_ratio'] = point.pop('cv_position_y_ratio', None)
+        point.update(position_y_ratio=ratio, stroke_y_bounds_crop_px=[upper, lower], note=reason)
+        row = rows_by_label[key]
+        row.update(chart_value=float(slope * ratio + offset), reason=reason)
+        row['position'] = {'x': point['position_x_ratio'], 'y': ratio}
+
+
 def main():
     rule_path = HERE / 'AI给Python的读取规则.json'
     rules = json.loads(rule_path.read_text(encoding='utf-8'))
     image_path = SIMULATION / rules['图片']
+    if hashlib.sha256(image_path.read_bytes()).hexdigest() != rules['原图SHA256']:
+        raise ValueError('柱顶描边规则仅适用于这张原图，图片校验值不一致')
 
     image_bgr = cv2.imdecode(np.fromfile(str(image_path), dtype=np.uint8), cv2.IMREAD_COLOR)
     if image_bgr is None or [image_bgr.shape[1], image_bgr.shape[0]] != rules['图片尺寸']:
@@ -133,14 +158,13 @@ def main():
 
     x1, y1, x2, y2 = rules['裁剪像素范围_xyxy']
     crop_bgr = image_bgr[y1:y2, x1:x2]
-    crop_out = SIMULATION / '2程序输出' / f"裁剪子图_{rules['子图']}.png"
+    output = HERE / datetime.now().strftime('图表CSV_%Y%m%d_%H%M%S_%f')
+    output.mkdir(parents=True, exist_ok=False)
+    crop_out = output / f"裁剪子图_{rules['子图']}.png"
     ok, encoded_crop = cv2.imencode('.png', crop_bgr)
     if not ok:
         raise RuntimeError('裁剪子图 PNG 编码失败')
     encoded_crop.tofile(str(crop_out))
-
-    output = HERE / datetime.now().strftime('图表CSV_%Y%m%d_%H%M%S_%f')
-    output.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix='bar-enhance-') as temp:
         enh_meta = enhance_image(crop_out, Path(temp), preset=rules.get('增强预设', 'auto'))
@@ -152,11 +176,13 @@ def main():
     observation_input = copy.deepcopy(rules['观察结果'])
     chart_id = observation_input.get('panel_id') or 'p1-panel-2'
     rows, _readings, refined_observation = read_observation(enhanced_bytes, chart_id, observation_input)
+    image_height = refined_observation['cv_refinement']['image_size']['height']
+    _read_stroke_centers(refined_observation, rules['观察结果']['points'], rows, crop_bgr.shape[0], image_height)
 
     chart_csv_text = chart_data_csv(rows)
     (output / '图表读数.csv').write_text(chart_csv_text, encoding='utf-8-sig', newline='')
 
-    preview_path = HERE / '检测预览.png'
+    preview_path = output / '检测预览.png'
     _render_preview(enhanced_bytes, refined_observation, rows, preview_path)
 
     ticks = (refined_observation.get('y_axis') or {}).get('ticks') or []
@@ -171,9 +197,9 @@ def main():
         'chart_id': chart_id,
         'chart_type': refined_observation.get('chart_type'),
         'image': rules['图片'],
-        'crop_file': f"2程序输出/{crop_out.name}",
+        'crop_file': f"4程序输出/{output.name}/{crop_out.name}",
         'enhanced_file': f"4程序输出/{output.name}/{enhanced_out.name}",
-        'preview_file': '4程序输出/检测预览.png',
+        'preview_file': f'4程序输出/{output.name}/检测预览.png',
         'rule': '4程序输出/AI给Python的读取规则.json',
         'crop_pixel_box': rules['裁剪像素范围_xyxy'],
         'crop_size': [int(crop_bgr.shape[1]), int(crop_bgr.shape[0])],
@@ -186,7 +212,7 @@ def main():
         'cv_refinement': refined_observation.get('cv_refinement'),
         'refined_observation': refined_observation,
         'chart_rows': rows,
-        '说明': '只依据原图、裁剪增强图与纯看图规则提取，经 OpenCV 刻度与柱顶精修后按线性纵轴换算；全过程不接触 Excel 源表数据。',
+        '说明': 'OpenCV 校准坐标轴，柱高按原图描边上下边界的中心换算。读图脚本不读取 Excel。',
     }
     (output / '图表读取信息.json').write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2),

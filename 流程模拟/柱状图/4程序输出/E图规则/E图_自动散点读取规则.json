@@ -1,0 +1,154 @@
+{
+  "panel_label": "E",
+  "unit": "ng/mL",
+  "image": "eLife图1_出版方原图.png",
+  "image_sha256": "3f38f4bf8949ed7ca24407f3eb90f8513136aa209c88734be0075a6845da8503",
+  "image_size": [
+    2428,
+    1295
+  ],
+  "publication_url": "https://elifesciences.org/articles/106601/figures#fig1",
+  "axis": {
+    "tick_strip_x": [
+      2020,
+      2031
+    ],
+    "search_radius_px": 6,
+    "ticks": [
+      {
+        "value": 1.5,
+        "y_hint_px": 73
+      },
+      {
+        "value": 1,
+        "y_hint_px": 171
+      },
+      {
+        "value": 0.5,
+        "y_hint_px": 269
+      },
+      {
+        "value": 0,
+        "y_hint_px": 366
+      },
+      {
+        "value": -0.5,
+        "y_hint_px": 464
+      }
+    ]
+  },
+  "groups": [
+    {
+      "category": "sham",
+      "series": "SCoR2+/+",
+      "color": "dark",
+      "replicate_windows": [
+        {
+          "x_hint_px": 2074,
+          "y_scan_px": [
+            324,
+            341
+          ]
+        },
+        {
+          "x_hint_px": 2118,
+          "y_scan_px": [
+            330,
+            347
+          ]
+        },
+        {
+          "x_hint_px": 2096,
+          "y_scan_px": [
+            388,
+            401
+          ]
+        }
+      ]
+    },
+    {
+      "category": "sham",
+      "series": "SCoR2-/-",
+      "color": "pink",
+      "replicate_windows": [
+        {
+          "x_hint_px": 2186,
+          "y_scan_px": [
+            332,
+            349
+          ]
+        },
+        {
+          "x_hint_px": 2186,
+          "y_scan_px": [
+            355,
+            363
+          ]
+        },
+        {
+          "x_hint_px": 2186,
+          "y_scan_px": [
+            383,
+            398
+          ]
+        }
+      ]
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2+/+",
+      "color": "dark",
+      "replicate_windows": [
+        {
+          "x_hint_px": 2276,
+          "y_scan_px": [
+            143,
+            156
+          ]
+        },
+        {
+          "x_hint_px": 2276,
+          "y_scan_px": [
+            237,
+            251
+          ]
+        },
+        {
+          "x_hint_px": 2276,
+          "y_scan_px": [
+            284,
+            299
+          ]
+        }
+      ]
+    },
+    {
+      "category": "I/R",
+      "series": "SCoR2-/-",
+      "color": "pink",
+      "replicate_windows": [
+        {
+          "x_hint_px": 2367,
+          "y_scan_px": [
+            286,
+            298
+          ]
+        },
+        {
+          "x_hint_px": 2345,
+          "y_scan_px": [
+            306,
+            318
+          ]
+        },
+        {
+          "x_hint_px": 2367,
+          "y_scan_px": [
+            341,
+            350
+          ]
+        }
+      ]
+    }
+  ]
+}

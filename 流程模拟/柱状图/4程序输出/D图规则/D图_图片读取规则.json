@@ -1,0 +1,67 @@
+{
+  "说明": "D图原图人工检查的柱顶描边范围。坐标轴端点由图像目视定位，预演须说明此限制。",
+  "image": "1用户输入/642752v2_fig1.png",
+  "image_sha256": "690ccd344a94a17a5905520e72d2750721fb51d0169250647949543e848c59de",
+  "image_size": [
+    1600,
+    868
+  ],
+  "panel_label": "D",
+  "chart_type": "bar",
+  "crop_xyxy": [
+    995,
+    0,
+    1245,
+    420
+  ],
+  "axis": {
+    "scale": "linear",
+    "unit": "mm",
+    "title": "LVID-s",
+    "ticks": [
+      {
+        "value": 4,
+        "y_original_px": 60
+      },
+      {
+        "value": 0,
+        "y_original_px": 317
+      }
+    ],
+    "provenance": "原图目视定位；未自动校准"
+  },
+  "bars": [
+    {
+      "category": "LVID-s",
+      "series": "SCoR2+/+",
+      "x_range": [
+        1090,
+        1140
+      ],
+      "top_search_y": [
+        125,
+        145
+      ],
+      "stroke_y_bounds_original_px": [
+        131,
+        135
+      ]
+    },
+    {
+      "category": "LVID-s",
+      "series": "SCoR2-/-",
+      "x_range": [
+        1160,
+        1210
+      ],
+      "top_search_y": [
+        165,
+        185
+      ],
+      "stroke_y_bounds_original_px": [
+        172,
+        176
+      ]
+    }
+  ]
+}

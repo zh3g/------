@@ -1,0 +1,49 @@
+{
+  "说明": "依据工作簿 Sheet1 图号、标签和 Mean 表头生成，具体数值由 Python 后续读取。",
+  "file": "1用户输入/642752_file02.xlsx",
+  "sheet": "Sheet1",
+  "mode": "aggregate",
+  "header_rows": [
+    1
+  ],
+  "unit": "%（根据图形判断，源表未单独标注，待确认）",
+  "reason": "B8:B11 为 1C；C 列标签与 C 图类别和图例匹配；D1 为 Mean。",
+  "groups": [
+    {
+      "category": "EF",
+      "series": "SCoR2+/+",
+      "range": "D8:D8",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C8",
+      "series_cell": "C8"
+    },
+    {
+      "category": "EF",
+      "series": "SCoR2-/-",
+      "range": "D9:D9",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C9",
+      "series_cell": "C9"
+    },
+    {
+      "category": "FS",
+      "series": "SCoR2+/+",
+      "range": "D10:D10",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C10",
+      "series_cell": "C10"
+    },
+    {
+      "category": "FS",
+      "series": "SCoR2-/-",
+      "range": "D11:D11",
+      "operation": "mean",
+      "count": 1,
+      "category_cell": "C11",
+      "series_cell": "C11"
+    }
+  ]
+}

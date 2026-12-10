@@ -1,0 +1,1071 @@
+{
+  "规则来源": "4程序输出/AI给Python的读取规则.json",
+  "源表规则来源": "5程序提取原本的csv/源表提取规则.json",
+  "图表CSV来源": "4程序输出/图表CSV_20261210_113217_515956",
+  "指标": {
+    "state": "complete",
+    "name": "逐柱一致率（相对误差 ≤ 8%）",
+    "numerator": 6,
+    "denominator": 6,
+    "value": 1.0,
+    "display": "6/6（100.0%）",
+    "note": "按 |图读数 − 源表值| ÷ |源表值| 逐柱验收，阈值 8%，无像素容差下限。"
+  },
+  "误差统计": {
+    "compared_count": 6,
+    "matched_count": 6,
+    "mae": 0.5748166666666666,
+    "max_abs_error": 0.9156,
+    "max_rel_error": 0.039428
+  },
+  "诊断": {
+    "group_swap": {
+      "status": "no_issue",
+      "reason": "按逐点容差，原系列映射更符合源数据。",
+      "pairs": [
+        {
+          "status": "no_issue",
+          "original": {
+            "hits": 6,
+            "denominator": 6,
+            "mean_absolute_error": 0.5748040350016757,
+            "support_categories": [
+              "AAR/LV",
+              "AON/AAR",
+              "AON/LV"
+            ],
+            "points": [
+              {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 43.78,
+                "unit": "%",
+                "actual": 42.86442550428639,
+                "absolute_error": 0.9155744957136136,
+                "relative_error": 0.02091307664946582,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5024
+              },
+              {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 43.93,
+                "unit": "%",
+                "actual": 43.07849263983064,
+                "absolute_error": 0.8515073601693572,
+                "relative_error": 0.01938327703549641,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5144
+              },
+              {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2+/+",
+                "expected": 49.29,
+                "unit": "%",
+                "actual": 48.85830529952551,
+                "absolute_error": 0.43169470047448755,
+                "relative_error": 0.008758261320237118,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.9432
+              },
+              {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2-/-",
+                "expected": 15.43,
+                "unit": "%",
+                "actual": 14.82163074798899,
+                "absolute_error": 0.6083692520110091,
+                "relative_error": 0.039427689696112066,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 1.2344
+              },
+              {
+                "category": "AON/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 20.97,
+                "unit": "%",
+                "actual": 20.38737627213962,
+                "absolute_error": 0.5826237278603799,
+                "relative_error": 0.02778367800955555,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 1.6776
+              },
+              {
+                "category": "AON/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 6.318,
+                "unit": "%",
+                "actual": 6.258945326218793,
+                "absolute_error": 0.059054673781206546,
+                "relative_error": 0.00934705188053285,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 0.50544
+              }
+            ]
+          },
+          "swapped": {
+            "hits": 2,
+            "denominator": 6,
+            "mean_absolute_error": 16.407364558890055,
+            "support_categories": [
+              "AAR/LV"
+            ],
+            "points": [
+              {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 43.78,
+                "unit": "%",
+                "actual": 43.07849263983064,
+                "absolute_error": 0.7015073601693587,
+                "relative_error": 0.016023466426892615,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5024
+              },
+              {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 43.93,
+                "unit": "%",
+                "actual": 42.86442550428639,
+                "absolute_error": 1.0655744957136122,
+                "relative_error": 0.024256191570990487,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5144
+              },
+              {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2-/-",
+                "expected": 49.29,
+                "unit": "%",
+                "actual": 14.82163074798899,
+                "absolute_error": 34.46836925201101,
+                "relative_error": 0.6992974082371882,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 3.9432
+              },
+              {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2+/+",
+                "expected": 15.43,
+                "unit": "%",
+                "actual": 48.85830529952551,
+                "absolute_error": 33.42830529952551,
+                "relative_error": 2.166448820448834,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 1.2344
+              },
+              {
+                "category": "AON/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 20.97,
+                "unit": "%",
+                "actual": 6.258945326218793,
+                "absolute_error": 14.711054673781206,
+                "relative_error": 0.7015285967468387,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 1.6776
+              },
+              {
+                "category": "AON/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 6.318,
+                "unit": "%",
+                "actual": 20.38737627213962,
+                "absolute_error": 14.06937627213962,
+                "relative_error": 2.226871837945492,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 0.50544
+              }
+            ]
+          },
+          "evidence": [
+            {
+              "category": "AAR/LV",
+              "original": {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 43.78,
+                "unit": "%",
+                "actual": 42.86442550428639,
+                "absolute_error": 0.9155744957136136,
+                "relative_error": 0.02091307664946582,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5024
+              },
+              "swapped": {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 43.78,
+                "unit": "%",
+                "actual": 43.07849263983064,
+                "absolute_error": 0.7015073601693587,
+                "relative_error": 0.016023466426892615,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5024
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D6:D6 (mean, n=1)"
+            },
+            {
+              "category": "AAR/LV",
+              "original": {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 43.93,
+                "unit": "%",
+                "actual": 43.07849263983064,
+                "absolute_error": 0.8515073601693572,
+                "relative_error": 0.01938327703549641,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5144
+              },
+              "swapped": {
+                "category": "AAR/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AAR/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 43.93,
+                "unit": "%",
+                "actual": 42.86442550428639,
+                "absolute_error": 1.0655744957136122,
+                "relative_error": 0.024256191570990487,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.5144
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D7:D7 (mean, n=1)"
+            },
+            {
+              "category": "AON/AAR",
+              "original": {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2+/+",
+                "expected": 49.29,
+                "unit": "%",
+                "actual": 48.85830529952551,
+                "absolute_error": 0.43169470047448755,
+                "relative_error": 0.008758261320237118,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 3.9432
+              },
+              "swapped": {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2-/-",
+                "expected": 49.29,
+                "unit": "%",
+                "actual": 14.82163074798899,
+                "absolute_error": 34.46836925201101,
+                "relative_error": 0.6992974082371882,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 3.9432
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D4:D4 (mean, n=1)"
+            },
+            {
+              "category": "AON/AAR",
+              "original": {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2-/-",
+                "expected": 15.43,
+                "unit": "%",
+                "actual": 14.82163074798899,
+                "absolute_error": 0.6083692520110091,
+                "relative_error": 0.039427689696112066,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 1.2344
+              },
+              "swapped": {
+                "category": "AON/AAR",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/AAR",
+                "chart_series": "SCoR2+/+",
+                "expected": 15.43,
+                "unit": "%",
+                "actual": 48.85830529952551,
+                "absolute_error": 33.42830529952551,
+                "relative_error": 2.166448820448834,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 1.2344
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D5:D5 (mean, n=1)"
+            },
+            {
+              "category": "AON/LV",
+              "original": {
+                "category": "AON/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 20.97,
+                "unit": "%",
+                "actual": 20.38737627213962,
+                "absolute_error": 0.5826237278603799,
+                "relative_error": 0.02778367800955555,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 1.6776
+              },
+              "swapped": {
+                "category": "AON/LV",
+                "excel_series": "SCoR2+/+",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 20.97,
+                "unit": "%",
+                "actual": 6.258945326218793,
+                "absolute_error": 14.711054673781206,
+                "relative_error": 0.7015285967468387,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 1.6776
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D2:D2 (mean, n=1)"
+            },
+            {
+              "category": "AON/LV",
+              "original": {
+                "category": "AON/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2-/-",
+                "expected": 6.318,
+                "unit": "%",
+                "actual": 6.258945326218793,
+                "absolute_error": 0.059054673781206546,
+                "relative_error": 0.00934705188053285,
+                "within_tolerance": true,
+                "finding": "命中",
+                "absolute_limit": 0.50544
+              },
+              "swapped": {
+                "category": "AON/LV",
+                "excel_series": "SCoR2-/-",
+                "chart_category": "AON/LV",
+                "chart_series": "SCoR2+/+",
+                "expected": 6.318,
+                "unit": "%",
+                "actual": 20.38737627213962,
+                "absolute_error": 14.06937627213962,
+                "relative_error": 2.226871837945492,
+                "within_tolerance": false,
+                "finding": "超出容差",
+                "absolute_limit": 0.50544
+              },
+              "source_sheet": "Sheet1",
+              "source_file": null,
+              "source_cell": "Sheet1!D3:D3 (mean, n=1)"
+            }
+          ],
+          "reason": "按逐点容差，原系列映射更符合源数据。",
+          "series": [
+            "SCoR2+/+",
+            "SCoR2-/-"
+          ],
+          "support_categories": []
+        }
+      ]
+    },
+    "axis_truncation": {
+      "status": "not_truncated",
+      "axis_truncated": false,
+      "axis_start": 0.0,
+      "baseline_value": 0.0,
+      "unit": "%",
+      "visual_amplification": [
+        {
+          "bars": [
+            "AON/LV / SCoR2+/+",
+            "AON/LV / SCoR2-/-"
+          ],
+          "values": [
+            20.97,
+            6.318
+          ],
+          "visible_heights": [
+            20.38737627213962,
+            6.258945326218793
+          ],
+          "data_gap_percent": 231.90883190883193,
+          "visible_gap_percent": 225.73181597763235,
+          "amplification_factor": 0.9733644644735743,
+          "computable": true,
+          "reason": null,
+          "chart_values": [
+            20.38737627213962,
+            6.258945326218793
+          ],
+          "source_cells": [
+            "Sheet1!D2:D2 (mean, n=1)",
+            "Sheet1!D3:D3 (mean, n=1)"
+          ],
+          "source_sheets": [
+            "Sheet1",
+            "Sheet1"
+          ]
+        },
+        {
+          "bars": [
+            "AON/AAR / SCoR2+/+",
+            "AON/AAR / SCoR2-/-"
+          ],
+          "values": [
+            49.29,
+            15.43
+          ],
+          "visible_heights": [
+            48.85830529952551,
+            14.82163074798899
+          ],
+          "data_gap_percent": 219.44264419961112,
+          "visible_gap_percent": 229.64190061309307,
+          "amplification_factor": 1.0464780054518683,
+          "computable": true,
+          "reason": null,
+          "chart_values": [
+            48.85830529952551,
+            14.82163074798899
+          ],
+          "source_cells": [
+            "Sheet1!D4:D4 (mean, n=1)",
+            "Sheet1!D5:D5 (mean, n=1)"
+          ],
+          "source_sheets": [
+            "Sheet1",
+            "Sheet1"
+          ]
+        },
+        {
+          "bars": [
+            "AAR/LV / SCoR2+/+",
+            "AAR/LV / SCoR2-/-"
+          ],
+          "values": [
+            43.78,
+            43.93
+          ],
+          "visible_heights": [
+            42.86442550428639,
+            43.07849263983064
+          ],
+          "data_gap_percent": 0.34262220191868104,
+          "visible_gap_percent": 0.4994051198069796,
+          "amplification_factor": 1.4575970763433186,
+          "computable": true,
+          "reason": null,
+          "chart_values": [
+            42.86442550428639,
+            43.07849263983064
+          ],
+          "source_cells": [
+            "Sheet1!D6:D6 (mean, n=1)",
+            "Sheet1!D7:D7 (mean, n=1)"
+          ],
+          "source_sheets": [
+            "Sheet1",
+            "Sheet1"
+          ]
+        }
+      ],
+      "evidence": [
+        "纵轴刻度经方向与线性检查；可见底端刻度=0，柱基线=0（单位：%）。"
+      ],
+      "review_reasons": [],
+      "limitations": [
+        "仅依据输入的识别结构计算，不验证图像识别本身；结果是表达风险提示，不证明欺诈或作者意图。",
+        "仅适用于刻度方向、单位、线性轴和柱基线均明确的柱状图；不适用于对数/非线性轴、堆叠柱、误差线等未建模情形。",
+        "视觉差距倍数是相对零基线的成对高度差百分比与数据差百分比之比；不代表主观感知或因果结论。"
+      ],
+      "excluded_points": []
+    }
+  },
+  "逐点对照": [
+    {
+      "category": "AON/LV",
+      "series": "SCoR2+/+",
+      "unit": "%",
+      "source_category": "AON/LV SCoR2+/+",
+      "source_series": "AON/LV SCoR2+/+",
+      "value": 20.97,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D2:D2 (mean, n=1)",
+      "category_cell": "C2",
+      "series_cell": "C2",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 20.38737627213962,
+      "absolute_error": 0.5826,
+      "relative_error": 0.027784,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2+/+",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AON/LV",
+      "chart_series": "SCoR2+/+",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "high",
+      "chart_position": {
+        "x": 0.3178751,
+        "y": 0.5813577586206896
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 267.5–271.5 px，中心 269.5 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D2:D2 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 1.6776,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 1.6776
+    },
+    {
+      "category": "AON/LV",
+      "series": "SCoR2-/-",
+      "unit": "%",
+      "source_category": "AON/LV SCoR2-/-",
+      "source_series": "AON/LV SCoR2-/-",
+      "value": 6.318,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D3:D3 (mean, n=1)",
+      "category_cell": "C3",
+      "series_cell": "C3",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 6.258945326218793,
+      "absolute_error": 0.0591,
+      "relative_error": 0.009347,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2-/-",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AON/LV",
+      "chart_series": "SCoR2-/-",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "medium",
+      "chart_position": {
+        "x": 0.4059461,
+        "y": 0.6524784482758621
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 299.5–305.5 px，中心 302.5 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D3:D3 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 0.50544,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 0.50544
+    },
+    {
+      "category": "AON/AAR",
+      "series": "SCoR2+/+",
+      "unit": "%",
+      "source_category": "AON/AAR SCoR2+/+",
+      "source_series": "AON/AAR SCoR2+/+",
+      "value": 49.29,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D4:D4 (mean, n=1)",
+      "category_cell": "C4",
+      "series_cell": "C4",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 48.85830529952551,
+      "absolute_error": 0.4317,
+      "relative_error": 0.008758,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2+/+",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AON/AAR",
+      "chart_series": "SCoR2+/+",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "high",
+      "chart_position": {
+        "x": 0.5538929,
+        "y": 0.4380387931034483
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 200.5–205.5 px，中心 203 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D4:D4 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 3.9432,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 3.9432
+    },
+    {
+      "category": "AON/AAR",
+      "series": "SCoR2-/-",
+      "unit": "%",
+      "source_category": "AON/AAR SCoR2-/-",
+      "source_series": "AON/AAR SCoR2-/-",
+      "value": 15.43,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D5:D5 (mean, n=1)",
+      "category_cell": "C5",
+      "series_cell": "C5",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 14.82163074798899,
+      "absolute_error": 0.6084,
+      "relative_error": 0.039428,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2-/-",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AON/AAR",
+      "chart_series": "SCoR2-/-",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "medium",
+      "chart_position": {
+        "x": 0.642276,
+        "y": 0.609375
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 279.5–285.5 px，中心 282.5 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D5:D5 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 1.2344,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 1.2344
+    },
+    {
+      "category": "AAR/LV",
+      "series": "SCoR2+/+",
+      "unit": "%",
+      "source_category": "AAR/LV SCoR2+/+",
+      "source_series": "AAR/LV SCoR2+/+",
+      "value": 43.78,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D6:D6 (mean, n=1)",
+      "category_cell": "C6",
+      "series_cell": "C6",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 42.86442550428639,
+      "absolute_error": 0.9156,
+      "relative_error": 0.020913,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2+/+",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AAR/LV",
+      "chart_series": "SCoR2+/+",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "high",
+      "chart_position": {
+        "x": 0.7906357,
+        "y": 0.4682112068965517
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 214.5–219.5 px，中心 217 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D6:D6 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 3.5024,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 3.5024
+    },
+    {
+      "category": "AAR/LV",
+      "series": "SCoR2-/-",
+      "unit": "%",
+      "source_category": "AAR/LV SCoR2-/-",
+      "source_series": "AAR/LV SCoR2-/-",
+      "value": 43.93,
+      "source_sheet": "Sheet1",
+      "sample_count": 1,
+      "source_cell": "Sheet1!D7:D7 (mean, n=1)",
+      "category_cell": "C7",
+      "series_cell": "C7",
+      "status": "ready",
+      "reason": "",
+      "chart_value": 43.07849263983064,
+      "absolute_error": 0.8515,
+      "relative_error": 0.019383,
+      "comparison_status": "matched",
+      "comparison_reason": "图表与源表标签唯一对齐；单位一致",
+      "chart_series_original": "SCoR2-/-",
+      "series_match_basis": "declared_labels",
+      "series_match_evidence": "按显式规则核对图标签与源标签",
+      "chart_id": "p1-panel-2",
+      "chart_category": "AAR/LV",
+      "chart_series": "SCoR2-/-",
+      "chart_value_source": "estimated",
+      "chart_unit": "%",
+      "chart_confidence": null,
+      "confidence_level": "medium",
+      "chart_position": {
+        "x": 0.8799464,
+        "y": 0.46713362068965514
+      },
+      "chart_axis": {
+        "value_axis": "y",
+        "scale": "linear",
+        "ticks": [
+          {
+            "value": 100.0,
+            "coordinate": 0.1804957
+          },
+          {
+            "value": 80.0,
+            "coordinate": 0.28125
+          },
+          {
+            "value": 60.0,
+            "coordinate": 0.3820043
+          },
+          {
+            "value": 40.0,
+            "coordinate": 0.4827586
+          },
+          {
+            "value": 20.0,
+            "coordinate": 0.5835129
+          },
+          {
+            "value": 0.0,
+            "coordinate": 0.6837284
+          }
+        ],
+        "axis_id": "main",
+        "image_height": 928,
+        "image_width": 686,
+        "baseline_value": 0.0
+      },
+      "chart_read_status": "recognized",
+      "chart_read_reason": "原图柱顶描边 213.5–219.5 px，中心 216.5 px",
+      "unit_normalization_evidence": {
+        "rule": "ratio-v1: axis title AND selected source value header/unit must explicitly contain ratio",
+        "axis_title": "Percentage",
+        "axis_ratio_explicit": false,
+        "source_value_header": "",
+        "source_cell": "Sheet1!D7:D7 (mean, n=1)",
+        "source_unit": "%",
+        "source_ratio_explicit": false,
+        "normalized_unit": null
+      },
+      "tolerance": {
+        "rule": "strict_relative",
+        "relative_limit": 0.08,
+        "absolute_limit": 3.5144,
+        "pixel_floor": 0.0
+      },
+      "tolerance_limit": 3.5144
+    }
+  ],
+  "说明": "按原图标注的柱顶描边中心读取 B 图。源表由 Python 独立提取，逐点执行 8% 相对误差验收。"
+}
