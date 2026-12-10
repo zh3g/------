@@ -652,6 +652,39 @@ def _bar_label_bounds(image, raw, bounds, siblings, *, title_neighbors=None):
     return (left, top, right, bottom)
 
 
+def _paired_bar_axis_titles(words, bounds):
+    """Include the two plot titles immediately below two separate runs of tick labels."""
+    import re
+    x0,y0,x1,y1 = bounds
+    width, height = x1-x0, y1-y0
+    ticks, names = [], []
+    for word in words or ():
+        try:
+            x = (float(word["x0"])+float(word["x1"]))/2
+            y = (float(word["y0"])+float(word["y1"]))/2
+            text = word["text"].strip()
+            if not x0<x<x1 or float(word["conf"])<.80:
+                continue
+            if re.fullmatch(r"\d+(?:\.\d+)?",text) and y1-.14*height<y<y1+.02*height:
+                ticks.append((x,y,float(text)))
+            if (re.fullmatch(r"[A-Z][A-Z0-9-]{1,12}",text) and y1-.02*height<y<y1+.13*height):
+                names.append((x,y,float(word["y1"]),text))
+        except (TypeError, ValueError, KeyError):
+            continue
+    if len(names)!=2 or names[0][3]==names[1][3]:
+        return bounds
+    left,right = sorted(names)
+    if not .28*width<right[0]-left[0]<.70*width or abs(left[1]-right[1])>.025*height:
+        return bounds
+    split = (left[0]+right[0])/2
+    for title, band in ((left, [t for t in ticks if t[0]<split]),(right,[t for t in ticks if t[0]>split])):
+        band = sorted(t for t in band if 0<title[1]-t[1]<.14*height)
+        if (len(band)<3 or any(b[2]<=a[2] for a,b in zip(band,band[1:])) or
+                not band[0][0]<title[0]<band[-1][0]):
+            return bounds
+    return x0,y0,x1,max(y1, int(max(left[2],right[2]))+3)
+
+
 _OCR_NOT_RUN = object()
 
 
@@ -844,6 +877,8 @@ def _boundary_aware_crop(image, box, sibling_boxes=None, candidate_id=None, char
                     if isinstance(s, dict) and s.get("id") != candidate_id and s.get("box")]
         title_neighbors = set()
         repaired = _bar_label_bounds(image, candidate_px, bounded, siblings, title_neighbors=title_neighbors)
+        repaired = _paired_bar_axis_titles(ocr_boxes, repaired)
+        repaired = (*repaired[:3], min(source_h, repaired[3]))
         if repaired != bounded and not _pixel_box_overlaps_sibling(repaired, sibling_boxes, image.size, candidate_id):
             bounded, changed = repaired, True
             reasons.append("根据独立纵轴、相邻柱体和空白间隔校正边界，保留横轴标签")
@@ -1726,6 +1761,8 @@ def _register_routes(app):
             result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                       **({"figure_context": (source_bytes, provenance["crop_pixel_box"])}
+                                          if pdf_page is None and request.form.get("source_match") == "auto" else {}),
                                         **({"auto_source": True} if request.form.get("source_match") == "auto" else {}),
                                        **({"chart_snapshot": request.form["chart_snapshot"]} if request.form.get("chart_snapshot") else {}),
                                         **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))

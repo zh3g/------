@@ -4,6 +4,7 @@ import pytest
 from PIL import Image
 
 from backend.cwh_reader import chart_reader as reader
+from backend.cwh_reader.bar_rectangles import refine_outline_centers
 
 
 def thick_panel(height=972, hollow=False):
@@ -24,6 +25,34 @@ def thick_panel(height=972, hollow=False):
     image[614:629, 250:255] = 0
     image[618:629, 272:276] = 0
     return image
+
+
+def test_outline_center_for_short_bar_with_overlapping_markers():
+    image = np.full((180, 250, 3), 255, dtype=np.uint8)
+    points = []
+    for i, top in enumerate((80,133,60,114,75,90)):
+        x = 30+i*36
+        rim, fill = ((20,20,20),(155,155,155)) if i%2==0 else ((70,30,205),(170,160,240))
+        image[top:152,x-12:x+13] = rim
+        image[top+6:152,x-6:x+7] = fill
+        if i==1:
+            image[top:152,x-7:x+8] = rim
+            image[top-7:top+1,x-4:x+5] = rim
+        points.append(dict(series=str(i%2), value_source="axis_position", position_x_ratio=x/250,
+                           cv_position_y_ratio=(top-.5)/180))
+    refine_outline_centers(image,points,{"y_baseline_top":152})
+    assert points[1]["outline_stroke_px"] == pytest.approx(6)
+    assert points[1]["position_y_ratio"]*180 == pytest.approx(135.5, abs=.2)
+    assert points[3]["position_y_ratio"]*180 == pytest.approx(116.5, abs=.2)
+    # Plain solid bars have no distinct outer border or measurable pen width.
+    image[:] = 255
+    for p in points:
+        x = round(p["position_x_ratio"]*250)
+        y = round(p["cv_position_y_ratio"]*180)
+        image[y:152,x-12:x+13] = 100
+        p.pop("outline_stroke_px", None)
+    refine_outline_centers(image,points,{"y_baseline_top":152})
+    assert all("outline_stroke_px" not in p for p in points)
 
 
 def test_thick_spine_and_ticks_are_detected_without_bottom_crop_fallback(monkeypatch):

@@ -154,9 +154,10 @@ const barRows = computed(() => {
   const rows = hasComparison.value ? result.value.comparison : result.value?.chart_rows || []
   return rows.map((row, i) => {
     const status = hasComparison.value ? row.comparison_status : row.status
-    const point = row.chart_position ?? row.position
+    const anchor = row.chart_category_anchor ?? row.category_anchor
+    const point = row.chart_position ?? row.position ?? anchor
     const positioned = status !== 'not_read' && [point?.x, point?.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
-    return { row, number: i + 1, status, point: positioned ? point : null,
+    return { row, number: i + 1, status, point: positioned ? point : null, categoryOnly: Boolean(anchor && anchor === point),
       issue: status !== (hasComparison.value ? 'matched' : 'recognized') }
   })
 })
@@ -583,7 +584,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 10
+const barReaderVersion = 22
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -948,6 +949,10 @@ function downloadJson(value, name) {
 function fmt(v, d = 4) {
   return v === null || v === undefined || Number.isNaN(Number(v)) ? '—' : Number(v).toFixed(d)
 }
+function barValue(v) {
+  const n = Math.abs(Number(v))
+  return n > 0 && n < 0.01 ? Number(v).toPrecision(4) : fmt(v)
+}
 function statusText(status) {
   return ({ ready: '可用', recognized: '已识别', review: '待复核', matched: '一致', different: '差异', not_read: '图上漏读', unmatched_chart: '图读点未映射' })[status] || status || '—'
 }
@@ -988,6 +993,9 @@ function sourceLocation(row) {
   return sourceCellLabel(row)
 }
 function barResultLabel(row, status) {
+  if (status === 'missing_survey_source') return '缺少该系列源表'
+  if (status === 'review' && row.source_observations?.length) return '已定位原始观测'
+  if (status === 'review' && row.source_options?.length) return row.source_options.length > 1 ? '来源未唯一确定' : '已定位候选源值'
   if (status === 'review' && row.source_alternatives?.length) {
     if (row.chart_read_status !== 'recognized') return statusText(row.chart_read_status || status)
     return '已读 · 统计量未注明'
@@ -1073,7 +1081,12 @@ function geometryText(position, axis) {
           </template>
         </aside>
         <div class="candidate-detail">
-          <div class="recommendation">
+          <div v-if="chartType === 'bar' && result?.comparison?.length && selectedChartRegion" class="recommendation">
+            <strong>当前子图的源表匹配</strong>
+            <p>{{ result.metric?.display }}<template v-if="result.candidate?.sheet"> · {{ result.candidate.sheet }}</template></p>
+            <p v-if="result.review_reason">{{ result.review_reason }}</p>
+          </div>
+          <div v-else class="recommendation">
             <strong>AI 推荐结果</strong>
             <button v-if="workbookSelected" type="button" class="recommendation-refresh" :class="{ 'is-loading': recommendationBusy }" :disabled="busy" :aria-label="recommendationBusy ? '正在重新推荐' : '重新推荐'" :title="recommendationBusy ? '正在重新推荐' : '重新推荐'" @click="refreshRecommendations"><AppIcon name="refresh" :size="17" /></button>
             <p v-if="recommendationError" class="err" role="alert">{{ recommendationError }}</p>
@@ -1356,24 +1369,24 @@ function geometryText(position, axis) {
             <label v-if="barMarks.length"><input v-model="showBarMarks" type="checkbox" /> 显示编号</label>
           </figcaption>
           <div class="bar-stage">
-            <div class="bar-canvas">
+            <div class="bar-canvas" :class="{ 'dense-bars': barMarks.length > 40 }">
               <img :src="barPreview" :alt="enhancedEvidence ? '本次读图使用的增强裁剪图' : '柱状图原始裁剪预览'" />
               <button v-for="entry in (showBarMarks ? barMarks : [])" :key="entry.number" type="button"
-                class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue }"
+                class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue, 'category-only': entry.categoryOnly }"
                 :style="{ left: entry.point.x * 100 + '%', top: entry.point.y * 100 + '%' }"
                 :aria-label="`查看第 ${entry.number} 项 ${entry.row.category || ''} ${statusText(entry.status)}`"
                 :title="`${entry.row.category || ''} · ${statusText(entry.status)}`" @click="inspectBarMark(entry.number)">
-                <span>{{ entry.number }}</span>
+                <span>{{ entry.number }}{{ entry.categoryOnly ? '?' : '' }}</span>
               </button>
             </div>
           </div>
-          <p v-if="barMarks.length" class="sub">点击图中编号可查看对应行的读数和来源。<template v-if="barMarks.some(entry => entry.issue)">橙圈表示有差异或需要复核。</template></p>
+          <p v-if="barMarks.length" class="sub">点击编号查看读数和 Excel 位置。<template v-if="barMarks.some(entry => entry.categoryOnly)">带问号的编号标在该类别的零刻度，柱端在图上无法分辨。</template></p>
           <p v-else class="sub">当前显示的读数没有可标注的图上坐标。</p>
         </figure>
         <div v-if="barRows.length" class="bar-readings">
           <div class="bar-table-head">
             <h3>{{ hasComparison ? '逐柱对照' : '图像读数' }}</h3>
-            <label><input v-model="barIssuesOnly" type="checkbox" /> 只看异常（{{ barIssues.length }}）</label>
+            <label><input v-model="barIssuesOnly" type="checkbox" /> 只看差异及待确认项（{{ barIssues.length }}）</label>
           </div>
           <p class="sub">选择表中编号可展开读取依据{{ hasComparison ? '和绝对误差' : '' }}。</p>
           <div ref="barTable" class="table-wrap"><table class="bar-table">
@@ -1387,16 +1400,20 @@ function geometryText(position, axis) {
                   <td><button class="bar-row-number" type="button" :data-bar-number="number" :aria-expanded="barDetail === number"
                     :aria-label="`第 ${number} 项读数明细`" @click="barDetail = barDetail === number ? null : number">{{ number }}</button></td>
                   <td class="bar-label">{{ row.category || '—' }}<small v-if="(row.chart_series || row.series) && (row.chart_series || row.series) !== '单系列'">{{ row.chart_series || row.series }}</small></td>
-                  <td class="mono">{{ fmt(row.chart_value) }} <small v-if="row.chart_value != null">{{ row.chart_unit || row.image_unit || (!hasComparison ? row.unit : '') }}</small></td>
+                  <td class="mono">{{ barValue(row.chart_value) }} <small v-if="row.chart_value != null">{{ row.chart_unit || row.image_unit || (!hasComparison ? row.unit : '') }}</small><small v-if="row.tick_extrapolated"> 刻度外推</small></td>
                   <td v-if="hasComparison" class="mono">
-                    <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ a.statistic === 'mean' ? '均值' : '中位数' }} {{ fmt(a.value) }}</div></template>
-                    <template v-else>{{ fmt(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
+                    <template v-if="row.source_observations?.length"><strong v-if="row.source_treatment_mean != null">原表组均值 {{ fmt(row.source_treatment_mean) }}</strong><div v-for="a in row.source_observations" :key="sourceLocation(a)">{{ fmt(a.value) }}</div></template>
+                    <template v-else-if="row.source_options?.length"><div v-for="a in row.source_options" :key="sourceLocation(a)">{{ barValue(a.value) }} {{ a.unit }}</div></template>
+                    <template v-else-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ a.statistic === 'mean' ? '均值' : '中位数' }} {{ barValue(a.value) }}</div></template>
+                    <template v-else>{{ barValue(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
                   </td>
                   <td v-if="hasComparison" class="mono">{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td>
                   <td><strong class="bar-status" :class="status">{{ barResultLabel(row, status) }}</strong></td>
                   <td v-if="hasComparison" class="bar-cell">
-                    <template v-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ sourceLocation(a) }}</div></template>
-                    <div v-else-if="row.source_rows?.length" class="count-addresses" tabindex="0" aria-label="参与计数的单元格">{{ sourceLocation(row) }}</div>
+                    <template v-if="row.source_observations?.length"><div v-for="a in row.source_observations" :key="sourceLocation(a)">{{ sourceLocation(a) }}</div></template>
+                    <template v-else-if="row.source_options?.length"><div v-for="a in row.source_options" :key="sourceLocation(a)">{{ a.dataset ? a.dataset + ' · ' : '' }}{{ sourceLocation(a) }}</div></template>
+                    <template v-else-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ sourceLocation(a) }}</div></template>
+                    <div v-else-if="row.source_rows?.length || result.candidate?.mode === 'gene_histogram'" class="count-addresses" tabindex="0" aria-label="参与计数的单元格">{{ sourceLocation(row) }}</div>
                     <template v-else>{{ sourceLocation(row) }}</template>
                   </td>
                 </tr>
@@ -1405,7 +1422,7 @@ function geometryText(position, axis) {
                     <div v-if="row.chart_id"><dt>图表</dt><dd>{{ row.chart_id }}</dd></div>
                     <div v-if="row.chart_category && row.chart_category !== row.category"><dt>图上类别</dt><dd>{{ row.chart_category }}</dd></div>
                     <div><dt>读图状态</dt><dd>{{ statusText(hasComparison ? chartReadStatus(row) : row.status) }}</dd></div>
-                    <div><dt>读取方式</dt><dd>{{ readingMethodText(row.chart_value_source || row.value_source) }}</dd></div>
+                    <div><dt>读取方式</dt><dd>{{ row.tick_extrapolated ? '按同一线性轴的已标注刻度外推' : readingMethodText(row.chart_value_source || row.value_source) }}</dd></div>
                     <div><dt>置信度</dt><dd>{{ row.confidence_level || confidenceText(row.chart_confidence ?? row.confidence) }}</dd></div>
                     <div v-if="hasComparison"><dt>绝对误差</dt><dd>{{ fmt(row.absolute_error) }}</dd></div>
                     <div class="wide"><dt>位置 / 轴刻度</dt><dd>{{ geometryText(row.chart_position ?? row.position, row.chart_axis ?? row.axis) }}</dd></div>
@@ -1422,8 +1439,10 @@ function geometryText(position, axis) {
         <summary>源表提取规则与标准数据</summary>
         <section class="card candidate-summary">
           <strong v-if="result.candidate.groups">{{ sourceStructureName(result.candidate) }} · {{ result.candidate.groups.length }} 组重复观测</strong>
+          <strong v-else-if="result.candidate.mode === 'stated_counts'">{{ result.candidate.sheet }}!{{ result.candidate.cell }}</strong>
           <strong v-else>当前结构：{{ sourceStructureName(result.candidate) }} · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</strong>
           <span v-if="result.candidate.mode === 'count_distinct'">{{ result.selection_source }} · 按 {{ result.candidate.headers.category }} 拆分类别，按 {{ result.candidate.headers.value }} 去重计数 · {{ result.candidate.filter_col ? result.candidate.headers.filter + ' = ' + result.candidate.filter_equals : '全部记录' }}</span>
+          <span v-else-if="result.candidate.mode === 'stated_counts'">按源表说明中明确写出的类别和计数逐项取数</span>
           <span v-else-if="!result.candidate.groups">表头第 {{ result.candidate.header_row }} 行；类别列 {{ candidateColumn(result.candidate, 'category_col') }}，系列列 {{ result.candidate.series_col ? candidateColumn(result.candidate, 'series_col') : (result.candidate.value_cols?.length ? '数值列标题' : '未单列') }}，数值列 {{ candidateValueColumns(result.candidate) }}；{{ result.selection_source }}</span>
           <span>单位：图 {{ result.chart?.image_unit || '未识别' }} / 表 {{ result.candidate.unit || '未标注' }}</span>
         </section>
@@ -1548,6 +1567,12 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .bar-mark::before { content: ''; display: block; width: 10px; height: 10px; margin: auto; border: 2px solid currentColor; border-radius: 50%; box-shadow: 0 0 0 1px white; }
 .bar-mark span { position: absolute; bottom: 68%; left: 65%; padding: 0 2px; border-radius: 3px; font: 600 10px/1.2 var(--mono); color: white; background: var(--primary-strong); }
 .bar-mark.issue { color: #984d00; }
+.dense-bars .bar-mark { width: 10px; height: 10px; }
+.bar-canvas.dense-bars img { max-height: 1450px; }
+.dense-bars .bar-mark::before { width: 5px; height: 5px; border-width: 1px; }
+.dense-bars .bar-mark:not(:hover):not(:focus-visible):not(.active):not(:first-of-type):not(:nth-of-type(5n)) span { visibility: hidden; }
+.dense-bars .bar-mark:hover, .dense-bars .bar-mark:focus-visible { z-index: 3; }
+.bar-mark.category-only::before { border-style: dashed; }
 .bar-mark.issue span { background: #984d00; }
 .bar-mark.active, .bar-mark:focus-visible { z-index: 1; outline: 2px solid currentColor; border-radius: 50%; }
 .bar-readings { min-width: 0; }

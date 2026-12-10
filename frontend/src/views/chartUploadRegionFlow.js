@@ -33,7 +33,8 @@ export function sourceCellLabel(row) {
   const sheet = row?.source_sheet
   const cell = row?.source_cell
   if (!cell) return ''
-  return !sheet || cell.startsWith(sheet + '!') ? cell : sheet + '!' + cell
+  const address = !sheet || cell.startsWith(sheet + '!') ? cell : sheet + '!' + cell
+  return address.replace(/(^|!)([A-Z]{1,3}[1-9]\d*):\2 \(mean, n=1\)$/, '$1$2')
 }
 
 export function chartReadStatus(row) {

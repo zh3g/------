@@ -339,7 +339,7 @@ def test_non_linear_or_missing_geometry_remains_unknown_review():
 
 
 @pytest.mark.parametrize(("position", "ticks", "reason_fragment"), [
-    ({"x": 0.5, "y": 0.95},
+    ({"x": 0.5, "y": 1.05},
      [{"value": 0, "coordinate": 0.9}, {"value": 10, "coordinate": 0.1}], "超出已标定刻度范围"),
     ({"x": 0.5, "y": 0.5},
      [{"value": 0, "coordinate": 0.9}, {"value": 10, "coordinate": 0.9}], "刻度位置重复"),
