@@ -34,6 +34,8 @@ test('chart status, distinct explanations and cell references retain their meani
   assert.equal(flow.comparisonReason({ chart_read_reason: '模糊', comparison_reason: '模糊' }), '模糊')
   assert.equal(flow.comparisonReason({ chart_read_reason: '可读', comparison_reason: '差异' }), '读图：可读；对照：差异')
   for (const cell of ['D2', 'Sheet1!D2']) assert.equal(flow.sourceCellLabel({source_sheet: 'Sheet1', source_cell: cell}), 'Sheet1!D2')
+  assert.equal(flow.sourceCellLabel({source_sheet:'Sheet1',source_cell:'D3:D3 (mean, n=1)'}),'Sheet1!D3')
+  assert.equal(flow.sourceCellLabel({source_sheet:'Sheet1',source_cell:'D3:D5 (mean, n=3)'}),'Sheet1!D3:D5 (mean, n=3)')
 })
 
 // Compile the actual component setup. Replace browser I/O while using Vue's real refs and watchers.

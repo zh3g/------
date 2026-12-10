@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from . import ai_client
+from ..bar_tolerance import extrapolate_ticks
 from .config import AIConfig, load_ai_config
 from .units import parse_number, parse_ratio, unit_text
 from .enhance import _imread_unicode, _imwrite_unicode
@@ -38,6 +39,7 @@ CHART_CSV_COLUMNS = [
     "review_status",
     "note",
     "axis_id",
+    "tick_extrapolated",
 ]
 
 CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助手。
@@ -53,6 +55,11 @@ CHART_READ_SYSTEM_PROMPT = """你是一个严谨的科研图表信息提取助�
 7. 对每个类别逐系列枚举全部可见柱子，包括空心白柱和接近基线的短柱。横向条形图填 bar_orientation="horizontal"，按纵轴类别读文字，坐标指向条形末端中心，横轴数值刻度和单位填 x_axis、x_unit。若有并排独立横轴，按印刷标题分别填 x_axes，刻度位置都相对整张图，点的 axis_id 和 series 标明所属指标。柱内出现其他统计量时，只有明确表示柱长的数字才作为 printed_value。只返回单个 JSON 对象。"""
 
 CHART_READ_USER_TEMPLATE = """请读取这张图表（子图编号建议：{panel_id}），按如下 JSON 结构输出：
+柱端若超出最高或最低已标注刻度但仍在图片内可见，照实给其位置和可见刻度，由 Python 作线性外推。不能自行补写刻度或柱高。
+若同一柱由多段填充组成，标 stacked_bar。根据图例、轴标题判定要读的量；
+若轴表示某项比例且其余颜色只是补足总高，只读有依据的目标色段。每个段在数值轴上从靠零的一端
+到远零的一端分别记录 segment_start_ratio 和 position_y_ratio（横图为 position_x_ratio）。
+两端均相对整张裁剪图；不能区分颜色含义时标 review。不能以整柱顶代替分界线。
 {{
   "panel_id": "{panel_id}",
   "panel_label": "图上实际印刷的面板字母（如 C）；没有则留空，不能用文件名推测",
@@ -922,6 +929,17 @@ def _refine_horizontal_bars(path, payload):
                 p["vlm_position_y_ratio"] = y
                 p["position_y_ratio"] = round((ends[0][0]+ends[-1][0])/(2*h), 7)
             info["points_refined"] += 1
+        if (len(centers) == len(points) >= 4 and all(p.get("cv_position_x_ratio") is not None for p in points)
+                and max(p["cv_position_x_ratio"] for p in points) > _horizontal_calibration(axis)["max_ratio"]):
+            from .bar_rectangles import framed_horizontal_ticks
+            frame = framed_horizontal_ticks(image, axis, points)
+            if frame:
+                ticks, right = frame
+                for tick, px in ticks:
+                    tick["vlm_x_ratio"] = tick["x_ratio"]
+                    tick["x_ratio"] = round(px/w, 7)
+                for p in points:
+                    p["rectangle_axis_verified"] = ticks[-1][1] < p["cv_position_x_ratio"]*w <= right
     info["applied"] = bool(info["points_refined"])
     return info
 
@@ -1100,8 +1118,20 @@ def _annotation_bar_tips(path, payload):
 
 def refine_bar_y_ratios_with_cv(image_path, chart_data):
     points = chart_data.get("points") or []
+    if chart_data.get("chart_type") == "stacked_bar":
+        from .bar_rectangles import refine_stack_boundaries
+        count = 0
+        if (len(points) >= 2 and Path(image_path).is_file() and not _horizontal_bar(chart_data)
+                and any("segment_start_ratio" in p for p in points)):
+            image = _imread_unicode(Path(image_path))
+            if image is not None:
+                count = refine_stack_boundaries(image, points)
+        result = {"applied": bool(count), "points_refined": count, "points_skipped": len(points) - count}
+        chart_data["cv_refinement"] = result
+        return result
     for point in points:
         point.pop("rectangle_axis_verified", None)
+        point.pop("cv_position_x_ratio", None)
         point.pop("category_anchor", None)
     eligible = {id(p) for p in points if p.get("review_status") == "ok"}
     from . import bar_rectangles
@@ -1117,9 +1147,16 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
                       "rectangle_endpoints":len(points),"ticks_refined":sum(len(a["ticks"]) for a in chart_data["y_axes"].values())}
             chart_data["cv_refinement"] = result
             return result
-    if horizontal and chart_data.get("chart_type") != "stacked_bar" and len(points)>=8 and len(eligible)==len(points):
+    if horizontal and chart_data.get("chart_type") in ("bar","grouped_bar") and len(points)>=8:
         image = _imread_unicode(Path(image_path))
-        if (bar_rectangles.repeated_horizontal_axes(image, chart_data) or
+        if not _named_axes(chart_data,"x"):
+            count=bar_rectangles.aligned_horizontal_strips(image, chart_data.get("x_axis") or {}, points)
+            if count:
+                result=dict(applied=True,points_refined=count,points_skipped=len(points)-count,
+                            image_size=dict(width=image.shape[1],height=image.shape[0]))
+                chart_data["cv_refinement"]=result
+                return result
+        if ((len(eligible)==len(points) and bar_rectangles.repeated_horizontal_axes(image, chart_data)) or
                 bar_rectangles.horizontal_facets(image, chart_data)):
             measured = sum(p.get("cv_position_x_ratio") is not None for p in points)
             result = {"applied":True, "image_size":{"width":image.shape[1],"height":image.shape[0]},
@@ -1127,7 +1164,14 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
             chart_data["cv_refinement"] = result
             return result
     result = _refine_bar_geometry(image_path, chart_data)
+    frames = list((result.get("axes") or {}).values())
+    outline_frame = (frames[0] if not horizontal and len(frames)==1 and result.get("ticks_refined",0)>=3
+                     and len(eligible)==len(points) and len(points)>=6
+                     and len({p.get("series") for p in points})>=2 and "y_baseline_top" in frames[0] else None)
     if points and all(p.get("solid_bar_verified") for p in points):
+        if outline_frame:
+            bar_rectangles.refine_outline_centers(image if image is not None else _imread_unicode(Path(image_path)),
+                                                  points, outline_frame)
         return result
     other = chart_data.get("chart_type")=="other" and chart_data.get("bar_orientation")=="vertical"
     if (chart_data.get("chart_type") not in ("bar","grouped_bar") and not other) or len(points)<2:
@@ -1155,6 +1199,8 @@ def refine_bar_y_ratios_with_cv(image_path, chart_data):
         result.update(applied=True, rectangle_endpoints=measured,
                       points_refined=sum(p.get("cv_position_"+dimension+"_ratio") is not None for p in points))
         result["points_skipped"] = len(points)-result["points_refined"]
+    if outline_frame:
+        bar_rectangles.refine_outline_centers(image, points, outline_frame)
     return result
 
 
@@ -1214,6 +1260,7 @@ def _refine_vertical_bar_geometry(image_path, chart_data):
         axis.pop("verified_plot_top_ratio", None)
     for point in chart_data.get("points") or []:
         point.pop("solid_bar_verified", None)
+        point.pop("framed_bar_verified", None)
     info = {"applied": False}
     chart_data["cv_refinement"] = info
     if chart_type not in ("bar", "grouped_bar") or not any(
@@ -1292,8 +1339,46 @@ def _refine_vertical_bar_geometry(image_path, chart_data):
                     else:
                         solid_tips = {}
                 n_ticks = len(axis["ticks"]) if solid_tips else _refine_ticks_with_cv(axis, a, h)
+                if n_ticks == 0 and len(axis.get("ticks", [])) >= 3:
+                    # Illustrator/ggplot frames sometimes have no outward tick strokes.
+                    # Use printed numbers beside a continuous top border as independent anchors.
+                    top = int(a.get("y_top_spine", 0))
+                    left, right = map(int,a["x_plot_span"])
+                    cap = gray[max(0,top-2):top+3,max(0,left):min(w,right+1)]
+                    if cap.size and np.max(np.mean(cap < 150,axis=1))>.85:
+                        from .bar_rectangles import _ocr_words
+                        words = _ocr_words(img[:int(a["y_baseline"])+5,max(0,left-round(.13*w)):left])
+                        anchors=[]
+                        for t in axis["ticks"]:
+                            v = parse_number(t.get("value"))
+                            guess = parse_ratio(t.get("y_ratio"))
+                            hits = [y for text,_,y in words if v is not None and guess is not None
+                                    and re.fullmatch(r"[-−+]?\d+(?:\.\d+)?",text.strip())
+                                    and parse_number(text)==v and abs(y-guess*h)<=max(5,.012*h)]
+                            if len(hits)!=1:
+                                break
+                            anchors.append((t,v,guess,hits[0]))
+                        anchors.sort(key=lambda item:item[3])
+                        if (len(anchors)==len(axis["ticks"]) and _linear_tick_mapping(anchors,h)
+                                and 0<anchors[0][3]-top<=1.05*np.median(np.diff([i[3] for i in anchors]))):
+                            for t,_,old,y in anchors:
+                                t.update(vlm_y_ratio=old,y_ratio=round(y/h,7))
+                            axis["verified_plot_top_ratio"]=top/h
+                            n_ticks=len(anchors)
                 ticks_refined += n_ticks
                 snapped = [t for t in axis.get("ticks", []) if "vlm_y_ratio" in t]
+                if len(snapped) == len(axis.get("ticks", [])) == len(a["tick_ys"]) and len(snapped) >= 3:
+                    locations = sorted((t["y_ratio"]*h, parse_number(t.get("value"))) for t in snapped)
+                    ys = [y for y,_ in locations]
+                    top = int(a.get("y_top_spine", 0))
+                    left, right = map(int,a["x_plot_span"])
+                    cap = gray[max(0,top-2):top+3,max(0,left):min(w,right+1)]
+                    if (cap.size and np.max(np.mean(cap < 150, axis=1)) > .85 and
+                            0 < ys[0]-top <= 1.05*np.median(np.diff(ys)) and
+                            np.max(np.abs(np.array(ys)-sorted(a["tick_ys"]))) < 1.5 and
+                            all(v is not None for _,v in locations) and
+                            _linear_tick_mapping([(None,v,0,y) for y,v in locations],h)):
+                        axis["verified_plot_top_ratio"] = top/h
                 if len(snapped) >= 2:
                     old = [t["vlm_y_ratio"] for t in snapped]
                     new = [t["y_ratio"] for t in snapped]
@@ -1402,6 +1487,8 @@ def _refine_vertical_bar_geometry(image_path, chart_data):
         pt["cv_position_y_ratio"] = ratio
         if i in solid_tips:
             pt["solid_bar_verified"] = True
+        elif "verified_plot_top_ratio" in (named.get(key,main)) and abs(ratio-yr) <= .02:
+            pt["framed_bar_verified"] = True
         pt["position_y_ratio"] = ratio
         original_x = parse_ratio(pt["position_x_ratio"])
         left, right = bindings[key]["x_plot_span"]
@@ -1851,7 +1938,8 @@ def refine_scatter_with_cv_and_som(
 
 def _within_verified_plot(point, axis, y, first_tick):
     top = axis.get("verified_plot_top_ratio")
-    return (point.get("solid_bar_verified") is True and top is not None and y is not None
+    return ((point.get("solid_bar_verified") is True or point.get("framed_bar_verified") is True)
+            and top is not None and y is not None
             and point.get("cv_position_y_ratio") == point.get("position_y_ratio")
             and 0 <= top <= y < first_tick)
 
@@ -1951,6 +2039,8 @@ def chart_json_to_csv(
         final_val: float | None = None
         final_x_val: float | None = None
         review_status = "ok"
+        tick_extrapolated = False
+        is_bar = payload.get("chart_type") in {"bar","grouped_bar","stacked_bar"}
         if orig_status != "ok" or confidence not in ("medium", "high"):
             review_status = "review"
             value_source = "unknown"
@@ -1958,9 +2048,6 @@ def chart_json_to_csv(
                 note_parts.append("模型标为不确定或缺少有效的置信度/复核状态")
         elif value_source == "axis_position" and printed_val is not None:
             value_source = "printed_label"
-        elif value_source == "axis_position" and str(payload.get("chart_type")).strip().lower() == "stacked_bar":
-            value_source = "unknown"
-            note_parts.append("堆叠柱段需要两端位置，单个端点不足以估值")
 
         if category.casefold() in ("", "unknown", "未知", "?") or series.casefold() in ("unknown", "未知", "?"):
             review_status = "review"
@@ -1974,6 +2061,19 @@ def chart_json_to_csv(
             else:
                 review_status = "review"
                 note_parts.append("标记为直接读数但缺少有效 printed_value")
+        elif value_source == "axis_position" and payload.get("chart_type") == "stacked_bar":
+            start = parse_ratio(pt.get("segment_start_ratio"))
+            coords = [start,coordinate]
+            edges = [(x,v) for t in raw_axis.get("ticks",[]) if isinstance(t,dict)
+                     and (x:=parse_ratio(t.get(dimension+"_ratio"))) is not None and (v:=parse_number(t.get("value"))) is not None]
+            if (calibration.get("valid") and start is not None and coordinate is not None
+                    and all(0 <= r <= 1 and (calibration["min_ratio"] <= r <= calibration["max_ratio"] or
+                            (raw_axis.get("scale")=="linear" and extrapolate_ticks(edges,r) is not None)) for r in coords)):
+                final_val = calibration["slope"] * (coordinate - start)
+                tick_extrapolated = any(not calibration["min_ratio"]<=r<=calibration["max_ratio"] for r in coords)
+                note_parts.append("按同一数值轴上的柱段两端换算")
+            else:
+                note_parts.append("堆叠柱段需要同一标定范围内的两个端点")
         elif value_source == "axis_position":
             if coordinate is None or not (0.0 <= coordinate <= 1.0):
                 review_status = "review"
@@ -1981,11 +2081,15 @@ def chart_json_to_csv(
             elif not calibration.get("valid"):
                 review_status = "review"
                 note_parts.append(str(calibration.get("reason") or "纵轴未能标定"))
-            elif not (calibration["min_ratio"] <= coordinate <= calibration["max_ratio"] or
-                      pt.get("rectangle_axis_verified") is True or
-                      (not horizontal and _within_verified_plot(pt, raw_axis, coordinate, calibration["min_ratio"]))):
-                review_status = "review"
-                note_parts.append("点位超出可确认的刻度范围，未外推")
+            elif not calibration["min_ratio"] <= coordinate <= calibration["max_ratio"]:
+                if is_bar and raw_axis.get("scale")=="linear":
+                    edges = [(x,v) for t in raw_axis.get("ticks",[]) if isinstance(t,dict)
+                             and (x:=parse_ratio(t.get(dimension+"_ratio"))) is not None and (v:=parse_number(t.get("value"))) is not None]
+                    final_val=extrapolate_ticks(edges,coordinate)
+                tick_extrapolated=final_val is not None
+                if final_val is None:
+                    review_status="review"
+                    note_parts.append("点位超出已标注范围，刻度不足以支持线性外推")
             else:
                 final_val = float(calibration["slope"] * coordinate + calibration["intercept"])
                 # A bar ending on its labeled zero tick must not acquire a
@@ -1993,8 +2097,6 @@ def chart_json_to_csv(
                 if any(parse_number(t.get("value")) == 0 and (z := parse_ratio(t.get(dimension + "_ratio"))) is not None
                        and abs(coordinate-z) <= 1e-7 for t in raw_axis.get("ticks", []) if isinstance(t, dict)):
                     final_val = 0.0
-                if not horizontal and coordinate < calibration["min_ratio"]:
-                    note_parts.append("经完整等距刻度标定，柱顶位于最高标注刻度与已检测的绘图区上边框之间")
         else:
             review_status = "review"
             if value_source != "unknown":
@@ -2011,6 +2113,8 @@ def chart_json_to_csv(
         elif x_calibration.get("valid") and pos_x_ratio is not None and 0.0 <= pos_x_ratio <= 1.0:
             final_x_val = x_calibration["slope"] * pos_x_ratio + x_calibration["intercept"]
 
+        if tick_extrapolated:
+            note_parts.append("刻度外推：柱端在标注刻度之外，按同一线性轴的已标注刻度估算")
         if review_status == "ok":
             ok_count += 1
         else:
@@ -2031,6 +2135,7 @@ def chart_json_to_csv(
                 "position_x_ratio": pos_x_ratio,
                 "position_y_ratio": pos_ratio,
                 "confidence": confidence if confidence in ("high", "medium") else "low",
+                "tick_extrapolated": tick_extrapolated,
                 "review_status": review_status,
                 "note": "; ".join(note_parts),
             })
@@ -2041,6 +2146,7 @@ def chart_json_to_csv(
                 "series": series,
                 "value": "" if final_val is None else f"{final_val:.15g}",
                 "axis_id": axis_id,
+                "tick_extrapolated": "true" if tick_extrapolated else "",
                 "x_value": "" if final_x_val is None else f"{final_x_val:.15g}",
                 "unit": point_unit,
                 "value_source": value_source,

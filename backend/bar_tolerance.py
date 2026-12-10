@@ -59,6 +59,27 @@ def within_limit(error, limit):
     return error <= limit or math.isclose(error, limit, rel_tol=1e-12, abs_tol=1e-12)
 
 
+def extrapolate_ticks(points, coordinate):
+    """Predict outside labelled ticks from a monotonic linear scale, within the image."""
+    if coordinate is None or not 0 <= coordinate <= 1:
+        return None
+    points = sorted(points)
+    if (len(points)<2 or not all(0<=x<=1 and math.isfinite(y) for x,y in points)
+            or points[0][0]<=coordinate<=points[-1][0]):
+        return None
+    differences=[(x2-x1,y2-y1) for (x1,y1),(x2,y2) in zip(points,points[1:])]
+    if (any(dx<=0 for dx,_ in differences) or not
+            (all(dy>0 for _,dy in differences) or all(dy<0 for _,dy in differences))):
+        return None
+    # Use pixel-like coordinates so the same linearity check used in bar comparison
+    # keeps its small rounding allowance; input points are normalized image positions.
+    try:
+        slope, intercept, _, _, _ = linear_scale((x*1000,y) for x,y in points)
+    except ValueError:
+        return None
+    return slope*(coordinate*1000)+intercept
+
+
 def unit_key(unit):
     key = str(unit or "").strip().replace("µ", "μ").replace("％", "%")
     known = {"percent": "%", "percentage": "%", "百分比": "%", "百分数": "%", "ratio": "ratio"}

@@ -14,6 +14,61 @@ def as_bytes(book):
     return b.getvalue()
 
 
+@pytest.mark.parametrize("start,expected", [(0.7, 0.4), (None, None), (0.95, None)])
+def test_stacked_segment_requires_two_calibrated_edges(tmp_path, start, expected):
+    import csv
+    from backend.cwh_reader import chart_reader
+
+    point = dict(category="A", series="black", confidence="high", review_status="ok",
+                 value_source="axis_position", position_x_ratio=.5, position_y_ratio=.38,
+                 segment_start_ratio=start)
+    chart = dict(chart_type="stacked_bar", points=[point], y_axis=dict(scale="linear",
+                 ticks=[dict(value=0, y_ratio=.9), dict(value=1, y_ratio=.1)]))
+    result = chart_reader.refine_bar_y_ratios_with_cv(tmp_path / "unused", chart)
+    assert not result["applied"] and point["position_y_ratio"] == .38
+    path = tmp_path / "chart.csv"
+    chart_reader.chart_json_to_csv(chart, path)
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        row = next(csv.DictReader(f))
+    if expected is None:
+        assert row["review_status"] == "review" and not row["value"]
+    else:
+        assert row["review_status"] == "ok" and float(row["value"]) == pytest.approx(expected)
+
+
+def test_truncated_structure_retry_preserves_segment_start(monkeypatch):
+    import json
+    from backend import cwh_integration as reader
+
+    compact = {"chart_type": "stacked_bar", "points": [["A", "black", "", .3, .4,
+                                                       None, "high", "ok", .8]]}
+    replies = iter([dict(ok=True, content="{}"), dict(ok=True, finish_reason="length"),
+                    dict(ok=True, content=json.dumps(compact))])
+    monkeypatch.setattr(reader.providers, "get_config", lambda _: {"id": "codex-session"})
+    monkeypatch.setattr(reader.providers, "get_api_key", lambda _: None)
+    monkeypatch.setattr(reader.ai, "chat", lambda *args, **kwargs: next(replies))
+    monkeypatch.setattr(reader, "_horizontal_grid_boxes", lambda _: [])
+    monkeypatch.setattr(reader, "read_observation", lambda image, id, obs, **kw: obs)
+    point = reader.read_crop(b"image", "A")["points"][0]
+    assert point["segment_start_ratio"] == .8 and point["position_y_ratio"] == .4
+
+
+def test_missing_single_series_category_survives_an_incomplete_reread(monkeypatch):
+    import json
+    from backend import cwh_integration as reader
+
+    observation = {"chart_type": "bar", "categories": ["A", "B"], "points": [
+        {"category": "B", "series": "", "position_y_ratio": .3}]}
+    replies = iter([json.dumps(observation)] * 2)
+    monkeypatch.setattr(reader.providers, "get_config", lambda _: {"id": "codex-session"})
+    monkeypatch.setattr(reader.providers, "get_api_key", lambda _: None)
+    monkeypatch.setattr(reader.ai, "chat", lambda *a, **kw: dict(ok=True, content=next(replies)))
+    monkeypatch.setattr(reader, "read_observation", lambda image, id, obs, **kw: obs)
+    missing = reader.read_crop(b"image", "A")["points"][1]
+    assert missing["category"] == "A" and missing["review_status"] == "review"
+    assert missing.get("position_y_ratio") is None
+
+
 def test_other_large_sheet_does_not_hide_a_valid_source(monkeypatch):
     w = Workbook()
     w.active.title = "Markers"
@@ -30,6 +85,34 @@ def test_other_large_sheet_does_not_hide_a_valid_source(monkeypatch):
     assert complete and (rows[0]["source_cell"],rows[0]["value"]) == ("C2",.783)
     with pytest.raises(wc.WorkbookSizeLimitError):
         wc.validate_candidate(dict(rule,sheet="Markers"), sheets, blob=blob)
+
+
+@pytest.mark.parametrize("header,category_col,value_col", [(24_999, "A", "B"), (3, "DW", "DX")])
+def test_bar_source_beyond_old_sheet_bounds(header, category_col, value_col):
+    w = Workbook()
+    ws = w.active
+    ws[f"{category_col}{header}"] = "Category"
+    ws[f"{value_col}{header}"] = "Mean"
+    n = header + 1
+    ws[f"{category_col}{n}"] = "Target"
+    ws[f"{value_col}{n}"] = 456.987
+    blob = as_bytes(w)
+    sheets = wc.inspect_workbook(blob, chart_labels=["Target"], bar_labels={"Target"})
+    cells = {c["cell"]: c["text"] for row in sheets[0]["preview"] for c in row["cells"]}
+    assert cells[f"{value_col}{n}"] == "<numeric>"
+    rule = dict(sheet=ws.title, header_row=header, data_start_row=n, data_end_row=n,
+                category_col=category_col, value_col=value_col, reason="visible category")
+    _, rows, complete = wc.extract_standard_rows(blob, rule, sheets)
+    assert complete and [(r["source_cell"], r["value"]) for r in rows] == [(f"{value_col}{n}", 456.987)]
+
+
+def test_bar_source_bounded_area_keeps_other_sheets():
+    w = Workbook()
+    w.active["DX100000"] = "far corner"
+    w.create_sheet("Values").append(["category", "mean"])
+    large, small = wc.inspect_workbook(as_bytes(w), bar_labels=set())
+    assert "1200000" in large["unavailable_reason"] and large["preview"] == []
+    assert small["preview"]
 
 
 def test_caption_counts_share_an_address_and_mask_the_counts():
@@ -73,6 +156,26 @@ def test_horizontal_filled_ends_beyond_last_label_require_anchored_tick_text(mon
     assert all(p["rectangle_axis_verified"] for p in points)
     monkeypatch.setattr(bar_rectangles,"_numbers",lambda _: [(50,320,180),(100,380,180)])
     assert bar_rectangles.refine(img,[(axis,points)],True)==0
+
+
+def test_grid_tick_ocr_keeps_thousands_groups_without_changing_decimal_commas():
+    words = [(s, x, 80) for x, s in enumerate(("0", "200,000", "400,000", "1,5", "1,23,456"))]
+    assert bar_rectangles._numeric_words(words) == [(0, 0, 80), (200000, 1, 80), (400000, 2, 80)]
+
+
+def test_horizontal_grid_needs_distinct_printed_ticks_and_a_right_frame(monkeypatch):
+    image = np.full((160, 300, 3), 255, np.uint8)
+    image[20:122, [40, 100, 160, 210]] = 60
+    axis = {"ticks": [{"value": v, "x_ratio": x/300} for v, x in [(0,40),(1000,100),(2000,160)]]}
+    points = [{"position_y_ratio": y/160} for y in [30, 55, 80, 110]]
+    words = [(0,38,120), (1000,98,120), (2000,158,120)]
+    monkeypatch.setattr(bar_rectangles, "_numbers", lambda _: words)
+    assert bar_rectangles.framed_horizontal_ticks(image, axis, points)[1] == 210
+    words[-1] = (3000,158,120)
+    assert bar_rectangles.framed_horizontal_ticks(image, axis, points) is None
+    words[-1] = (2000,158,120)
+    image[:,210] = 255
+    assert bar_rectangles.framed_horizontal_ticks(image, axis, points) is None
 
 
 def test_indistinguishable_tables_return_the_two_real_cells_for_each_metric():

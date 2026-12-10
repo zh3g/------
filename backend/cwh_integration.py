@@ -1,6 +1,7 @@
 """Read an already cropped chart using CWH's image observation and CV refinement."""
 import csv
 import io
+import re
 from .cwh_reader.config import AIConfig
 import tempfile
 from pathlib import Path
@@ -11,7 +12,7 @@ from .cwh_reader import chart_reader
 from .vlm_chart_reader import VLMChartReaderError, _model_failure
 
 
-def read_crop(image_bytes, chart_id, provider_id=None, *, _allow_grid=True):
+def read_crop(image_bytes, chart_id, provider_id=None, *, _allow_grid=True, figure_context=None):
     provider = providers.get_config(provider_id)
     key = providers.get_api_key(provider['id']) if provider else None
     if not provider or (not key and provider["id"] != "codex-session"):
@@ -23,9 +24,26 @@ def read_crop(image_bytes, chart_id, provider_id=None, *, _allow_grid=True):
             ai.image_part(image_bytes),
         ]},
     ]
+    if figure_context:
+        original, box = figure_context
+        with Image.open(io.BytesIO(original)) as figure:
+            w, h = figure.size
+            if tuple(box) != (0, 0, w, h):
+                coords = [round(v / size, 4) for v, size in zip(box, (w,h,w,h))]
+                figure.thumbnail((1800,1800))
+                buf = io.BytesIO()
+                figure.convert("RGB").save(buf, format="PNG")
+                messages[1]["content"].extend([
+                    {"type":"text","text":f"第一张是待测裁剪图，所有点和刻度坐标只能相对第一张。第二张是整张原图，目标框为 {coords}。"
+                     "仅用第二张补读第一张共用的图例、同一行的类别文字、同列共享的数值轴标题和印刷的面板号。"
+                     "同一类别跨多个分区时分别填写 subtitle、signature。堆叠图用 segment 标记色段名称，category、series 保留柱的分组。"
+                     "勿读取其他子图的数据点或借用其刻度。"},
+                    ai.image_part(buf.getvalue())])
     compact_points = False
     grid_checked = False
-    for attempt in range(2):
+    # Structural correction and a compact response each get one retry.
+    corrected = False
+    while True:
         response = ai.chat(provider, key, messages, max_tokens=8000, timeout=180, compact=True)
         if not response.get('ok'):
             raise _model_failure(response)
@@ -35,36 +53,61 @@ def read_crop(image_bytes, chart_id, provider_id=None, *, _allow_grid=True):
                 grid = _horizontal_grid_boxes(image_bytes)
                 if len(grid)==4:
                     return _read_horizontal_grid(image_bytes,chart_id,provider_id,grid)
-            if not attempt:
+            if not compact_points:
                 compact_points = True
                 messages.append({'role':'user','content':'本图的点较多。保留原有轴和图例 JSON，把 points 中每项压缩为固定顺序的数组：'
                     '[category,series,axis_id,position_x_ratio,position_y_ratio,printed_value,confidence,review_status]。'
-                    '只有表示柱高的印刷读数才填 printed_value，其余填 null。不写逐点解释。不能确认的点标 review。'})
+                    '堆叠图在数组末尾再加 segment_start_ratio。只有表示柱高的印刷读数才填 printed_value，其余填 null。'
+                    '不写逐点解释。不能确认的点标 review。'})
                 continue
             raise VLMChartReaderError('truncated_response', '视觉模型输出被截断，请重试')
         try:
             observation = ai.model_object(response.get('content') or '')
             if compact_points and isinstance(observation, dict):
                 for index, point in enumerate(observation.get('points') or []):
-                    if isinstance(point,list) and len(point)==8:
+                    if isinstance(point,list) and (len(point)==8 or
+                            (len(point)==9 and observation.get('chart_type')=='stacked_bar')):
                         entry=dict(zip(('category','series','axis_id','position_x_ratio','position_y_ratio',
                                         'printed_value','confidence','review_status'),point))
                         entry['value_source']='printed_label' if entry['printed_value'] is not None else 'axis_position'
+                        if len(point)==9:
+                            entry['segment_start_ratio']=point[8]
                         observation['points'][index]=entry
             chart_reader._validate_chart(observation)
-            if attempt == 0 and chart_reader._horizontal_bar(observation):
+            points = observation["points"]
+            categories = observation.get("categories") or []
+            if (observation.get("chart_type") == "bar" and categories
+                    and all(isinstance(c, str) and c.strip() for c in categories)
+                    and all(isinstance(p.get("category"), str) for p in points)
+                    and len({str(p.get("series") or "") for p in points}) == 1
+                    and len({p["category"] for p in points}) == len(points)):
+                seen = {p.get("category") for p in points}
+                missing = [c for c in dict.fromkeys(categories) if c not in seen]
+                if missing and not corrected:
+                    corrected = True
+                    messages.append({"role":"user","content":
+                        "你列出的横轴类别未全部出现在 points。请逐个类别重读，包含无可见柱身的类别；"
+                        "仅在能确认零刻度且柱端与基线重合时给零点位置。无法确认的保留一条 review，不要省略。"})
+                    continue
+                for category in missing:
+                    points.append(dict(category=category, series=points[0].get("series"),
+                                       confidence="low", review_status="review", value_source="unknown",
+                                       note="已识别类别，但未能确认该柱的位置"))
+            if not corrected and chart_reader._horizontal_bar(observation):
                 keys = [(p.get('category'), p.get('series'), p.get('axis_id')) for p in observation['points']]
                 no_scale = not chart_reader._named_axes(observation, 'x') and len(
                     (observation.get('x_axis') or {}).get('ticks', [])) < 2
                 if no_scale or len(set(keys)) < len(keys):
+                    corrected = True
                     messages.append({'role': 'user', 'content': '请重新核对横向条形的数值轴。如果同一组类别在多个独立绘图区重复，'
                                      '给每个绘图区填独立 x_axes 和点的 axis_id。抄录各轴印刷的刻度，包括倾斜标签，'
                                      '横坐标相对整张裁剪图。每个点保留图示类别与对应子标题。'})
                     continue
             break
         except (TypeError, ValueError):
-            if attempt:
+            if corrected:
                 raise VLMChartReaderError('invalid_response', '视觉模型两次返回的图读结构均无法解析') from None
+            corrected = True
             messages.append({'role':'user','content':'请重新读取同一图像，返回一个完整 JSON 对象。'
                              'points 必须是非空数组。每根数值轴的 ticks 都是对象数组，axis_id 使用字符串，'
                              '横向柱每组的数值轴刻度填写 x_ratio。面板存在上下或左右多个绘图区时分别标明。'})
@@ -150,6 +193,9 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
             chart_reader.refine_scatter_with_cv_and_som(image_path, observation, root, ai_config=ai_config)
         else:
             chart_reader.refine_bar_y_ratios_with_cv(image_path, observation)
+            if len(observation.get("series") or observation.get("legend") or [])==2:
+                from .cwh_reader.bar_rectangles import complete_survey_slots
+                complete_survey_slots(chart_reader._imread_unicode(image_path), observation)
         csv_path = root / 'chart.csv'
         chart_reader.chart_json_to_csv(observation, csv_path)
         with csv_path.open(encoding='utf-8-sig', newline='') as stream:
@@ -188,6 +234,18 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
         ticks = axis['ticks']
         category = row['category'] or '未知'
         series = row['series'] or '单系列'
+        point = observation["points"][index]
+        sublabel = point.get("subtitle")
+        if (isinstance(sublabel,str) and re.fullmatch(r"k\s*=\s*\d+\s*[,; ]+\s*w\s*=\s*\d+",sublabel.strip(),re.I)
+                and not re.search(r"\bk\s*=",category,re.I)):
+            category += " " + sublabel.strip()
+        segment = point.get("segment")
+        if observation.get("chart_type") == "stacked_bar" and isinstance(segment,str) and segment.strip():
+            if series not in ("单系列", segment) and not category.endswith(" · " + series):
+                category += " · " + series
+            series = segment.strip()
+        if horizontal and all(isinstance(point.get(k),str) and point[k].strip() for k in ("signature","subtitle")):
+            category = " · ".join((category, point["signature"].strip(), point["subtitle"].strip()))
         value = float(row['value']) if row['value'] else None
         position = None
         if row['position_x_ratio'] and row['position_y_ratio']:
@@ -202,7 +260,7 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
             raw_axis = named.get(row.get('axis_id', ''), main)
             verified = not horizontal and bool(coordinates) and chart_reader._within_verified_plot(
                 observation['points'][index], raw_axis, coordinate, min(coordinates))
-            verified = verified or observation['points'][index].get('rectangle_axis_verified') is True
+            verified = verified or observation['points'][index].get('rectangle_axis_verified') is True or row.get("tick_extrapolated")=="true"
             if coordinate is None or len(coordinates) < 2 or not (min(coordinates) <= coordinate <= max(coordinates) or verified):
                 value, state, method = None, 'review', 'unknown'
                 reason = '；'.join(filter(None, [reason, '点位超出可确认的刻度范围，未外推']))
@@ -215,9 +273,23 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
                 if pixels > 0 and .5 * abs(last['value']-first['value']) / pixels > .05 * abs(value):
                     state = 'review'
                     reason = '；'.join(filter(None, [reason, '半像素对应的读数误差超过估读值的 5%']))
-        value_title = (named.get(row.get('axis_id'), {}).get('label') or row.get('axis_id') or axis_title) if horizontal else axis_title
+        value_title = axis_title
+        if horizontal:
+            # An axis ID may name a facet (e.g. Moisture). Its shared printed
+            # axis title identifies the measurement when no local label is given.
+            local_title = named.get(row.get('axis_id'), {}).get('label')
+            if local_title and local_title != '未知':
+                value_title = local_title
+            elif axis_title == '未知':
+                value_title = row.get('axis_id') or axis_title
         category_anchor = observation["points"][index].get("category_anchor") if position is None else None
+        if horizontal and kind == 'bar' and value is None and position is None and not category_anchor:
+            y = chart_reader.parse_ratio(observation["points"][index].get('position_y_ratio'))
+            zero = [t['coordinate'] for t in axis['ticks'] if t['value'] == 0]
+            if y is not None and 0 <= y <= 1 and len(zero) == 1 and axis['scale'] == 'linear':
+                category_anchor = {'x': zero[0], 'y': y}
         rows.append({'index': index, 'chart_id': chart_id, 'chart_title': title, 'chart_type': kind,
+                     'tick_extrapolated': row.get('tick_extrapolated') == 'true',
                      'value_axis_title': value_title, 'category': category, 'series': series,
                      'model_series': series, 'chart_value': value, 'value_source': method,
                      'unit': row['unit'], 'image_unit': row['unit'], 'position': position, 'axis': axis,

@@ -17,8 +17,9 @@ from openpyxl.utils.exceptions import InvalidFileException
 from . import ai, bar_tolerance, config, providers
 from .csv_candidates import parse_numeric_text
 
-MAX_ROWS = 20_000
-MAX_COLS = 60
+MAX_ROWS = 100_000
+MAX_COLS = 128
+MAX_SHEET_CELLS = 1_200_000
 PREVIEW_ROWS = 60
 PREVIEW_TOTAL_ROWS = 120
 PREVIEW_COLS = MAX_COLS
@@ -143,7 +144,8 @@ def sheet_dimensions(sheet):
     return rows, cols
 
 
-def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
+def inspect_workbook(blob, chart_labels=None, *, bar_labels=None, facet_labels=None, facet_axis=None,
+                     bar_keys=None, bar_title=None):
     """Return safe structure context under per-sheet and workbook-wide budgets."""
     formulas, values = _open_pair(blob)
     sheets, previews = [], []
@@ -158,8 +160,10 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
     try:
         for fs, vs in zip(formulas.worksheets, values.worksheets):
             rows, cols = sheet_dimensions(fs)
-            if rows > MAX_ROWS or cols > MAX_COLS:
-                limit_reason = "工作表“%s”超过处理范围（最多 %d 行、%d 列）" % (fs.title, MAX_ROWS, MAX_COLS)
+            row_limit, col_limit = (MAX_ROWS, MAX_COLS) if bar_labels is not None else (20_000, 60)
+            if rows > row_limit or cols > col_limit or rows * cols > MAX_SHEET_CELLS:
+                limit_reason = (f"工作表“{fs.title}”超过处理范围（{rows} 行 × {cols} 列；"
+                                f"最多 {row_limit} 行、{col_limit} 列、{MAX_SHEET_CELLS} 个单元格）")
                 if bar_labels is None:
                     raise WorkbookSizeLimitError(limit_reason)
                 # Keep the sheet in the inventory so AI can report an unavailable
@@ -309,6 +313,10 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                         old = relevant.get(r["row"])
                         if old is None or score > old[0]:
                             relevant[r["row"]] = (score, r)
+                    # Only the strongest PREVIEW_ROWS can enter the preview.
+                    # Trim periodically so common labels cannot retain a whole sheet.
+                    if len(relevant) >= PREVIEW_ROWS * 2:
+                        relevant = dict(sorted(relevant.items(), key=lambda entry: (-entry[1][0], entry[0]))[:PREVIEW_ROWS])
                 if (matches or previous_match or starts_block) and len(priority) < PREVIEW_ROWS:
                     if previous is not None:
                         priority.setdefault(previous["row"], previous)
@@ -332,7 +340,7 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
                             and any(c["text"] in ("<numeric>", "<formula>") for c in first["cells"])):
                         ranked.setdefault(header["row"], header)
                         ranked.setdefault(first["row"], first)
-            for _, item in sorted(relevant.values(), key=lambda pair: -pair[0])[:PREVIEW_ROWS]:
+            for _, item in sorted(relevant.values(), key=lambda pair: (-pair[0], pair[1]["row"]))[:PREVIEW_ROWS]:
                 ranked.setdefault(item["row"], item)
             for row_id, item in priority.items():
                 ranked.setdefault(row_id, item)
@@ -342,6 +350,14 @@ def inspect_workbook(blob, chart_labels=None, *, bar_labels=None):
             if bar_labels is not None:
                 from .bar_source_layouts import locate
                 located = locate(fs,caption_labels)
+                if bar_keys:
+                    from .bar_measure_sources import measured_rules
+                    located.extend(measured_rules(fs, bar_keys, bar_title, facet_axis, (rows, cols)))
+                if facet_labels:
+                    from .bar_facet_evidence import proportion_rule
+                    facet = proportion_rule(fs, facet_labels, facet_axis)
+                    if facet:
+                        located.append(facet)
                 blocks = []
                 for col, runs in numeric_runs.items():
                     for first, last in runs:
@@ -517,9 +533,25 @@ def _located_rules(sheets, labels, title, axis):
     result={}
     for sheet in sheets:
         for rule in sheet.get("bar_structure",{}).get("located_cells",[]):
-            if set(rule["locations"])!=set(labels):
+            keys = ({p["category"] for p in rule["locations"].values()} if all("category" in p for p in rule["locations"].values())
+                    else set(rule["locations"]))
+            if keys!=set(labels) and not (rule["operation"]=="partial_measurement" and keys < set(labels)):
                 continue
             phrase=f"{title} {axis}"
+            if rule["operation"]=="survey_phase":
+                if not re.search(r"response|survey|familiar|interested|%", phrase, re.I):
+                    continue
+                # Several questions can share the same Likert scale. Require
+                # the printed question to distinguish those blocks.
+                similar = [r for r in sheet["bar_structure"]["located_cells"] if
+                           r["operation"]=="survey_phase" and set(r["locations"])==keys]
+                if len(similar)>1:
+                    words=set(re.findall(r"[a-z]{4,}", str(title).lower()))-{"this","that","with","panel","survey"}
+                    scores=[len(words & set(re.findall(r"[a-z]{4,}",r["measure"].lower()))) for r in similar]
+                    if max(scores)<3 or scores.count(max(scores))!=1 or similar[scores.index(max(scores))]!=rule:
+                        continue
+            if rule["operation"] == "species_cell_sum" and not re.search(r"number of cells|cell count", phrase, re.I):
+                continue
             if rule["operation"]=="color_count" and not re.search(r"(?:unique|distinct)\s+colou?rs",phrase,re.I):
                 continue
             if rule["operation"]=="mean_tm" and not re.search(r"melting temperature|\bTm\b",phrase,re.I):
@@ -530,6 +562,11 @@ def _located_rules(sheets, labels, title, axis):
                     continue
             result[f"L{len(result)+1}"]=rule
     return result
+
+
+def _measure_directory(sheets, labels, title, axis):
+    return {k:v for k,v in _located_rules(sheets, labels, title, axis).items()
+            if v["operation"] in {"measurement","partial_measurement","relative_control","parameter_columns"}}
 
 
 def _explicit_statistic(title, axis):
@@ -570,12 +607,16 @@ def _address_ranges(col, rows):
     return ", ".join(f"{col}{a}" if a==b else f"{col}{a}:{col}{b}" for a,b in spans)
 
 
-def _matrix_rules(sheets, chart_keys):
+def _matrix_rules(sheets, chart_keys, value_axis_title=None):
     """Find contiguous wide tables containing every printed row and metric name."""
     keys = set(map(tuple, chart_keys or []))
     cats = {c for c,_ in keys}
     series = {s for _,s in keys}
-    if (len(cats) < 2 or len(series) < 2 or series & {"","单系列","未知",None}
+    anonymous = len(series)==1 and bool(series & {"单系列","",None})
+    one_metric = len(series)==1
+    if anonymous and isinstance(value_axis_title,str) and re.fullmatch(r"[A-Z][A-Z0-9-]{1,15}",value_axis_title):
+        series = {value_axis_title}
+    if (len(cats) < 2 or not series or series & {"","单系列","未知",None}
             or len(cats)*len(series) != len(keys)):
         return {}
     rules = {}
@@ -584,7 +625,7 @@ def _matrix_rules(sheets, chart_keys):
         rows = {row["row"]: {re.sub(r"\d+$","",c["cell"]):c["text"] for c in row["cells"]}
                 for row in available}
         for header, cells in rows.items():
-            if len(cells)>=3 and not any(t in ("<numeric>","<formula>") for t in cells.values()):
+            if not one_metric and len(cells)>=3 and not any(t in ("<numeric>","<formula>") for t in cells.values()):
                 records=[rows.get(i,{}) for i in range(header+1,header+1+len(keys))]
                 for cat,value in records[0].items():
                     if value not in cats:
@@ -609,7 +650,13 @@ def _matrix_rules(sheets, chart_keys):
                     continue
                 rules[f"M{len(rules)+1}"] = dict(sheet=sheet["sheet"],header_row=header,
                     data_start_row=header+1,data_end_row=header+len(cats),category_col=col,
-                    value_cols=metrics,reason="类别行与全部指标列的标签逐项对应")
+                    reason="类别行与全部指标列的标签逐项对应",
+                    **({"value_col":metrics[0]} if anonymous else {"value_cols":metrics}))
+    if one_metric:
+        # A single named axis can distinguish columns even when two dataset
+        # sheets contain exactly the same set of methods.
+        if len(rules)<2 or not all(re.search(r"\bdataset\b",_matrix_caption(r,sheets), re.I) for r in rules.values()):
+            return {}
     return rules
 
 
@@ -735,7 +782,13 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
     # The model must still select the sheet and assign every chart key itself.
     targets = {str(t).strip() for t in chart_labels or []}
     legends = {str(t).strip() for t in chart_series or []}
-    matrices = _matrix_rules(sheets, chart_keys)
+    measures = _measure_directory(sheets, chart_labels, chart_title, value_axis_title)
+    if measures:
+        return ("这些目录已逐项验证图上类别和度量字段。选择与图题、面板和图例相符的目录 ID。"
+                "若多个仍有可能，列出全部。不根据数值选择，不替未解释的缩写背书。"
+                '仅返回 {"candidates":[{"rule_id":"所选ID"}],"review_reason":null或原因}。'
+                + json.dumps({"图题":chart_title,"数值轴":value_axis_title,"目录":measures}, ensure_ascii=False))
+    matrices = _matrix_rules(sheets, chart_keys, value_axis_title)
     if matrices:
         directory = {key: dict(**rule, title=_matrix_caption(rule,sheets)) for key,rule in matrices.items()}
         directions = ("多个目录都覆盖全部类别。若图未指明数据集，返回所有仍可能的目录项和缺少的标识。"
@@ -1410,16 +1463,39 @@ def extract_standard_rows(blob, candidate, sheets):
         vws = values[candidate["sheet"]]
         if candidate.get("mode")=="located_cells":
             repeat=candidate["operation"]=="observations"
-            unit="colors" if candidate["operation"]=="color_count" else ""
+            sum_cells = candidate["operation"] == "species_cell_sum"
+            unit=candidate.get("unit") or ("colors" if candidate["operation"]=="color_count" else "")
             for label,ref in candidate["locations"].items():
                 cells=[dict(source_sheet=vws.title,source_cell=address,value=_displayed_number(vws[address]))
                        for address in ref["values"]]
                 ok=all(x["value"] is not None for x in cells)
-                rows.append(dict(category=label,series="",source_sheet=vws.title,
-                                 source_cell=", ".join(ref["values"]),category_cell=ref["label_cell"],
-                                 value=None if repeat else cells[0]["value"],unit=unit,
+                if sum_cells:
+                    ok = ok and all(x["value"] >= 0 and float(x["value"]).is_integer() for x in cells)
+                value = None if repeat or not ok else (sum(x["value"] for x in cells) if sum_cells else cells[0]["value"])
+                address = ", ".join(ref["values"])
+                if candidate["operation"] == "parameter_columns" and len(cells) > 1:
+                    value = None
+                if candidate["operation"] == "relative_control":
+                    numerator, denominator = (c["value"] for c in cells)
+                    ok = ok and denominator > 0
+                    value = numerator / denominator if ok else None
+                    address = " / ".join(ref["values"])
+                if candidate["operation"]=="survey_phase":
+                    numerator, denominator = (c["value"] for c in cells)
+                    if not ok or denominator <= 0 or not 0 <= numerator <= denominator or not all(float(c["value"]).is_integer() for c in cells):
+                        raise WorkbookCandidateError("问卷人数或合计无效")
+                    value = 100*numerator/denominator
+                    address = " / ".join(ref["values"])
+                rows.append(dict(category=ref.get("category",label),series=ref.get("series",""),source_sheet=vws.title,
+                                 source_cell=address,category_cell=ref.get("label_cell"),
+                                 value=value,unit=unit,
                                  status="ready" if ok else "review",reason="" if ok else "原单元格缺少可读数值",
                                  **({"source_observations":cells} if repeat else {})))
+            if candidate["operation"]=="survey_phase":
+                refs=list(candidate["locations"].values())
+                total=_displayed_number(vws[refs[0]["values"][1]])
+                if sum(_displayed_number(vws[r["values"][0]]) for r in refs)!=total:
+                    raise WorkbookCandidateError("同题选项人数之和与合计不一致")
             return candidate,rows,all(r["status"]=="ready" for r in rows)
         if candidate.get("mode") == "gene_histogram":
             ids=column_index_from_string(candidate["id_col"])-1
@@ -1479,6 +1555,11 @@ def extract_standard_rows(blob, candidate, sheets):
                 rows.append(dict(category=label,series="",source_sheet=vws.title,source_cell=block["range"],
                                  source_observations=cells,category_cell=block["header_cell"],value=None,
                                  status="ready",unit="",reason="原始观测"))
+            from .bar_source_layouts import verified_treatment_means
+            means = verified_treatment_means(vws, rows)
+            for row in rows:
+                if row["category"] in means:
+                    row["source_treatment_mean"] = means[row["category"]]
             return candidate,rows,True
         if candidate.get("mode") == "stated_counts":
             address = candidate["cell"]
@@ -1648,10 +1729,12 @@ def standard_csv(rows):
 
 def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                        chart_title="未知", chart_series=None, chart_types=None,
-                       value_axis_title="未知", chart_keys=None):
+                       value_axis_title="未知", chart_keys=None, facet_labels=None):
     bar_labels = (set(chart_labels) | set(chart_series or [])
                   if set(chart_types or ()) & {"bar", "grouped_bar", "stacked_bar"} else None)
-    sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels)
+    sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels,
+                             facet_labels=facet_labels, facet_axis=value_axis_title,
+                             bar_keys=chart_keys if bar_labels is not None else None, bar_title=chart_title)
     provider = providers.get_config(provider_id)
     if not provider:
         raise WorkbookCandidateError("所选供应商模型配置不可用")
@@ -1667,8 +1750,9 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
         parsed = _request_structure(provider, key, messages)
         if any(isinstance(c, dict) and c.get("mode") == "response_percent" for c in parsed["candidates"]):
             raise WorkbookCandidateError("问卷统计需选择已验证的题干和完整合计范围")
-        matrices = _matrix_rules(sheets, chart_keys) if bar_labels is not None else {}
-        inventory = (matrices or _caption_rules(sheets, chart_labels, value_axis_title)
+        measures = _measure_directory(sheets,chart_labels,chart_title,value_axis_title) if bar_labels is not None else {}
+        matrices = _matrix_rules(sheets, chart_keys, value_axis_title) if not measures and bar_labels is not None else {}
+        inventory = (measures or matrices or _caption_rules(sheets, chart_labels, value_axis_title)
                      or _located_rules(sheets,chart_labels,chart_title,value_axis_title)
                      or _bin_rules(sheets,chart_labels,value_axis_title)
                      or _record_rules(sheets, chart_labels, value_axis_title)
@@ -1684,8 +1768,12 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                         raise WorkbookCandidateError("AI 提出的统计规则不在源表目录中")
                     rules.append(inventory[ident])
                 else:
+                    if measures:
+                        raise WorkbookCandidateError("图上度量有已验证的单元格目录，模型未选中有效目录项")
                     rules.append(item)
             parsed = {**parsed, "candidates": rules}
+            if len(measures)>1 and all(r["operation"]=="parameter_columns" for r in measures.values()):
+                parsed = {"candidates":list(measures.values()), "review_reason":"两张工作表都含这些方法、参数与系列缩写；图中未列出使用哪套算法版本。"}
             # The model may decline to infer an aggregate or a dataset. The
             # verified addresses still identify the records behind the labels.
             # Preserve those references independently of any numerical score.
@@ -1699,7 +1787,7 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                     parsed["candidates"]=[expected]
             # A shared schema locates the cells but does not identify a dataset.
             # Keep all matching matrices available for comparison of their labels.
-            if len(matrices)>1 and all(r.get("value_cols") for r in matrices.values()):
+            if len(matrices)>1 and all(r.get("value_cols") or not r.get("series_col") for r in matrices.values()):
                 parsed = {**parsed, "candidates":_covered_matrices(matrices,rules,sheets,chart_title)}
         return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys, bar_labels is not None)
     except WorkbookCandidateError as exc:

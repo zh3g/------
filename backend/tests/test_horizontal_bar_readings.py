@@ -37,6 +37,21 @@ def test_horizontal_endpoints_use_their_own_x_ticks_and_original_display_coordin
     assert rows[2]["chart_value"] is None
 
 
+def test_horizontal_facet_id_does_not_hide_shared_proportion_axis():
+    title = "Proportion of Phenotypic Variance Explained"
+    axis = {"scale": "linear", "ticks": [{"value": 0, "x_ratio": .1}, {"value": 1, "x_ratio": .45}]}
+    point = {"axis_id": "Moisture", "category": "Env", "series": "Moisture",
+             "position_x_ratio": .3, "position_y_ratio": .28, "value_source": "axis_position",
+             "confidence": "high", "review_status": "ok"}
+    observation = {"chart_type": "bar", "bar_orientation": "horizontal", "x_label": title,
+                   "x_axes": {"Moisture": axis}, "points": [point]}
+    rows, readings, obs = cwh_integration.read_observation(picture(), "B", observation)
+    chart, points = chart_upload._package_chart_readings(picture(), "B", rows, readings, obs)
+    assert chart["value_axis_title"] == title
+    assert chart["image_unit"] == points[0]["unit"] == "proportion"
+    assert points[0]["axis"]["axis_id"] == "Moisture"
+
+
 def test_horizontal_outside_ticks_and_invalid_scales_do_not_produce_measurements():
     axis = {"scale":"linear","ticks":[{"value":0,"x_ratio":.1},{"value":1,"x_ratio":.4}]}
     pt = {"value_source":"axis_position","category":"one","position_y_ratio":.5,"position_x_ratio":.8,

@@ -1,11 +1,197 @@
 """Verify complete rows of filled bars against printed tick labels on the same axis."""
 import re
+from collections import defaultdict
 from itertools import combinations
 
 import cv2
 import numpy as np
 
 from .units import parse_number, parse_ratio
+
+
+def refine_stack_boundaries(image, points):
+    """Snap only a shared segment interface with a consistent colour step across the bar."""
+    height, width = image.shape[:2]
+    groups = {}
+    for point in points:
+        x = parse_ratio(point.get("position_x_ratio"))
+        if x is not None and 0 < x < 1:
+            groups.setdefault((point.get("category"), round(x*width/3)), []).append(point)
+    refined = set()
+    for (_, xbin), group in groups.items():
+        x = round(3*xbin)
+        if len(group) < 2 or x < 5 or x+5 >= width:
+            continue
+        for lower in group:
+            end = parse_ratio(lower.get("position_y_ratio"))
+            if end is None or lower.get("review_status") != "ok":
+                continue
+            upper = [p for p in group if p is not lower and p.get("review_status")=="ok"
+                     and (start:=parse_ratio(p.get("segment_start_ratio"))) is not None and abs(start-end)*height<=3]
+            if len(upper)!=1:
+                continue
+            r = round(end*height)
+            radius = max(3, min(18,round(height*.018)))
+            hits=[]
+            for column in range(x-4,x+5):
+                profile=image[:,column].astype(float)
+                lo,hi=max(3,r-radius),min(height-3,r+radius+1)
+                if lo>=hi:
+                    break
+                strength=np.linalg.norm(profile[lo:hi]-profile[lo-1:hi-1],axis=1)
+                y=lo+int(np.argmax(strength))
+                if strength.max()>=18 and np.linalg.norm(profile[y:y+3].mean(axis=0)-profile[y-3:y].mean(axis=0))>=30:
+                    hits.append(y)
+            if len(hits)>=8 and np.ptp(hits)<=2:
+                ratio=round((float(np.median(hits))-.5)/height,7)
+                lower.setdefault("vlm_position_y_ratio",end)
+                lower["position_y_ratio"]=lower["cv_position_y_ratio"]=ratio
+                upper[0].setdefault("vlm_segment_start_ratio",upper[0]["segment_start_ratio"])
+                upper[0]["segment_start_ratio"]=ratio
+                refined.update([id(lower),id(upper[0])])
+    return len(refined)
+
+
+def aligned_horizontal_strips(image, axis, points):
+    """Locate coloured, outlined horizontal rows sharing one origin in a narrow multi-panel strip."""
+    h,w=image.shape[:2]
+    if h<3*w or len(points)<16 or axis.get("scale")!="linear":
+        return 0
+    ticks=sorted((x for t in axis.get("ticks",[]) if (x:=parse_ratio(t.get("x_ratio"))) is not None))
+    if len(ticks)<2:
+        return 0
+    known=[(i,y*h) for i,p in enumerate(points) if (y:=parse_ratio(p.get("position_y_ratio"))) is not None]
+    if len(known)<max(8,len(points)//2):
+        return 0
+    ids,ys=np.array(known).T
+    pitch,top=np.polyfit(ids,ys,1)
+    if pitch<6 or np.max(abs(ys-(ids*pitch+top)))>.32*pitch:
+        return 0
+    hsv=cv2.cvtColor(image,cv2.COLOR_BGR2HSV)
+    mask=((hsv[:,:,1]>=23)&(hsv[:,:,2]>85)).astype("uint8")
+    rects=defaultdict(list)
+    gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
+    for x,y,width,height,_ in cv2.connectedComponentsWithStats(mask)[2][1:]:
+        if not (.45*pitch<height<1.1*pitch and abs(x-w*ticks[0])<=max(4,w*.015) and width>=3):
+            continue
+        center=y+(height-1)/2
+        i=round((center-top)/pitch)
+        if not 0<=i<len(points) or abs(center-(top+i*pitch))>.32*pitch:
+            continue
+        row=gray[round(center),x+width:min(w,x+width+8)]
+        if len(row)<2 or row.min()>100:
+            continue
+        rects[i].append(((x+width+int(np.argmin(row)))/w,center/h))
+    if len(rects)<.8*len(points) or any(len(rs)!=1 for rs in rects.values()):
+        return 0
+    refined = 0
+    for i,(p,) in rects.items():
+        point=points[i]
+        if point.get("category") in ("","未知",None) or point.get("value_source")=="printed_label":
+            continue
+        point.setdefault("vlm_position_x_ratio",point.get("position_x_ratio"))
+        point.update(cv_position_x_ratio=round(p[0],7),position_x_ratio=round(p[0],7),
+                     position_y_ratio=round(p[1],7),value_source="axis_position",review_status="ok")
+        refined += 1
+    return refined
+
+
+def _outline_profile(image, x, tip, base, radius):
+    """Measure both sides of an outlined bar, using its lighter unobscured body rows."""
+    left, right = max(0, x-radius), min(image.shape[1], x+radius+1)
+    start = int(tip + max(2, (base-tip)*.2))
+    if base-start < 4 or right-left < 13 or min(x-left, right-1-x) < 5:
+        return None
+    band = np.percentile(image[start:base, left:right], 80, axis=0)
+    paper = np.minimum(band[:2].mean(axis=0), band[-2:].mean(axis=0))
+    channel = int(np.argmax(paper - np.percentile(band, 15, axis=0)))
+    profile = band[:,channel]
+    mid = x-left
+    fill = np.percentile(profile[mid-2:mid+3], 75)
+    walls = []
+    for side in (profile[:mid+1], profile[mid:][::-1]):
+        peak = int(np.argmin(side))
+        rim = side[peak]
+        if peak < 2 or peak > len(side)-3 or paper[channel]-rim < 65 or fill-rim < 35:
+            return None
+        # Interpolate the paper-to-ink and ink-to-fill half-contrast crossings.
+        outer = np.flatnonzero(side[:peak] > (paper[channel]+rim)/2)
+        inner = np.flatnonzero(side[peak+1:] >= (fill+rim)/2)
+        if not len(outer) or not len(inner):
+            return None
+        a, b = outer[-1], peak+inner[0]+1
+        outer_x = a + (side[a]-(paper[channel]+rim)/2)/(side[a]-side[a+1])
+        inner_x = b-1 + ((fill+rim)/2-side[b-1])/(side[b]-side[b-1])
+        walls.append((inner_x-outer_x, outer_x, rim))
+    widths = [v[0] for v in walls]
+    if min(widths)<2 or max(widths)>min(widths)*1.5:
+        return None
+    bounds = [left+walls[0][1]-x, right-1-walls[1][1]-x]
+    return np.array([np.mean(widths), *bounds, np.mean([v[2] for v in walls]), paper[channel], channel])
+
+
+def refine_outline_centers(image, points, frame):
+    """Locate the centerline of a printed cap even when markers cover its interior."""
+    h, w = image.shape[:2]
+    base = int(frame["y_baseline_top"])
+    groups = {}
+    centers = []
+    for p in points:
+        xr, yr = parse_ratio(p.get("position_x_ratio")), parse_ratio(p.get("cv_position_y_ratio"))
+        if (xr is None or not 0 < xr < 1 or yr is None or not 0 <= yr <= 1
+                or p.get("value_source") != "axis_position"):
+            return
+        x = round(xr*w)
+        centers.append(x)
+        groups.setdefault(p.get("series"), []).append((p,x,yr*h))
+    if len(groups)<2 or len(set(centers))!=len(points):
+        return
+    for bars in groups.values():
+        if len(bars)<3:
+            continue
+        profiles = []
+        for _,x,tip in bars:
+            radius = int(.5*min(abs(x-other) for other in centers if other!=x))
+            profile = _outline_profile(image,x,tip,base,radius)
+            if profile is not None:
+                profiles.append(profile)
+        if len(profiles)<2:
+            continue
+        stroke, left, right, rim, paper, channel = np.median(profiles,axis=0)
+        if (len({p[-1] for p in profiles})!=1 or np.ptp([p[0] for p in profiles])>.45*stroke
+                or max(np.ptp([p[i] for p in profiles]) for i in (1,2)) > max(2,stroke*.65)):
+            continue
+        for p,x,tip in bars:
+            a,b = round(x+left+.5*stroke),round(x+right-.5*stroke)
+            start,stop = max(1, int(tip-2.5*stroke)),min(base, int(tip+5*stroke)+1)
+            if a<1 or b>=w-1 or b-a<4 or stop-start<4:
+                continue
+            ink = (paper-image[start-1:stop,a:b+1,int(channel)].astype(float))/(paper-rim)
+            # A marker can obscure the middle. Require both sidewalls and a
+            # nearly full-width top stroke, continuously for half a pen width.
+            shoulders = np.minimum(ink[:,:2].mean(axis=1),ink[:,-2:].mean(axis=1))
+            strength = np.minimum(np.quantile(ink,.20,axis=1), shoulders)
+            length = max(2,round(.55*stroke))
+            run = None
+            for candidate in _runs(strength>=.5):
+                k = candidate[0]
+                if k==0 or len(candidate)<length:
+                    continue
+                head = shoulders[k:k+round(2.5*stroke)] >= .4
+                if np.mean(head)>=.85 and not np.any(~head[:-1] & ~head[1:]):
+                    run = candidate
+                    break
+            if run is None:
+                continue
+            k = run[0]
+            outer = start-2+k + (.5-strength[k-1])/(strength[k]-strength[k-1])
+            cap = outer+stroke/2
+            if abs(cap-tip)>3*stroke or cap>=base:
+                continue
+            p["cv_position_y_ratio"] = p["position_y_ratio"] = round(cap/h,7)
+            p["outline_stroke_px"] = round(float(stroke),3)
+            p["note"] = "；".join(filter(None, (p.get("note"),
+                f"按同系列两侧柱壁测得的描边宽度 {stroke:.1f} 像素，取柱顶线中心 y={cap/h:.4f}")))
 
 
 def _groups(mask, horizontal, count):
@@ -180,12 +366,62 @@ def _ocr_words(image):
 
 
 def _numeric_words(words):
-    return [(float(token),x,y) for s,x,y in words
-            if re.fullmatch(r"-?\d+(?:\.\d+)?", token:=s.replace("−","-").rstrip("%"))]
+    return [(float(token.replace(",", "")), x, y) for s, x, y in words
+            if re.fullmatch(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?",
+                            token := s.replace("−", "-").removesuffix("%"))]
 
 
 def _numbers(image):
     return _numeric_words(_ocr_words(image))
+
+
+def framed_horizontal_ticks(image, axis, points):
+    """Confirm labeled grid lines and the right frame before extending one tick."""
+    ticks = sorted((t for t in axis.get("ticks", []) if isinstance(t, dict)
+                    and parse_number(t.get("value")) is not None and parse_ratio(t.get("x_ratio")) is not None),
+                   key=lambda t: parse_ratio(t["x_ratio"]))
+    h, w = image.shape[:2]
+    rows = sorted(float(p["position_y_ratio"]) * h for p in points)
+    if len(rows) < 4 or len(ticks) < 3 or parse_number(ticks[0]["value"]) != 0:
+        return None
+    lo, hi = round(rows[0]), round(rows[-1])
+    if not 0 <= lo < hi < h or hi-lo < h*.15:
+        return None
+    gray = cv2.cvtColor(image[lo:hi+1], cv2.COLOR_BGR2GRAY).astype(float)
+    radius = max(3, round(w*.004))
+    # A grid line has lighter background on both sides along the same rows.
+    score = np.zeros(w)
+    neighbors = np.minimum(gray[:, :-2*radius], gray[:, 2*radius:])
+    score[radius:-radius] = ((neighbors-gray[:, radius:-radius]) > 22).mean(axis=0)
+    tick_x = []
+    region = np.flatnonzero(score > .28)
+    for tick in ticks:
+        guess = round(parse_ratio(tick["x_ratio"])*w)
+        near = region[abs(region-guess) <= radius*2]
+        if not len(near) or np.ptp(near) > radius*2:
+            return None
+        tick_x.append(float(np.median(near)))
+    distances = np.diff(tick_x)
+    step = np.median(distances)
+    values = np.array([parse_number(t["value"]) for t in ticks])
+    increments = np.diff(values)
+    if (step < 10 or np.max(abs(distances-step)) > .03*step or increments[0] <= 0
+            or not np.allclose(increments, increments[0])):
+        return None
+    # Some printed labels are right-aligned. Require consistent label offsets.
+    words = _numbers(image)
+    offsets = []
+    for tick, px in zip(ticks, tick_x):
+        labels = [x-px for value, x, y in words if value == parse_number(tick["value"])
+                  and hi < y < hi+max(.09*h, 24) and abs(x-px) < .18*step]
+        if len(labels) == 1:
+            offsets.extend(labels)
+    if len(offsets) < 3 or np.ptp(offsets) > max(.04*step, 4):
+        return None
+    frame = np.flatnonzero((score > .85) & (np.arange(w) > tick_x[-1]+radius))
+    if not len(frame) or np.ptp(frame) > 2*radius or frame[0]-tick_x[-1] > step:
+        return None
+    return list(zip(ticks, tick_x)), float(np.median(frame))
 
 
 def correct_diagonal_category_labels(image, points, baseline):
@@ -351,6 +587,69 @@ def _diagonal_labels(image, y0, y1):
     return [(v,*(inverse @ [x,y,1]+[0,y0])) for v,x,y in _numbers(rotated)]
 
 
+def complete_survey_slots(image, payload):
+    """Recover visually empty slots in a regular, zero-based grouped response chart."""
+    categories = payload.get("categories") or []
+    series = payload.get("series") or [r.get("series") for r in payload.get("legend") or [] if isinstance(r,dict)]
+    if (payload.get("chart_type") not in ("grouped_bar","bar") or not 3<=len(categories)<=20
+            or not isinstance(categories,list) or not isinstance(series,list)
+            or not all(isinstance(c,str) for c in categories+series) or len(set(categories))!=len(categories)
+            or {re.sub(r"[\s-]","",s.casefold()) for s in series}!={"presurvey","postsurvey"} or len(series)!=2):
+        return
+    axis=payload.get("y_axis") or {}
+    ticks=[(parse_number(t.get("value")),parse_ratio(t.get("y_ratio"))) for t in axis.get("ticks",[]) if isinstance(t,dict)]
+    if (axis.get("scale")!="linear" or payload.get("y_axes") or len(ticks)<3 or
+            any(v is None or y is None or v<0 for v,y in ticks) or parse_number(axis.get("baseline_value"))!=0):
+        return
+    zeros=[y for v,y in ticks if v==0]
+    if len(zeros)!=1 or not any(v==100 for v,y in ticks):
+        return
+    points=payload["points"]
+    observed={(p.get("category"),p.get("series")):p for p in points}
+    if len(observed)!=len(points) or any(c not in categories or s not in series for c,s in observed):
+        return
+    h,w=image.shape[:2]
+    gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
+    design=[]
+    coords=[]
+    for (c,s),p in observed.items():
+        x=parse_ratio(p.get("position_x_ratio"))
+        if x is not None and p.get("review_status")=="ok":
+            design.append([1,categories.index(c),series.index(s)])
+            coords.append(x*w)
+    if len(coords)<4 or any(sum(row[2]==i for row in design)<2 for i in (0,1)):
+        return
+    (origin,pitch,offset),_,rank,_=np.linalg.lstsq(design,coords,rcond=None)
+    if (rank!=3 or pitch<12 or not .15*pitch<=abs(offset)<=.55*pitch
+            or max(abs(np.dot(design,[origin,pitch,offset])-coords))>max(2,.055*pitch)):
+        return
+    base=round(zeros[0]*h)
+    for i,c in enumerate(categories):
+        for j,s in enumerate(series):
+            p=observed.get((c,s))
+            if p is not None and (p.get("printed_value") is not None or
+                    p.get("review_status")=="ok" and parse_ratio(p.get("position_y_ratio")) is not None):
+                continue
+            if p is None:
+                p=dict(category=c,series=s,value_source="unknown",confidence="low",review_status="review",
+                       note="该选项与系列已列出，尚未确认柱端")
+                points.append(p)
+            x=int(round(origin+pitch*i+offset*j))
+            radius=max(3,int(abs(offset)*.49))
+            delta=max(3,round(.008*h))
+            if x-radius<0 or x+radius>=w or base-delta<1 or base+delta>=h:
+                continue
+            feet=np.flatnonzero((gray[base-delta:base+delta+1,x-radius:x+radius+1]<150).mean(axis=1)>.93)
+            if not len(feet) or np.max(np.diff(feet),initial=0)>1:
+                continue
+            above=base-delta+int(feet[0])
+            strip=gray[max(0,above-max(5,radius)):above-1,x-radius:x+radius+1]
+            if not strip.size or np.any((strip<220).mean(axis=0)>.15):
+                continue
+            p.update(position_x_ratio=round(x/w,7),position_y_ratio=zeros[0],value_source="axis_position",
+                     review_status="ok",confidence="medium",note="同组柱中心间距与零刻度经像素核验，槽位内未见柱体；按图像分辨率估读为零")
+
+
 def horizontal_facets(image, payload):
     """Measure adjacent panels only after matching their titles, physical ticks and label order."""
     points = payload["points"]
@@ -363,7 +662,7 @@ def horizontal_facets(image, payload):
     if (not 3<=len(labels)<=30 or len(set(labels))!=len(labels) or
             any([p["category"] for p in ps]!=labels for ps in sets.values())):
         return False
-    if any(p.get("value_source")!="axis_position" or p.get("printed_value") is not None or
+    if any(p.get("value_source") not in ("axis_position","unknown") or p.get("printed_value") is not None or
            parse_ratio(p.get("position_y_ratio")) is None for p in points):
         return False
     gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
@@ -448,6 +747,9 @@ def horizontal_facets(image, payload):
             p.update(position_x_ratio=None,review_status="review",note="条形末端无法与零刻度在像素上分开",
                      category_anchor={"x":origin,"y":p["position_y_ratio"]})
         else:
+            if p.get("value_source") == "unknown":
+                # Preserve the review flag for an originally uncertain label.
+                p["value_source"] = "axis_position"
             p.update(position_x_ratio=round(float(end)/w,7),cv_position_x_ratio=round(float(end)/w,7))
     return True
 

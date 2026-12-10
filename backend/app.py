@@ -1761,6 +1761,8 @@ def _register_routes(app):
             result = analyze_structured(reader_input_bytes, xlsx_bytes, request.form.get("provider_id"),
                                        candidate=source_candidate, chart_id=chart_id,
                                        use_cwh=True,
+                                       **({"figure_context": (source_bytes, provenance["crop_pixel_box"])}
+                                          if pdf_page is None and request.form.get("source_match") == "auto" else {}),
                                         **({"auto_source": True} if request.form.get("source_match") == "auto" else {}),
                                        **({"chart_snapshot": request.form["chart_snapshot"]} if request.form.get("chart_snapshot") else {}),
                                         **({"source_name": source_name} if source_name and source_name.lower().endswith(".csv") else {}))
