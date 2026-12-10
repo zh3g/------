@@ -326,7 +326,7 @@ def is_count_bucket_chart(chart):
         return False
 
     def is_count_label(label):
-        return bool(re.match(r"^\s*[≥>]?\d+", str(label).strip()))
+        return bool(re.match(r"^\s*[≥>]?\s*\d+", str(label).strip()))
 
     parsed = sum(1 for point in points if isinstance(point, dict)
                  and is_count_label(point.get("category", "")))
