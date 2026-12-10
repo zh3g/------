@@ -2064,13 +2064,9 @@ def chart_json_to_csv(
         elif value_source == "axis_position" and payload.get("chart_type") == "stacked_bar":
             start = parse_ratio(pt.get("segment_start_ratio"))
             coords = [start,coordinate]
-            edges = [(x,v) for t in raw_axis.get("ticks",[]) if isinstance(t,dict)
-                     and (x:=parse_ratio(t.get(dimension+"_ratio"))) is not None and (v:=parse_number(t.get("value"))) is not None]
             if (calibration.get("valid") and start is not None and coordinate is not None
-                    and all(0 <= r <= 1 and (calibration["min_ratio"] <= r <= calibration["max_ratio"] or
-                            (raw_axis.get("scale")=="linear" and extrapolate_ticks(edges,r) is not None)) for r in coords)):
+                    and all(calibration["min_ratio"] <= r <= calibration["max_ratio"] for r in coords)):
                 final_val = calibration["slope"] * (coordinate - start)
-                tick_extrapolated = any(not calibration["min_ratio"]<=r<=calibration["max_ratio"] for r in coords)
                 note_parts.append("按同一数值轴上的柱段两端换算")
             else:
                 note_parts.append("堆叠柱段需要同一标定范围内的两个端点")
