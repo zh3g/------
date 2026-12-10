@@ -39,14 +39,9 @@ def client():
     return app.test_client()
 
 
-def test_regions_image_enhances_before_vlm_and_preserves_the_original(tmp_path, monkeypatch):
-    original = Image.new("RGB", (80, 60), "white")
-    original.paste((135, 135, 135), (20, 20, 40, 40))
-    buffer = io.BytesIO()
-    original.save(buffer, format="PNG")
-    source = buffer.getvalue()
+def test_regions_image_calls_vlm_with_immutable_original_and_returns_step2_fields(tmp_path, monkeypatch):
+    source = png_bytes()
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", True)
     detection = {
         "is_composite": True,
         "panels": [
@@ -66,9 +61,7 @@ def test_regions_image_enhances_before_vlm_and_preserves_the_original(tmp_path, 
 
     assert response.status_code == 200, response.get_json()
     detect.assert_called_once()
-    with Image.open(io.BytesIO(detect.call_args.args[0])) as enhanced:
-        assert enhanced.size == original.size
-        assert enhanced.tobytes() != original.tobytes()
+    assert detect.call_args.args[0] == source
     assert detect.call_args.kwargs == {"provider_id": "configured-provider"}
     payload = response.get_json()
     assert payload["kind"] == "image"
