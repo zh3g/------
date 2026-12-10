@@ -1332,12 +1332,14 @@ def _register_routes(app):
     @app.post("/api/chart-upload/general/source-proposal")
     def chart_general_source_proposal():
         from .general_chart_workflow import propose_source_mapping
+        from .source_adapter import normalize_source
         try:
             source = request.files.get('source')
             if not source:
-                return _error('请上传 XLSX 源表', 400)
+                return _error('请上传 XLSX/CSV 源表', 400)
             chart = json.loads(request.form.get('chart') or '{}')
-            return jsonify(propose_source_mapping(source.read(), chart, provider_id=request.form.get('provider_id')))
+            source_blob, _ = normalize_source(source.read(), source.filename)
+            return jsonify(propose_source_mapping(source_blob, chart, provider_id=request.form.get('provider_id')))
         except (ValueError, TypeError, KeyError) as exc:
             return _error(str(exc), 422)
         except Exception:
@@ -1349,10 +1351,12 @@ def _register_routes(app):
         import csv
         import io
         from .general_chart_workflow import extract_source_rows, score_expected_categories
+        from .source_adapter import normalize_source
         try:
             source = request.files.get('source')
             if not source:
-                return _error('请上传 XLSX 源表', 400)
+                return _error('请上传 XLSX/CSV 源表', 400)
+            source_blob, _ = normalize_source(source.read(), source.filename)
             chart = json.loads(request.form.get('chart') or '{}')
             points = chart.get('points')
             if not isinstance(points, list) or len(points) > 5000:
@@ -1372,7 +1376,7 @@ def _register_routes(app):
                     source_rows = json.loads(source_rows_text)
                 except (ValueError, TypeError):
                     raise ValueError('指定源数据行必须是 JSON 整数数组') from None
-            rows = extract_source_rows(source.read(), sheet, header, cat_col, val_col,
+            rows = extract_source_rows(source_blob, sheet, header, cat_col, val_col,
                                        series_col or None, source_rows=source_rows)
             lookup = {}
             for row in rows:
@@ -1436,12 +1440,14 @@ def _register_routes(app):
     @app.post("/api/chart-upload/general/pie-proposal")
     def chart_general_pie_proposal():
         from .pie_aggregation import propose_aggregation_rule
+        from .source_adapter import normalize_source
         try:
             source = request.files.get('source')
             if not source:
-                return _error('请上传 XLSX 源表', 400)
+                return _error('请上传 XLSX/CSV 源表', 400)
             chart = json.loads(request.form.get('chart') or '{}')
-            return jsonify(propose_aggregation_rule(source.read(), chart))
+            source_blob, _ = normalize_source(source.read(), source.filename)
+            return jsonify(propose_aggregation_rule(source_blob, chart))
         except (ValueError, TypeError, KeyError) as exc:
             return _error(str(exc), 422)
         except Exception:
@@ -1452,14 +1458,16 @@ def _register_routes(app):
     def chart_general_pie_compare():
         from .pie_aggregation import (aggregate_pie_source, comparison_csv,
                                       compare_pie, source_rows_csv)
+        from .source_adapter import normalize_source
         try:
             source = request.files.get('source')
             if not source:
-                return _error('请上传 XLSX 源表', 400)
+                return _error('请上传 XLSX/CSV 源表', 400)
             chart = json.loads(request.form.get('chart') or '{}')
             rule = json.loads(request.form.get('rule') or '{}')
             tolerance = float(request.form.get('tolerance', '1.0'))
-            rows = aggregate_pie_source(source.read(), rule)
+            source_blob, _ = normalize_source(source.read(), source.filename)
+            rows = aggregate_pie_source(source_blob, rule)
             comparison = compare_pie(chart, rows, tolerance)
             return jsonify({
                 'source_csv': source_rows_csv(rows),
