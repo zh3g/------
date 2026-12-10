@@ -326,6 +326,26 @@ def _save_optional_crop_artifact(crop_artifact, filename, content):
     return str(path.relative_to(config.DATA_DIR)).replace("\\", "/")
 
 
+def _enhance_chart_overview(original):
+    """Prepare the full figure before classification, keeping its pixel grid."""
+    if not config.CHART_CROP_ENHANCEMENT_ENABLED:
+        return original
+
+    from tempfile import TemporaryDirectory
+    from .cwh_reader.enhance import enhance_image
+    from .vlm_chart_reader import _safe_image_png
+
+    try:
+        with TemporaryDirectory(prefix="chartaudit-overview-") as temporary:
+            directory = Path(temporary)
+            input_path = directory / "original.png"
+            input_path.write_bytes(_safe_image_png(original))
+            metadata = enhance_image(input_path, directory, preset="mild", max_scale=1.0)
+            return _safe_image_png(Path(metadata["enhanced_path"]).read_bytes())
+    except Exception:
+        return original
+
+
 def _enhance_crop_artifacts(crop_png, crop_artifact, *, source_pdf=None,
                             pdf_page=None, crop_box=None, page_image_size=None, bar=False, chart_kind=None):
     """Apply CWH's automatic enhancement and keep the raw crop as evidence."""
@@ -1165,7 +1185,7 @@ def _register_routes(app):
                 image_buffer = BytesIO()
                 preview.save(image_buffer, format="PNG", optimize=True)
                 detection = vlm_subplot_detector.detect_subplots(
-                    image_buffer.getvalue(), provider_id=provider_id)
+                    _enhance_chart_overview(image_buffer.getvalue()), provider_id=provider_id)
                 any_composite = any_composite or detection["is_composite"]
                 candidates = []
                 for panel in detection["panels"]:
@@ -1248,10 +1268,9 @@ def _register_routes(app):
             else:
                 image_asset = _prepare_chart_image(blob, filename)
                 image_meta = _asset_metadata(image_asset)
-                # The VLM sees the complete immutable original. Python uses only
-                # a separate working copy for the requested candidate previews.
+                overview = _enhance_chart_overview(image_asset.original_bytes)
                 detection = vlm_subplot_detector.detect_subplots(
-                    image_asset.original_bytes,
+                    overview,
                     provider_id=request.form.get("provider_id") or None,
                 )
                 image = image_asset.open_working_copy().convert("RGB")
@@ -1320,7 +1339,7 @@ def _register_routes(app):
                 if source and source.filename and source.filename.lower().endswith(('.xlsx', '.xlsm')):
                     from .scatter_coverage import recommend_panel
                     try:
-                        payload['source_recommendation'] = recommend_panel(image_asset.original_bytes, source.read(), candidates, provider_id=request.form.get('provider_id'))
+                        payload['source_recommendation'] = recommend_panel(overview, source.read(), candidates, provider_id=request.form.get('provider_id'))
                     except Exception:
                         app.logger.warning('Unable to recommend a source-linked panel', exc_info=True)
                         payload['source_recommendation'] = {'panel_id': None, 'reason': 'AI 推荐暂时失败，可点击重新推荐或手动选择子图。', 'status': 'error'}
@@ -1548,7 +1567,7 @@ def _register_routes(app):
             candidates = json.loads(request.form.get('candidates') or '[]')
             if not isinstance(candidates, list) or not candidates or len(candidates) > 100:
                 return _error('子图候选无效，请重新定位', 400)
-            return jsonify(recommend_panel(image_bytes, source_bytes, candidates, provider_id=request.form.get('provider_id')))
+            return jsonify(recommend_panel(_enhance_chart_overview(image_bytes), source_bytes, candidates, provider_id=request.form.get('provider_id')))
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             return _error('AI 推荐失败：' + str(exc)[:200], 422)
         except Exception:
