@@ -90,6 +90,7 @@ const innerSlices = computed(() => {
     out.push({
       key: index,
       path: slicePath(cx, cy, r, a0, a1),
+      fillPath: slicePath(cx, cy, r - Math.max(1.5, r * 0.012), a0, a1),
       color,
       number: index + 1,
       numberAt: polar(cx, cy, r * 0.48, mid),
@@ -121,6 +122,7 @@ const outerLabels = computed(() => {
     items.push({
       key: index,
       path: slicePath(cx, cy, r, a0, a1),
+      fillPath: slicePath(cx, cy, r - Math.max(1.5, r * 0.012), a0, a1),
       number: index + 1,
       color: markerColor(point),
       valueText: point.value == null ? '' : `${Number(point.value).toFixed(2)}%`,
@@ -157,13 +159,15 @@ const outerLabels = computed(() => {
     <svg :viewBox="viewBox" aria-label="饼图扇区识别标注">
       <image :href="image" x="0" y="0" :width="W" :height="H" />
       <g v-for="item in innerSlices" :key="item.key">
-        <path :d="item.path" :fill="hasComparison ? item.color : 'none'" :fill-opacity="hasComparison ? 0.28 : 0" :stroke="item.color" stroke-width="2.2" />
+        <path :d="item.fillPath" :fill="hasComparison ? item.color : 'none'" :fill-opacity="hasComparison ? 0.24 : 0" stroke="none" />
+        <path :d="item.path" fill="none" :stroke="item.color" stroke-width="1.3" stroke-linejoin="round" />
         <text :x="item.numberAt.x" :y="item.numberAt.y" :fill="item.color" font-size="15" font-weight="700" text-anchor="middle" dominant-baseline="central" class="label-stroke">{{ item.number }}</text>
         <text v-if="item.valueText" :x="item.valueAt.x" :y="item.valueAt.y" :fill="item.color" :font-size="item.valueFont" font-weight="700" text-anchor="middle" dominant-baseline="central" class="label-stroke">{{ item.valueText }}</text>
       </g>
       <g v-for="it in outerLabels" :key="it.key">
-        <path :d="it.path" :fill="hasComparison ? it.color : 'none'" :fill-opacity="hasComparison ? 0.28 : 0" :stroke="it.color" stroke-width="1.6" />
-        <path :d="it.linePath" fill="none" :stroke="it.color" stroke-width="1.4" />
+        <path :d="it.fillPath" :fill="hasComparison ? it.color : 'none'" :fill-opacity="hasComparison ? 0.24 : 0" stroke="none" />
+        <path :d="it.path" fill="none" :stroke="it.color" stroke-width="1.1" stroke-linejoin="round" />
+        <path :d="it.linePath" fill="none" :stroke="it.color" stroke-width="1.2" />
         <text :x="it.tipX" :y="it.labelY" :fill="it.color" font-size="11.5" font-weight="700" :text-anchor="it.anchorType" dominant-baseline="central" class="label-stroke">{{ it.number }} · {{ it.valueText }}</text>
       </g>
       <circle v-if="outerCircle" :cx="outerCircle.cx" :cy="outerCircle.cy" :r="outerCircle.r" fill="none" :stroke="hasComparison ? '#374151' : '#e11d48'" stroke-width="2" />

@@ -431,8 +431,621 @@ def _validate_pie_payload(payload, width, height, chart_id):
     }
 
 
+def _colored_disk_mask(bgr):
+    """彩色区域掩码：饱和度够高、不是白底，用来找饼图圆盘。"""
+    import cv2
+    import numpy as np
+
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    sat = hsv[:, :, 1].astype(int)
+    val = hsv[:, :, 2].astype(int)
+    return ((sat > 55) & (val > 45) & ~((val > 230) & (sat < 45))).astype(np.uint8)
+
+
+def _fit_pie_disk(bgr, seed, radius_hint):
+    """以模型圆心为种子，用彩色圆盘实测真实圆心与外半径；失败返回 None。
+
+    饼图扇区被白色分隔线切成互不相连的色块，所以先闭运算把扇区粘回整块，
+    再取包含种子的连通域、填掉文字造成的空洞，最后求最小外接圆。
+    """
+    import cv2
+    import numpy as np
+
+    height, width = bgr.shape[:2]
+    if height < 40 or width < 40:
+        return None
+    colored = _colored_disk_mask(bgr)
+    kernel = int(max(5, min(15, round(min(height, width) * 0.01)))) | 1
+    merged = cv2.morphologyEx(colored, cv2.MORPH_CLOSE, np.ones((kernel, kernel), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(merged, connectivity=8)
+    if count < 2:
+        return None
+
+    sx, sy = int(round(seed[0])), int(round(seed[1]))
+    picked = 0
+    if 0 <= sx < width and 0 <= sy < height:
+        label = int(labels[sy, sx])
+        if 0 < label < count and stats[label][4] >= 1500:
+            picked = label
+    if not picked:
+        best = 0
+        for index in range(1, count):
+            x, y, bw, bh, area = stats[index]
+            if area < 1500:
+                continue
+            if x - 8 <= sx <= x + bw + 8 and y - 8 <= sy <= y + bh + 8 and area > best:
+                best, picked = area, index
+    if not picked:
+        return None
+
+    component = (labels == picked).astype(np.uint8)
+    flood = component.copy()
+    pad = np.zeros((height + 2, width + 2), np.uint8)
+    cv2.floodFill(flood, pad, (0, 0), 1)
+    filled = component | (flood == 0).astype(np.uint8)
+    contours, _ = cv2.findContours(filled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+
+    contour = max(contours, key=cv2.contourArea)
+    area = float(cv2.contourArea(contour))
+    (xc, yc), radius = cv2.minEnclosingCircle(contour)
+    if radius <= 3 or area < 1500:
+        return None
+    # 圆盘必须够圆；热图、柱状图这类彩色矩形会在这里被拒绝
+    if area / (math.pi * radius * radius) < 0.55:
+        return None
+    if _finite(radius_hint) and float(radius_hint) > 0:
+        ratio = radius / float(radius_hint)
+        if not 0.45 <= ratio <= 2.6:
+            return None
+    return {"center": {"x": float(xc), "y": float(yc)}, "radius": float(radius)}
+
+
+def _ring_profile(bgr, cx, cy, radius, bins=1440):
+    """沿饼图外圈多半径取样，返回每个角度的中位颜色和"白色占比"。"""
+    import cv2
+    import numpy as np
+
+    height, width = bgr.shape[:2]
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(float)
+    fracs = np.arange(0.42, 0.96, 0.03)
+    theta = np.deg2rad(np.arange(bins) * 360.0 / bins - 90.0)
+    cos_t, sin_t = np.cos(theta)[:, None], np.sin(theta)[:, None]
+    xs = np.clip(np.rint(cx + cos_t * (fracs * radius)[None, :]).astype(int), 0, width - 1)
+    ys = np.clip(np.rint(cy + sin_t * (fracs * radius)[None, :]).astype(int), 0, height - 1)
+    colors = lab[ys, xs]
+    sampled = bgr[ys, xs].astype(int)
+    white = (sampled[:, :, 0] > 205) & (sampled[:, :, 1] > 205) & (sampled[:, :, 2] > 205)
+    return np.median(colors, axis=1), white.mean(axis=1)
+
+
+def _white_runs(white_score, bins):
+    """把"白色占比"曲线上的连续白色区间收成角度中心，剔除过宽的背景区间。"""
+    import numpy as np
+
+    mask = white_score >= 0.62
+    if not mask.any() or mask.all():
+        return []
+    # 从一个非白位置起步，避免跨 0° 的区间被切开
+    first_false = int(mask.tobytes().find(b"\x00"))
+    if first_false < 0:
+        return []
+    rotated = np.roll(mask, -first_false)
+    runs, index = [], 0
+    while index < bins:
+        if rotated[index]:
+            end = index
+            while end < bins and rotated[end]:
+                end += 1
+            runs.append(((index + first_false) % bins, end - index))
+            index = end
+        else:
+            index += 1
+    centers = []
+    for begin, width in runs:
+        if width > bins * 0.06:  # 超过 21.6° 的白色多半是图外空白
+            continue
+        centers.append(((begin + width / 2.0) * 360.0 / bins) % 360.0)
+    centers.sort()
+    merged = []
+    for angle in centers:
+        if merged and min(abs(angle - merged[-1]), 360 - abs(angle - merged[-1])) < 3.0:
+            continue
+        merged.append(angle)
+    return merged
+
+
+def _refine_boundary_peak(bgr, cx, cy, radius, angle, span=5.0, band=(0.30, 0.58), step=0.04):
+    """在 ±span 度内用"环带平均白度"的峰把分界线角细化到 0.1° 级。
+
+    白线只有 1~2 像素宽，用白色"占比"投票会被抗锯齿稀释；改成在扇区中段的
+    环带上逐角求平均亮度，白缝处形成一个干净的亮峰，抛物线插值即可拿到
+    亚度精度，也顺手纠正"峰落在白缝旁边颜色渐变里"的 2° 级偏差。
+    """
+    import cv2
+    import numpy as np
+
+    whiteness = bgr.min(axis=2).astype(np.float32)
+    grid = np.arange(angle - span, angle + span + step * 0.5, step)
+    theta = np.deg2rad(grid)
+    fracs = np.arange(band[0], band[1], 0.006)
+    xs = cx + np.outer(np.sin(theta), fracs * radius)
+    ys = cy - np.outer(np.cos(theta), fracs * radius)
+    values = cv2.remap(whiteness, xs.astype(np.float32), ys.astype(np.float32),
+                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    curve = values.mean(axis=1)
+    index = int(np.argmax(curve))
+    if 0 < index < len(curve) - 1:
+        left, mid, right = curve[index - 1], curve[index], curve[index + 1]
+        denom = left - 2 * mid + right
+        shift = 0.0 if abs(denom) < 1e-9 else 0.5 * (left - right) / denom
+        shift = max(-0.5, min(0.5, shift))
+        return (grid[index] + shift * step) % 360.0
+    return float(grid[index] % 360.0)
+
+
+def _pie_boundaries(bgr, cx, cy, radius, expected):
+    """实测扇区分界线（12 点为 0°、顺时针），数量等于 expected 时返回角度列表。
+
+    先用白色分隔线独立成段（最准）；白线被文字或抗锯齿吃掉、数量对不上时，
+    再把"白色投票"与"环带颜色突变"加权成一条角向曲线，按已知扇区数取峰，
+    最后把落在白线附近的峰吸附到白线中心。
+    """
+    import numpy as np
+    from scipy.ndimage import median_filter
+
+    if expected < 2:
+        return None
+    bins = 1440
+    profile, white_score = _ring_profile(bgr, cx, cy, radius, bins)
+
+    runs = _white_runs(white_score, bins)
+    if len(runs) == expected:
+        return _fine_boundaries(bgr, cx, cy, radius, runs)
+
+    smooth = median_filter(profile, size=(5, 1), mode="wrap")
+    offset = 12  # ±12 个 bin ≈ ±3°
+    jump = np.linalg.norm(np.roll(smooth, -offset, axis=0) - np.roll(smooth, offset, axis=0), axis=1)
+    peak = float(jump.max())
+    jump = jump / peak if peak > 1e-6 else np.zeros_like(jump)
+    score = 0.65 * jump + 0.35 * white_score
+    padded = np.concatenate([score[-6:], score, score[:6]])
+    score = np.convolve(padded, np.ones(3) / 3.0, "same")[6:-6]
+
+    candidates = []
+    for k in range(bins):
+        if score[k] >= score[(k - 1) % bins] and score[k] >= score[(k + 1) % bins]:
+            # 抛物线插值细化到亚 bin，减少半个 bin 级偏差
+            left, mid, right = score[(k - 1) % bins], score[k], score[(k + 1) % bins]
+            denom = left - 2 * mid + right
+            shift = 0.0 if abs(denom) < 1e-9 else 0.5 * (left - right) / denom
+            shift = max(-0.5, min(0.5, shift))
+            candidates.append((float(mid), (k + shift) * 360.0 / bins % 360.0))
+    candidates.sort(reverse=True)
+
+    picked = []
+    for value, angle in candidates:
+        if value < 0.12:
+            break
+        if all(min(abs(angle - p), 360 - abs(angle - p)) >= 8 for p in picked):
+            picked.append(angle)
+        if len(picked) == expected:
+            break
+    if len(picked) != expected:
+        return None
+
+    # 有白线证据的峰吸附到白线中心，减少 ±2° 级的偏移
+    if runs:
+        snapped = []
+        for angle in picked:
+            nearest = min(runs, key=lambda r: min(abs(angle - r), 360 - abs(angle - r)))
+            delta = min(abs(angle - nearest), 360 - abs(angle - nearest))
+            if delta <= 3.0 and all(min(abs(nearest - s), 360 - abs(nearest - s)) >= 4 for s in snapped):
+                snapped.append(nearest)
+            else:
+                snapped.append(angle)
+        picked = snapped
+    return _fine_boundaries(bgr, cx, cy, radius, sorted(picked))
+
+
+def _fine_boundaries(bgr, cx, cy, radius, boundaries, tolerance=2.0):
+    """逐个把分界线角吸到白缝亮峰上；两步结果互相挤到一起时退回原值。"""
+    refined = []
+    for angle in boundaries:
+        try:
+            refined.append(_refine_boundary_peak(bgr, cx, cy, radius, angle))
+        except Exception:
+            refined.append(float(angle))
+    n = len(refined)
+    for i in range(n):
+        for j in range(i + 1, n):
+            gap = abs(refined[i] - refined[j])
+            if min(gap, 360.0 - gap) < tolerance:
+                return [float(a) for a in boundaries]
+    return refined
+
+
+def _sectors_from_boundaries(boundaries):
+    n = len(boundaries)
+    sectors = []
+    for index in range(n):
+        start = boundaries[index]
+        end = boundaries[(index + 1) % n] + (360.0 if index == n - 1 else 0.0)
+        sectors.append((start, end, end - start))
+    return sectors
+
+
+def _sector_mid(sector):
+    return (sector[0] + sector[2] / 2.0) % 360.0
+
+
+def _label_angle(point, cx, cy):
+    """标签相对圆心的方向角（12 点为 0°、顺时针）。"""
+    position = point.get("position")
+    if not isinstance(position, dict) or not _finite(position.get("x")) or not _finite(position.get("y")):
+        return None
+    dx = float(position["x"]) - cx
+    dy = float(position["y"]) - cy
+    if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+        return None
+    return (math.degrees(math.atan2(dy, dx)) + 90.0) % 360.0
+
+
+def _rotation_by_value(sectors, points):
+    """保持标签的顺时针顺序不变，只用占比误差挑一个相位。
+
+    饼图标签顺序基本总与扇区顺时针顺序一致，所以不该允许任意互换；这条约束
+    正好挡住"两个扇区占比几乎相同（24.53 / 25.16）导致互换算"的错误。
+    """
+    n = len(points)
+    if len(sectors) != n or n < 2:
+        return None
+    valued = [p for p in points if p.get("value") is not None and _finite(p.get("value"))]
+    if len(valued) < 3:
+        return None
+
+    starts = []
+    for index, point in enumerate(points):
+        block = point.get("slice")
+        if isinstance(block, dict) and _finite(block.get("start_angle")):
+            starts.append((float(block["start_angle"]) % 360.0, index))
+        else:
+            starts.append((float(index) * 360.0 / n, index))
+    order = [index for _, index in sorted(starts)]
+    shares = [sector[2] / 360.0 * 100.0 for sector in sectors]
+
+    best = None
+    for shift in range(n):
+        total, count = 0.0, 0
+        for s in range(n):
+            value = points[order[(s + shift) % n]].get("value")
+            if value is None or not _finite(value):
+                continue
+            total += abs(shares[s] - float(value))
+            count += 1
+        if count < 3:
+            continue
+        mean_error = total / count
+        if best is None or mean_error < best[0]:
+            best = (mean_error, shift)
+    if best is None or best[0] > 3.0:
+        return None
+    shift = best[1]
+    return {s: order[(s + shift) % n] for s in range(n)}
+
+
+def _assign_sectors(sectors, points, cx, cy):
+    """扇区与标签的全局最优配对：以占比误差为主、标签方向为辅。
+
+    两个扇区占比很接近时（例如 24.53 与 25.16）单看占比会配反，标签方向能把它
+    掰回来；反之标签在扇区外贴着边界时，占比又是更可靠的证据，所以两者加权。
+    """
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
+    n = len(points)
+    if len(sectors) != n or n < 2:
+        return None
+    valued = [p for p in points if p.get("value") is not None and _finite(p.get("value"))]
+    if len(valued) < 2:
+        return None
+
+    angles = [_label_angle(point, cx, cy) for point in points]
+    cost = np.zeros((n, n))
+    for s in range(n):
+        share = sectors[s][2] / 360.0 * 100.0
+        mid = _sector_mid(sectors[s])
+        for p in range(n):
+            value = points[p].get("value")
+            has_value = value is not None and _finite(value)
+            weight_v = 0.8 if has_value else 0.0
+            value_term = min(abs(share - float(value)), 20.0) / 10.0 if has_value else 0.0
+            angle = angles[p]
+            if angle is None:
+                angle_term = 0.5
+            else:
+                delta = abs(mid - angle)
+                angle_term = min(delta, 360 - delta, 180.0) / 180.0
+            cost[s, p] = weight_v * value_term + (1.0 - weight_v) * angle_term
+
+    rows, cols = linear_sum_assignment(cost)
+    errors = []
+    for s, p in zip(rows, cols):
+        value = points[p].get("value")
+        if value is None or not _finite(value):
+            continue
+        errors.append(abs(sectors[s][2] / 360.0 * 100.0 - float(value)))
+    if errors and max(errors) > 6.0:
+        return None
+    return {int(s): int(p) for s, p in zip(rows, cols)}
+
+
+def _assign_by_printed(sectors, points, indices=None):
+    """扇区占比与图上印刷百分比做最优配对；覆盖不足或对不上则返回 None。"""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
+    subset = list(range(len(points))) if indices is None else list(indices)
+    if len(subset) != len(sectors) or len(subset) < 2:
+        return None
+    values = [points[i].get("value") for i in subset]
+    if any(value is None or not _finite(value) for value in values):
+        return None
+    total = float(sum(float(value) for value in values))
+    if not 90.0 <= total <= 110.0:
+        return None
+
+    n = len(subset)
+    cost = np.zeros((n, n))
+    for s in range(n):
+        share = sectors[s][2] / 360.0 * 100.0
+        for j in range(n):
+            cost[s, j] = abs(share - float(values[j]))
+    rows, cols = linear_sum_assignment(cost)
+    worst = max(abs(sectors[s][2] / 360.0 * 100.0 - float(values[j])) for s, j in zip(rows, cols))
+    if worst > 6.0:
+        return None
+    return {int(s): int(subset[j]) for s, j in zip(rows, cols)}
+
+
+def _assign_by_legend(bgr, cx, cy, radius, sectors, points):
+    """用图例色块与扇区中位色配对；找不到图例或颜色对不上则返回 None。"""
+    import cv2
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
+    n = len(points)
+    height, width = bgr.shape[:2]
+    lx0, lx1 = int(width * 0.62), int(width * 0.80)
+    if lx1 - lx0 < 6:
+        return None
+    blue = bgr[:, :, 0].astype(int)
+    red = bgr[:, :, 2].astype(int)
+    redpx = (red - blue > 25) & (red > 110)
+    rows = np.where(redpx[:, lx0:lx1].sum(axis=1) >= 3)[0]
+    if not len(rows):
+        return None
+
+    runs, start, prev = [], rows[0], rows[0]
+    for y in rows[1:]:
+        if y - prev > 4:
+            runs.append((start, prev))
+            start = y
+        prev = y
+    runs.append((start, prev))
+    if len(runs) != n:
+        return None
+
+    legend = []
+    for a, b in runs:
+        yc = (a + b) // 2
+        cols = np.where(redpx[yc, lx0:lx1])[0]
+        xc = lx0 + int(cols.mean())
+        patch = bgr[yc - 2:yc + 3, xc - 2:xc + 3]
+        legend.append(np.median(patch.reshape(-1, 3), axis=0).astype(np.uint8))
+
+    order = sorted(range(n), key=lambda i: points[i]["position"]["y"])
+    point_colors = [None] * n
+    for index, color in enumerate(legend):
+        point_colors[order[index]] = color
+    if any(color is None for color in point_colors):
+        return None
+
+    sector_colors = []
+    for a0, a1, span in sectors:
+        samples = []
+        for frac in np.linspace(0.25, 0.75, 9):
+            angle = np.deg2rad(a0 + span * frac - 90.0)
+            for rf in (0.45, 0.55, 0.65, 0.75):
+                px = int(round(cx + rf * radius * np.cos(angle)))
+                py = int(round(cy + rf * radius * np.sin(angle)))
+                if 0 <= px < width and 0 <= py < height:
+                    samples.append(bgr[py, px])
+        if not samples:
+            return None
+        sector_colors.append(np.median(np.array(samples), axis=0).astype(np.uint8))
+
+    sec_lab = cv2.cvtColor(np.array(sector_colors).reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+    pt_lab = cv2.cvtColor(np.array(point_colors).reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+    cost = np.linalg.norm(sec_lab[:, None, :] - pt_lab[None, :, :], axis=2)
+    rows_i, cols_i = linear_sum_assignment(cost)
+    if float(cost[rows_i, cols_i].mean()) > 40.0:
+        return None
+    return {int(s): int(p) for s, p in zip(rows_i, cols_i)}
+
+
+def _assign_by_order(sectors, points):
+    """既无印刷值也无图例时，用模型角度的相对顺序定相位后按顺序配对。"""
+    n = len(points)
+    starts = []
+    for point in points:
+        block = point.get("slice")
+        if not isinstance(block, dict) or not _finite(block.get("start_angle")):
+            return None
+        starts.append(float(block["start_angle"]) % 360.0)
+
+    order = sorted(range(n), key=lambda i: starts[i])
+    best = None
+    for shift in range(n):
+        mapping = {s: order[(s + shift) % n] for s in range(n)}
+        error = 0.0
+        for s, p in mapping.items():
+            delta = abs(sectors[s][0] - starts[p])
+            error += min(delta, 360 - delta)
+        if best is None or error < best[0]:
+            best = (error, mapping)
+    if best is None or best[0] / n > 45.0:
+        return None
+    return best[1]
+
+
+def _nonwhite_mask(bgr):
+    """非白底掩码：浅色扇区也算"有颜色"，只把接近纯白的背景排除。"""
+    import numpy as np
+
+    blue = bgr[:, :, 0].astype(int)
+    green = bgr[:, :, 1].astype(int)
+    red = bgr[:, :, 2].astype(int)
+    low = np.minimum(np.minimum(blue, green), red)
+    high = np.maximum(np.maximum(blue, green), red)
+    return ~((low > 232) & (high - low < 14))
+
+
+def _edge_score(mask, cx, cy, radius, samples=360):
+    """圆内一圈"非白"、圆外一圈"纯白"的比例，用来衡量圆与饼图边缘的贴合度。"""
+    import numpy as np
+
+    height, width = mask.shape
+    theta = np.deg2rad(np.arange(samples) * 360.0 / samples - 90.0)
+    cos_t, sin_t = np.cos(theta), np.sin(theta)
+    xs_in = np.rint(cx + cos_t * (radius * 0.93)).astype(int)
+    ys_in = np.rint(cy + sin_t * (radius * 0.93)).astype(int)
+    xs_out = np.rint(cx + cos_t * (radius * 1.10)).astype(int)
+    ys_out = np.rint(cy + sin_t * (radius * 1.10)).astype(int)
+    valid = ((xs_in >= 0) & (xs_in < width) & (ys_in >= 0) & (ys_in < height)
+             & (xs_out >= 0) & (xs_out < width) & (ys_out >= 0) & (ys_out < height))
+    if int(valid.sum()) < samples * 0.5:
+        return -1.0
+    # 越界采样点先夹到图像内再取，避免圆贴近图像边缘时索引报错（越界部分已由 valid 剔除）
+    inside = mask[np.clip(ys_in, 0, height - 1), np.clip(xs_in, 0, width - 1)][valid]
+    outside = mask[np.clip(ys_out, 0, height - 1), np.clip(xs_out, 0, width - 1)][valid]
+    return float(np.mean(inside & ~outside))
+
+
+def _snap_pie_circle(bgr, cx, cy, radius):
+    """沿 720 条射线实测饼图外缘，再对边缘点做圆拟合，迭代三次。
+
+    连通域最小外接圆在"浅色扇区被判成背景"或"扇形被裁掉一角"时会偏；外缘实测
+    只看"该射线最外侧的非白像素"，对浅色扇区同样有效，再用中位数剔掉贴在圆外
+    的标签文字与箭头。
+    """
+    import numpy as np
+
+    mask = _nonwhite_mask(bgr)
+    height, width = mask.shape
+    angles = np.deg2rad(np.arange(720) * 0.5 - 90.0)
+    cos_t, sin_t = np.cos(angles), np.sin(angles)
+
+    for _ in range(3):
+        steps = np.arange(radius * 0.72, radius * 1.28, 1.0)
+        if steps.size < 8:
+            break
+        xs = np.rint(cx + np.outer(cos_t, steps)).astype(int)
+        ys = np.rint(cy + np.outer(sin_t, steps)).astype(int)
+        valid = (xs >= 0) & (xs < width) & (ys >= 0) & (ys < height)
+        hits = mask[np.clip(ys, 0, height - 1), np.clip(xs, 0, width - 1)] & valid
+        if not hits.any():
+            break
+        # 每条射线从内向外，最后一个非白像素就是饼图外缘
+        index = hits.shape[1] - 1 - np.argmax(hits[:, ::-1], axis=1)
+        edge = np.where(hits.any(axis=1), steps[0] + index, np.nan)
+        ok = ~np.isnan(edge)
+        if int(ok.sum()) < 120:
+            break
+        median = float(np.median(edge[ok]))
+        keep = ok & (np.abs(edge - median) < max(4.0, 0.06 * radius))
+        if int(keep.sum()) < 120:
+            break
+        points = np.column_stack([cx + cos_t * edge, cy + sin_t * edge])[keep]
+        matrix = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+        target = points[:, 0] ** 2 + points[:, 1] ** 2
+        xc, yc, const = np.linalg.lstsq(matrix, target, rcond=None)[0]
+        fitted_r = math.sqrt(max(const + xc ** 2 + yc ** 2, 1.0))
+        if not (0.7 * radius <= fitted_r <= 1.4 * radius):
+            break
+        cx, cy, radius = float(xc), float(yc), float(fitted_r)
+
+    if _edge_score(mask, cx, cy, radius) < 0.35:
+        return None
+    return cx, cy, radius
+
+
+def _subpixel_rim(bgr, cx, cy, radius):
+    """亚像素量饼图外缘：分别量"色块结束处"和"淡出到纯白处"，取两者的中线。
+
+    饼图边缘不是一条硬边——从纯色到背景白有 5~7 像素的柔和过渡。红圈画在过渡带
+    正中才最"贴"，这里沿 1440 条射线做线性插值找两个阈值交点，再各自稳健拟合圆。
+    """
+    import cv2
+    import numpy as np
+
+    if not _finite(radius) or radius <= 2:
+        return None
+    whiteness = bgr.min(axis=2).astype(np.float32)
+    sat = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 1].astype(np.float32)
+    angles = np.deg2rad(np.arange(0, 360, 0.25))
+    fracs = np.arange(0.88, 1.12, 0.004)
+    xs = cx + np.outer(np.sin(angles), fracs * radius)
+    ys = cy - np.outer(np.cos(angles), fracs * radius)
+    xs32, ys32 = xs.astype(np.float32), ys.astype(np.float32)
+
+    def crossings(image, threshold, rising):
+        values = cv2.remap(image, xs32, ys32, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        edge = np.full(len(angles), np.nan)
+        for i in range(len(angles)):
+            row = values[i]
+            hit = (row > threshold) if rising else (row <= threshold)
+            index = int(np.argmax(hit))
+            if index == 0:
+                continue
+            if not hit.any():
+                edge[i] = fracs[-1] * radius
+                continue
+            previous, current = row[index - 1], row[index]
+            span = current - previous
+            ratio = (threshold - previous) / span if abs(span) > 1e-6 else 0.0
+            ratio = min(max(ratio, 0.0), 1.0)
+            edge[i] = (fracs[index - 1] + (fracs[index] - fracs[index - 1]) * ratio) * radius
+        return edge
+
+    def fit(edge):
+        ok = ~np.isnan(edge)
+        if int(ok.sum()) < 200:
+            return None
+        median = float(np.median(edge[ok]))
+        keep = ok & (np.abs(edge - median) < max(3.5, 0.02 * radius))
+        if int(keep.sum()) < 200:
+            return None
+        points = np.column_stack([cx + np.sin(angles[keep]) * edge[keep],
+                                  cy - np.cos(angles[keep]) * edge[keep]])
+        matrix = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+        target = points[:, 0] ** 2 + points[:, 1] ** 2
+        xc, yc, const = np.linalg.lstsq(matrix, target, rcond=None)[0]
+        fitted = math.sqrt(max(const + xc ** 2 + yc ** 2, 1.0))
+        return float(xc), float(yc), float(fitted)
+
+    color = fit(crossings(sat, 30.0, rising=False))
+    fade = fit(crossings(whiteness, 246.0, rising=True))
+    if color and fade:
+        if abs(color[2] - fade[2]) > 0.12 * radius:
+            return None
+        return ((color[0] + fade[0]) / 2.0, (color[1] + fade[1]) / 2.0, (color[2] + fade[2]) / 2.0)
+    return fade or color
+
+
 def _refine_pie_geometry(png_bytes, chart):
-    """用图像边缘精修模型给出的圆心/半径；失败则原样返回，不改动扇区角度。"""
+    """用图像实测精修模型给出的圆心/半径；失败则原样返回，不改动扇区角度。"""
     try:
         import cv2
         import numpy as np
@@ -451,6 +1064,31 @@ def _refine_pie_geometry(png_bytes, chart):
         bgr = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
         if bgr is None:
             return chart
+
+        # 第一优先：彩色圆盘实测，能纠正模型明显跑偏的圆心/半径；
+        # 再用"圆内非白、圆外纯白"的边缘贴合度把圆心/半径吸到真实边界上。
+        fitted = _fit_pie_disk(bgr, (cx, cy), r)
+        if fitted:
+            sx, sy, sr = fitted["center"]["x"], fitted["center"]["y"], fitted["radius"]
+        else:
+            sx, sy, sr = cx, cy, r
+        mask = _nonwhite_mask(bgr)
+        best = (sx, sy, sr)
+        best_score = _edge_score(mask, sx, sy, sr)
+        # 亚像素中线拟合：把红圈放到"色块结束→淡出成白"这段过渡带的正中
+        for candidate in (_subpixel_rim(bgr, sx, sy, sr), _snap_pie_circle(bgr, sx, sy, sr)):
+            if not candidate:
+                continue
+            if not (0.85 * sr <= candidate[2] <= 1.15 * sr):
+                continue
+            score = _edge_score(mask, *candidate)
+            if score > best_score + 0.005:
+                best, best_score = candidate, score
+        sx, sy, sr = best
+        geometry["center"] = {"x": float(sx), "y": float(sy)}
+        geometry["radius"] = float(sr)
+        return chart
+
         height, width = bgr.shape[:2]
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         blur = cv2.GaussianBlur(gray, (5, 5), 0)
@@ -504,14 +1142,13 @@ def _estimate_pie_geometry(png_bytes, chart):
     """量角器法：没有印刷值的扇区，用扇区圆心角估算占比。
 
     模型给出的扇区角度并不稳定（可能整体错位甚至全 0），因此这里不依赖
-    它：用 CV 沿圆环实测白色分割线得到真实扇区，再依据图例色块的颜色把
-    模型标签对应回各扇区。若实测扇区数不符或图例取色失败，则回退到模型
-    扇区角度。已有印刷真值的扇区保留。任何异常都原样返回，不打断读图。
+    它：先用彩色圆盘实测圆心/半径，再沿圆环用"白色分隔线投票 + 颜色突变"
+    找出真实分界线，最后用印刷百分比（其次图例颜色、再次角度顺序）把模型
+    标签配回扇区。任何一步失败都退回模型角度。已有印刷真值的扇区保留。
     """
     try:
         import cv2
         import numpy as np
-        from scipy.optimize import linear_sum_assignment
 
         geometry = chart.get("geometry") if isinstance(chart, dict) else None
         points = chart.get("points") if isinstance(chart, dict) else None
@@ -529,105 +1166,45 @@ def _estimate_pie_geometry(png_bytes, chart):
         bgr = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
         if bgr is None:
             return chart
-        h_img, w_img = bgr.shape[:2]
 
-        # ---- 1. 圆环实测白色分割线（图像数学角，0=右、顺时针）----
-        N = 3600
-        rring = 0.55 * r
-        white = []
-        for k in range(N):
-            t = np.deg2rad(k * 360.0 / N)
-            px = int(round(cx + rring * np.cos(t)))
-            py = int(round(cy + rring * np.sin(t)))
-            if 0 <= px < w_img and 0 <= py < h_img:
-                b, g, rc = bgr[py, px].astype(int)
-                white.append(bool(b > 215 and g > 215 and rc > 215))
-            else:
-                white.append(False)
-        flag = white + white
-        runs, i = [], 0
-        while i < len(flag):
-            if flag[i]:
-                j = i
-                while j < len(flag) and flag[j]:
-                    j += 1
-                runs.append((i, j - 1))
-                i = j
-            else:
-                i += 1
-        bnd = []
-        for a, b in runs:
-            if b - a + 1 < 60:
-                bnd.append(((a + b) / 2.0) % N)
-        bnd.sort()
-        uniq = []
-        for ang in bnd:
-            if not uniq or abs(ang - uniq[-1]) >= 5:
-                uniq.append(ang)
+        # ---- 1. 实测分界线（白线投票 + 颜色突变），按已知扇区数取峰 ----
+        valued = [i for i, point in enumerate(points)
+                  if point.get("value") is not None and _finite(point.get("value"))]
+        boundaries = _pie_boundaries(bgr, cx, cy, r, n)
+        sectors = None
+        mapping = None
+        if boundaries:
+            sectors = _sectors_from_boundaries(boundaries)
+            # 先按"顺序不变、只调相位"配；再退到占比+方向联合配对；最后图例和角度顺序
+            mapping = _rotation_by_value(sectors, points)
+            if mapping is None:
+                mapping = _assign_sectors(sectors, points, cx, cy)
+            if mapping is None:
+                mapping = _assign_by_legend(bgr, cx, cy, r, sectors, points)
+            if mapping is None:
+                mapping = _assign_by_order(sectors, points)
 
-        # ---- 2. 系统检测图例色块，再按 y 与模型标签配对 ----
-        # 从单个 label_position 反推色块不稳定，改为在固定 x 范围按行聚类检测。
-        lx0, lx1 = int(w_img * 0.62), int(w_img * 0.80)
-        Bi, Gi, Ri = bgr[:, :, 0].astype(int), bgr[:, :, 1].astype(int), bgr[:, :, 2].astype(int)
-        redpx = (Ri - Bi > 25) & (Ri > 110)
-        rowcount = redpx[:, lx0:lx1].sum(axis=1)
-        ys = np.where(rowcount >= 3)[0]
-        lruns = []
-        if len(ys):
-            s0, p0 = ys[0], ys[0]
-            for y in ys[1:]:
-                if y - p0 > 4:
-                    lruns.append((s0, p0)); s0 = y
-                p0 = y
-            lruns.append((s0, p0))
-        legend_boxes = []
-        for a, b in lruns:
-            yc = (a + b) // 2
-            cols = np.where(redpx[yc, lx0:lx1])[0]
-            xc = lx0 + int(cols.mean())
-            patch = bgr[yc - 2:yc + 3, xc - 2:xc + 3]
-            legend_boxes.append(np.median(patch.reshape(-1, 3), axis=0).astype(np.uint8))
-        # points 按 label_position.y 排序，与色块从上到下顺序配对
-        order = sorted(range(n), key=lambda i: points[i]["position"]["y"])
-        pt_colors = [None] * n
-        for j, color in enumerate(legend_boxes):
-            pt_colors[order[j]] = color
-        use_color = (len(uniq) == n) and (len(legend_boxes) == n) and all(c is not None for c in pt_colors)
+        # 模型偶尔把图标题当成扇区读出来（印刷值为空），按 n 个扇区强行配对会整体错位。
+        # 此时改按"有印刷值的个数"重测边界，只给有值的点配扇区，多出来的点标为待核对。
+        if mapping is None and 2 <= len(valued) < n:
+            alt_boundaries = _pie_boundaries(bgr, cx, cy, r, len(valued))
+            if alt_boundaries:
+                alt_sectors = _sectors_from_boundaries(alt_boundaries)
+                alt_mapping = _assign_by_printed(alt_sectors, points, valued)
+                if alt_mapping:
+                    sectors, mapping = alt_sectors, alt_mapping
+                    for index, point in enumerate(points):
+                        if index in mapping.values():
+                            continue
+                        point.pop("slice", None)
+                        point["value_source"] = "unknown"
+                        point["status"] = "review"
+                        point["review_reason"] = "图上未找到对应扇区，请人工核对"
 
-        if use_color:
-            # ---- 3. 构造实测扇区（转 12 点约定），取扇区中位色 ----
-            conv = sorted(((a * 360.0 / N + 90.0) % 360.0) for a in uniq)
-            sec_data = []
-            for s in range(n):
-                a0 = conv[s]
-                a1 = conv[0] + 360.0 if s == n - 1 else conv[s + 1]
-                span = a1 - a0
-                cols = []
-                for frac in np.linspace(0.25, 0.75, 9):
-                    aa = np.deg2rad(a0 + span * frac - 90.0)  # 转回图像数学角取像素
-                    for rf in (0.45, 0.55, 0.65, 0.75):
-                        px = int(round(cx + rf * r * np.cos(aa)))
-                        py = int(round(cy + rf * r * np.sin(aa)))
-                        if 0 <= px < w_img and 0 <= py < h_img:
-                            cols.append(bgr[py, px])
-                sec_color = np.median(np.array(cols), axis=0).astype(np.uint8)
-                sec_data.append((a0, a1, span, sec_color))
-
-            sec_arr = np.array([d[3] for d in sec_data])
-            pt_arr = np.array(pt_colors)
-            sec_lab = cv2.cvtColor(sec_arr.reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
-            pt_lab = cv2.cvtColor(pt_arr.reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
-            cost = np.zeros((n, n))
-            for s in range(n):
-                for p in range(n):
-                    cost[s, p] = np.linalg.norm(sec_lab[s] - pt_lab[p])
-            rows_i, cols_i = linear_sum_assignment(cost)
-            sec_to_point = {s: p for s, p in zip(rows_i, cols_i)}
-
-            # ---- 4. 实测角度写回对应 point，并填几何占比 ----
-            for s in range(n):
-                p = sec_to_point[s]
-                a0, a1, span, _ = sec_data[s]
+        if mapping and sectors:
+            # ---- 2. 实测角度写回对应 point，并按扇区占比补几何值 ----
+            for s, p in mapping.items():
+                a0, a1, span = sectors[s]
                 point = points[p]
                 slice_block = point.get("slice")
                 if isinstance(slice_block, dict):
