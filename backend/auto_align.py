@@ -23,6 +23,11 @@ MAX_HEADER_SCAN = 12
 
 TRIVIAL_SERIES = {"", "未知", "单系列", "none", "null"}
 
+# Absolute error floor, as a fraction of the source value span. Chart reading
+# near the axis origin is limited by pixel resolution, so a pure relative
+# tolerance would flag correct readings as differences.
+ABS_FLOOR_RATIO = 0.05
+
 # Panel labels such as "Fig 1c", "Figure 2A" or a bare "c".
 _LABEL_RE = re.compile(r"(?:fig(?:ure)?\.?|图)\s*([0-9]+)?\s*[-–_.]?\s*([a-z])\b", re.I)
 _BARE_LABEL_RE = re.compile(r"^\(?([a-z])\)?$", re.I)
@@ -543,6 +548,12 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
         raise ValueError("无法在源表中定位与图上类别对应的数据列")
 
     hits, mapping, meta = best
+    # Reading error on a chart is bounded by pixel resolution, so a purely
+    # relative tolerance is meaningless near the axis origin. Add an absolute
+    # floor tied to the value span of the matched source block.
+    source_values = [v for v in mapping.values() if isinstance(v, (int, float))]
+    span = (max(source_values) - min(source_values)) if source_values else 0.0
+    abs_floor = round(ABS_FLOOR_RATIO * span, 6)
     result_rows = []
     matched = within = 0
     for point in points:
@@ -563,9 +574,9 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
             abs_error = abs(absolute_error)
             if abs(source_value) >= 1e-9:
                 relative_error = round(abs_error / abs(source_value), 6)
-                within_now = relative_error <= tolerance
+                within_now = relative_error <= tolerance or abs_error <= abs_floor
             else:
-                within_now = abs_error <= 0.5
+                within_now = abs_error <= max(abs_floor, 0.5)
             status = "符合" if within_now else "差异"
             within += int(within_now)
         result_rows.append({
@@ -581,7 +592,9 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
         "within": within,
         "total": len(points),
         "tolerance": tolerance,
+        "abs_floor": abs_floor,
         "mapping": {k: v for k, v in meta.items()},
         "accuracy": (within / matched) if matched else None,
-        "note": "确定性对齐：按类别（多系列再按系列）标签匹配源表数值；容差为相对误差。",
+        "note": "确定性对齐：按类别（多系列再按系列）标签匹配源表数值；容差为相对误差，"
+                "并以源表数值量程的固定比例作为绝对误差下界（贴近坐标轴的小数值不按纯相对误差判定）。",
     }

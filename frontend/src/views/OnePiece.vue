@@ -547,7 +547,7 @@ async function runCompare() {
       const compareForm = new FormData()
       compareForm.append('source', sourceFile.value)
       compareForm.append('chart', JSON.stringify(chart))
-      compareForm.append('tolerance', '0.05')
+      compareForm.append('tolerance', '0.08')
       const panel = currentPanel.value
       compareForm.append('panel_label', panel ? panel.label || '' : '')
       const out = await postOnce('/general/auto-compare', compareForm)
@@ -555,7 +555,7 @@ async function runCompare() {
         correct: out.within,
         total: out.matched,
         accuracy: out.accuracy,
-        toleranceLabel: '相对误差容限 5%',
+        toleranceLabel: `相对误差容限 8%，量程 5% 以内按绝对误差判定${out.abs_floor ? `（±${out.abs_floor}）` : ''}`,
       }
       u.compareRows = normalizeCompareRows(out.rows)
     }
