@@ -1329,6 +1329,39 @@ def _register_routes(app):
             app.logger.exception('pie chart reading failed')
             return _error('饼图读取失败，请检查图片和模型配置', 422)
 
+    @app.post("/api/chart-upload/general/pie-multi-read")
+    def chart_general_pie_multi_read():
+        """一张裁剪图里并排/上下叠着多张饼图时逐张读取并合并。
+
+        单张饼图时行为与 /general/pie-read 一致，只是多返回 pies 元信息。
+        """
+        from .general_chart_reader import chart_points_csv
+        from .pie_multi import read_multi_pie
+        from .vlm_chart_reader import VLMChartReaderError
+        try:
+            uploaded = request.files.get('file')
+            if not uploaded or not uploaded.filename:
+                return _error('请上传图表图片', 400)
+            candidate = json.loads(request.form.get('candidate') or 'null')
+            source_bytes = uploaded.read()
+            crop, provenance = _crop_chart_candidate(source_bytes, _safe_name(uploaded.filename, 'figure.png'), candidate)
+            enhanced, enhancement, _ = _enhance_crop_artifacts(
+                crop, provenance['crop_artifact'],
+                source_pdf=source_bytes if provenance['pdf_page'] is not None else None,
+                pdf_page=provenance['pdf_page'], crop_box=provenance['crop_pixel_box'],
+                page_image_size=provenance['original_size'])
+            data = read_multi_pie(enhanced, chart_id=str(candidate.get('id', 'chart')),
+                                  provider_id=request.form.get('provider_id'))
+            return jsonify({'chart': data, 'chart_csv': chart_points_csv(data),
+                            'crop_size': provenance['crop_size'], 'enhancement': enhancement})
+        except VLMChartReaderError as exc:
+            return jsonify({'error': str(exc), 'code': exc.code}), 422
+        except (ValueError, TypeError, KeyError) as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            app.logger.exception('multi pie chart reading failed')
+            return _error('饼图读取失败，请检查图片和模型配置', 422)
+
     @app.post("/api/chart-upload/general/auto-compare")
     def chart_general_auto_compare():
         """Deterministic label-based alignment used by the one-piece page."""
