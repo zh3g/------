@@ -1166,19 +1166,26 @@ function geometryText(position, axis) {
         </div>
       </details>
       <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr></thead><tbody><tr v-for="(p, i) in generalResult.chart.points" :key="i"><td>{{ p.category }}</td><td>{{ p.series }}</td><td>{{ p.value ?? '未知' }}</td><td>{{ p.unit }}</td><td>{{ p.value_source }}</td></tr></tbody></table></div>
+
+      <div v-if="generalResult.chart.chart_type === 'pie'" class="pie-flow pie-geometry-standalone">
+        <h4>饼图几何识别与预测占比</h4>
+        <p class="sub">红圈为定位的圆心和外半径，编号按顺时针从 12 点钟方向开始。<strong class="geom-hint">橙色百分比是量角器几何预测值</strong>，红色为图上印刷真值；请核对红圈与扇区分界线是否对齐。</p>
+        <PieOverlay
+          :image="generalResult.reader_image_data_url"
+          :size="generalResult.crop_size"
+          :chart="generalResult.chart"
+          :comparison="null" />
+        <ul class="pie-legend">
+          <li><span class="pie-dot" style="background:#e11d48"></span>印刷真值</li>
+          <li><span class="pie-dot" style="background:#ea580c"></span>几何预测值</li>
+        </ul>
+      </div>
+
       <p v-if="source && !workbookSelected">通用源表比较需要 XLSX 或 XLSM 工作簿。</p>
       <div v-if="workbookSelected">
         <template v-if="generalResult.chart.chart_type === 'pie'">
           <div class="pie-flow">
-            <h4>① 饼图几何识别（请核对）</h4>
-            <p class="sub">模型定位圆心、外半径和每个扇区的边界，编号按顺时针从 12 点钟方向开始。请核对红圈与扇区分界线是否对齐。</p>
-            <PieOverlay
-              :image="generalResult.reader_image_data_url"
-              :size="generalResult.crop_size"
-              :chart="generalResult.chart"
-              :comparison="null" />
-
-            <h4>② 规则确认</h4>
+            <h4>① 规则确认</h4>
             <p class="sub">左为图片规则（圆心/半径/扇区角度），右为源表聚合规则，均可修改。图片规则改动后点「应用图片规则」重画。</p>
             <div class="scatter-rules">
               <label>图片规则 JSON
@@ -1200,7 +1207,7 @@ function geometryText(position, axis) {
             <button class="primary" :disabled="pieBusy || !pieRuleText.trim()" @click="comparePieChart">{{ pieBusy ? '比较中…' : '确认规则并比较' }}</button>
 
             <div v-if="pieComparison" class="general-comparison">
-              <h4>③ 扇区覆盖与逐扇区对照</h4>
+              <h4>② 扇区覆盖与逐扇区对照</h4>
               <p>{{ pieComparison.message }}</p>
               <div v-if="pieComparison.score" class="general-score">
                 <strong>{{ percent(pieComparison.score.accuracy) }}</strong>
@@ -1617,6 +1624,7 @@ button.ghost { border: 1px solid var(--border); background: var(--surface); colo
 .pie-legend { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; padding: 0; margin: 10px 0; font-size: 12px; color: var(--text-2); }
 .pie-legend li { display: flex; align-items: center; gap: 6px; }
 .pie-dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.geom-hint { color: #ea580c; }
 .region-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .region-form > label { min-width: 0; max-width: 100%; }
 .region-form input { max-width: 100%; min-width: 0; }

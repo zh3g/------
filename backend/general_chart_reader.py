@@ -308,7 +308,8 @@ def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
                 try:
                     payload = ai.model_object(raw)
                     chart = _validate_pie_payload(payload, width, height, chart_id)
-                    return _refine_pie_geometry(png, chart)
+                    chart = _refine_pie_geometry(png, chart)
+                    return _estimate_pie_geometry(png, chart)
                 except (ValueError, TypeError, KeyError) as exc:
                     retry_error = VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc))
         if attempt == 2:
@@ -494,6 +495,169 @@ def _refine_pie_geometry(png_bytes, chart):
 
         geometry["center"] = {"x": float(xc), "y": float(yc)}
         geometry["radius"] = float(refined_r)
+        return chart
+    except Exception:
+        return chart
+
+
+def _estimate_pie_geometry(png_bytes, chart):
+    """量角器法：没有印刷值的扇区，用扇区圆心角估算占比。
+
+    模型给出的扇区角度并不稳定（可能整体错位甚至全 0），因此这里不依赖
+    它：用 CV 沿圆环实测白色分割线得到真实扇区，再依据图例色块的颜色把
+    模型标签对应回各扇区。若实测扇区数不符或图例取色失败，则回退到模型
+    扇区角度。已有印刷真值的扇区保留。任何异常都原样返回，不打断读图。
+    """
+    try:
+        import cv2
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+
+        geometry = chart.get("geometry") if isinstance(chart, dict) else None
+        points = chart.get("points") if isinstance(chart, dict) else None
+        if not isinstance(geometry, dict) or not isinstance(points, list) or not points:
+            return chart
+        center = geometry.get("center")
+        if not isinstance(center, dict) or not _finite(center.get("x")) or not _finite(center.get("y")):
+            return chart
+        radius = geometry.get("radius")
+        if not _finite(radius) or float(radius) <= 0:
+            return chart
+        cx, cy, r = float(center["x"]), float(center["y"]), float(radius)
+        n = len(points)
+
+        bgr = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return chart
+        h_img, w_img = bgr.shape[:2]
+
+        # ---- 1. 圆环实测白色分割线（图像数学角，0=右、顺时针）----
+        N = 3600
+        rring = 0.55 * r
+        white = []
+        for k in range(N):
+            t = np.deg2rad(k * 360.0 / N)
+            px = int(round(cx + rring * np.cos(t)))
+            py = int(round(cy + rring * np.sin(t)))
+            if 0 <= px < w_img and 0 <= py < h_img:
+                b, g, rc = bgr[py, px].astype(int)
+                white.append(bool(b > 215 and g > 215 and rc > 215))
+            else:
+                white.append(False)
+        flag = white + white
+        runs, i = [], 0
+        while i < len(flag):
+            if flag[i]:
+                j = i
+                while j < len(flag) and flag[j]:
+                    j += 1
+                runs.append((i, j - 1))
+                i = j
+            else:
+                i += 1
+        bnd = []
+        for a, b in runs:
+            if b - a + 1 < 60:
+                bnd.append(((a + b) / 2.0) % N)
+        bnd.sort()
+        uniq = []
+        for ang in bnd:
+            if not uniq or abs(ang - uniq[-1]) >= 5:
+                uniq.append(ang)
+
+        # ---- 2. 系统检测图例色块，再按 y 与模型标签配对 ----
+        # 从单个 label_position 反推色块不稳定，改为在固定 x 范围按行聚类检测。
+        lx0, lx1 = int(w_img * 0.62), int(w_img * 0.80)
+        Bi, Gi, Ri = bgr[:, :, 0].astype(int), bgr[:, :, 1].astype(int), bgr[:, :, 2].astype(int)
+        redpx = (Ri - Bi > 25) & (Ri > 110)
+        rowcount = redpx[:, lx0:lx1].sum(axis=1)
+        ys = np.where(rowcount >= 3)[0]
+        lruns = []
+        if len(ys):
+            s0, p0 = ys[0], ys[0]
+            for y in ys[1:]:
+                if y - p0 > 4:
+                    lruns.append((s0, p0)); s0 = y
+                p0 = y
+            lruns.append((s0, p0))
+        legend_boxes = []
+        for a, b in lruns:
+            yc = (a + b) // 2
+            cols = np.where(redpx[yc, lx0:lx1])[0]
+            xc = lx0 + int(cols.mean())
+            patch = bgr[yc - 2:yc + 3, xc - 2:xc + 3]
+            legend_boxes.append(np.median(patch.reshape(-1, 3), axis=0).astype(np.uint8))
+        # points 按 label_position.y 排序，与色块从上到下顺序配对
+        order = sorted(range(n), key=lambda i: points[i]["position"]["y"])
+        pt_colors = [None] * n
+        for j, color in enumerate(legend_boxes):
+            pt_colors[order[j]] = color
+        use_color = (len(uniq) == n) and (len(legend_boxes) == n) and all(c is not None for c in pt_colors)
+
+        if use_color:
+            # ---- 3. 构造实测扇区（转 12 点约定），取扇区中位色 ----
+            conv = sorted(((a * 360.0 / N + 90.0) % 360.0) for a in uniq)
+            sec_data = []
+            for s in range(n):
+                a0 = conv[s]
+                a1 = conv[0] + 360.0 if s == n - 1 else conv[s + 1]
+                span = a1 - a0
+                cols = []
+                for frac in np.linspace(0.25, 0.75, 9):
+                    aa = np.deg2rad(a0 + span * frac - 90.0)  # 转回图像数学角取像素
+                    for rf in (0.45, 0.55, 0.65, 0.75):
+                        px = int(round(cx + rf * r * np.cos(aa)))
+                        py = int(round(cy + rf * r * np.sin(aa)))
+                        if 0 <= px < w_img and 0 <= py < h_img:
+                            cols.append(bgr[py, px])
+                sec_color = np.median(np.array(cols), axis=0).astype(np.uint8)
+                sec_data.append((a0, a1, span, sec_color))
+
+            sec_arr = np.array([d[3] for d in sec_data])
+            pt_arr = np.array(pt_colors)
+            sec_lab = cv2.cvtColor(sec_arr.reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+            pt_lab = cv2.cvtColor(pt_arr.reshape(1, -1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+            cost = np.zeros((n, n))
+            for s in range(n):
+                for p in range(n):
+                    cost[s, p] = np.linalg.norm(sec_lab[s] - pt_lab[p])
+            rows_i, cols_i = linear_sum_assignment(cost)
+            sec_to_point = {s: p for s, p in zip(rows_i, cols_i)}
+
+            # ---- 4. 实测角度写回对应 point，并填几何占比 ----
+            for s in range(n):
+                p = sec_to_point[s]
+                a0, a1, span, _ = sec_data[s]
+                point = points[p]
+                slice_block = point.get("slice")
+                if isinstance(slice_block, dict):
+                    slice_block["start_angle"] = float(a0)
+                    slice_block["end_angle"] = float(a1)
+                if point.get("value_source") != "printed" or point.get("value") is None:
+                    point["value"] = round(span / 360.0 * 100.0, 2)
+                    point["value_source"] = "geometry"
+                    point["status"] = "predicted"
+                    if point.get("review_reason"):
+                        point["review_reason"] = None
+            return chart
+
+        # ---- 回退：直接用模型 slice 角度算占比 ----
+        for point in points:
+            slice_block = point.get("slice")
+            if not isinstance(slice_block, dict):
+                continue
+            a0, a1 = slice_block.get("start_angle"), slice_block.get("end_angle")
+            if not _finite(a0) or not _finite(a1):
+                continue
+            d = float(a1) - float(a0)
+            if d <= 0:
+                d = d % 360.0
+            if point.get("value_source") != "printed" or point.get("value") is None:
+                point["value"] = round(d / 360.0 * 100.0, 2)
+                point["value_source"] = "geometry"
+                point["status"] = "predicted"
+                if point.get("review_reason"):
+                    point["review_reason"] = None
         return chart
     except Exception:
         return chart
