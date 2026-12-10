@@ -4,6 +4,7 @@ import AppIcon from './components/AppIcon.vue'
 import AuditLauncher from './components/AuditLauncher.vue'
 import AuditWorkspace from './views/AuditWorkspace.vue'
 import ChartUpload from './views/ChartUpload.vue'
+import ChartDisplayDefs from './components/ChartDisplayDefs.vue'
 import ProviderDialog from './components/ProviderDialog.vue'
 import {
   adminToken, checkHealth, defaultProviderId, health, loadProviders,
@@ -190,6 +191,7 @@ watch(() => route.historyId, async (id) => {
 
 <template>
   <div class="app-shell">
+    <ChartDisplayDefs />
     <header class="topbar">
       <div class="brand" @click="goHome">
         <span class="logo">

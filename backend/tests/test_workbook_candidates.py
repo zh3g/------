@@ -579,8 +579,10 @@ def test_chart_reading_csv_excludes_source_and_comparison_retains_provenance_and
     chart_rows = list(csv.DictReader(io.StringIO(result["chart_csv"])))
     assert set(chart_rows[0]) == {
         "index", "chart_id", "chart_title", "chart_type", "category", "series", "chart_value",
-        "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "confidence_level", "status", "reason"
+        "unit", "value_axis_title", "value_source", "position", "axis", "confidence", "confidence_level", "status", "reason",
+        "tick_extrapolated",
     }
+    assert all(row["tick_extrapolated"] == "" for row in chart_rows)
     assert chart_rows[0]["value_source"] == "printed"
     assert [row["chart_value"] for row in chart_rows] == ["60.3421", "85.0", "70.0"]
     assert all(not {"source_sheet", "source_cell", "source_value"}.intersection(row)

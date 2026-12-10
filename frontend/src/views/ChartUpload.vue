@@ -3,10 +3,11 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import ChartDiagnostics from '../components/ChartDiagnostics.vue'
 import ScatterCoverageOverlay from './ScatterCoverageOverlay.vue'
+import { vCropWipe } from './cropWipe.js'
 import PieOverlay from './PieOverlay.vue'
 import { sha256Hex } from '../utils/sha256.js'
 import { defaultProviderId, providers, loadProviders } from '../store'
-import { chartReadStatus, comparisonReason, continueSingleImageCandidate, sourceCellLabel } from './chartUploadRegionFlow.js'
+import { barEvidenceImages, barNeedsSource, barResultMatchesPanel, barSourceSelection, chartReadStatus, comparisonReason, continueSingleImageCandidate, sourceCellLabel } from './chartUploadRegionFlow.js'
 import { historyFile, saveHistoryRecord } from '../historyStore.js'
 
 const props = defineProps({ initialFiles: { type: Object, default: null }, historyRecord: { type: Object, default: null }, embedded: { type: Boolean, default: false } })
@@ -49,7 +50,12 @@ function restorePanel(key, mode) {
   const saved = record[mode] || record
   const general = mode === 'general' ? saved : {}
   const scatter = mode === 'scatter' ? saved : {}
-  result.value = mode === 'structured' ? saved.result || null : null
+  const selection = selectedChartRegion.value
+  const wrongPanel = mode === 'structured' && !barResultMatchesPanel(saved.result, selection?.candidate, selection?.page)
+  result.value = mode === 'structured' && !wrongPanel ? saved.result || null : null
+  if (wrongPanel) {
+    panelCache.value = { ...panelCache.value, [key]: { ...record, result: null, structured: { result: null } } }
+  }
   scatterRules.value = scatter.scatterRules || null
   scatterResult.value = scatter.scatterResult || null
   scatterCropSize.value = scatter.scatterCropSize || null
@@ -84,7 +90,7 @@ function restorePanel(key, mode) {
   generalError.value = ''
   scatterError.value = ''
   error.value = ''
-  regionError.value = ''
+  regionError.value = wrongPanel ? '已移除与当前子图不符的历史读数，请重新读取此图。' : ''
 }
 
 function stopRun() {
@@ -108,7 +114,7 @@ function finishChartRequest(controller) {
   regionLoading.value = false
   pendingOperation.value = ''
   emit('running-change', false)
-  persistHistory()
+  return persistHistory()
 }
 function newHistoryId() {
   return `image-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}`
@@ -119,25 +125,34 @@ const interruptedRequest = ref(false)
 const recoveryNotice = ref('')
 const pendingOperation = ref('')
 
-function persistHistory() {
-  if (!image.value || disposed) return Promise.resolve()
+function persistHistory(recordPendingOperation = pendingOperation.value) {
+  if (!image.value || disposed) return Promise.resolve(false)
+  const restored = props.historyRecord
+  if (restored?.id === historyId.value && !source.value &&
+      (restored.sourceName || restored.source_url || restored.result?.standard_file?.name || restored.result?.attached_source_name)) {
+    // The history writer clears an absent source Blob. A metadata-only history must remain intact.
+    return Promise.resolve(false)
+  }
   try { sessionStorage.setItem('chartaudit.activeImage', historyId.value) } catch { /* storage unavailable */ }
   const record = {
     id: historyId.value, type: 'image', title: image.value.name || '图表图片',
     stage: result.value ? 'result' : regionResult.value ? (selectedChartRegion.value ? 'selected' : 'candidates') : 'uploaded',
     imageName: image.value.name, imageType: image.value.type, imageBlob: image.value,
-    sourceName: source.value?.name || '', sourceType: source.value?.type || '', sourceBlob: source.value || null,
+    sourceName: source.value?.name || result.value?.standard_file?.name || result.value?.attached_source_name || '',
+    sourceType: source.value?.type || '', sourceBlob: source.value || null,
     regionResult: regionResult.value ? JSON.parse(JSON.stringify(regionResult.value)) : null, selectedRegion: selectedRegion.value,
     selectedChartRegion: selectedChartRegion.value ? JSON.parse(JSON.stringify(selectedChartRegion.value)) : null, result: result.value ? JSON.parse(JSON.stringify(result.value)) : null,
     providerId: providerId.value,
     panelCache: JSON.parse(JSON.stringify(panelCache.value)),
-    pendingOperation: pendingOperation.value, error: error.value || regionError.value || '',
+    pendingOperation: recordPendingOperation, error: error.value || regionError.value || '',
   }
   return saveHistoryRecord(record).then(() => {
     if (recoveryNotice.value.startsWith('历史记录保存失败：')) recoveryNotice.value = ''
     emit('history-updated')
+    return true
   }).catch((e) => {
     recoveryNotice.value = `历史记录保存失败：${e.message || '浏览器存储不可用'}`
+    return false
   })
 }
 
@@ -149,7 +164,55 @@ const barTable = ref(null)
 const barDetail = ref(null)
 const barIssuesOnly = ref(false)
 const showBarMarks = ref(true)
+const barDisplayClarity = ref(true)
+const barSourceInput = ref(null)
+const barOriginalInput = ref(null)
+const barSourceError = ref('')
+const replaceBarOriginal = ref(false)
+const pendingBarOriginal = ref(null)
+const canAttachBarSource = computed(() => barNeedsSource(result.value))
+watch(result, () => { barSourceError.value = ''; replaceBarOriginal.value = false; pendingBarOriginal.value = null }, { flush: 'sync' })
 const hasComparison = computed(() => Boolean(result.value?.comparison?.length))
+const scaleFinding = ref(null)
+watch(result, async (data, previous, onCleanup) => {
+  scaleFinding.value = null
+  const rows = data?.comparison
+  if (!Array.isArray(rows) || rows.length < 3 || !rows.every(row =>
+    row.comparison_status === 'different' || row.both_summary_values_differ ||
+    (row.chart_read_status === 'recognized' && row.comparison_status === 'review' && row.source_alternatives?.length === 2))) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  // Reuse the displayed data when reopening history. Never upload the workbook
+  // or request a new model reading to calculate these ratios.
+  const fields = ['category', 'series', 'source_category', 'source_series', 'source_sheet', 'source_cell',
+    'value', 'unit', 'statistic', 'status', 'chart_value', 'chart_unit', 'chart_id', 'chart_category',
+    'chart_series', 'chart_series_original', 'chart_axis', 'chart_read_status', 'chart_value_source',
+    'series_match_basis', 'comparison_status', 'tolerance', 'both_summary_values_differ', 'source_alternatives']
+  const comparison = rows.map(row => Object.fromEntries(fields.map(key => [key, row[key]])))
+  try {
+    const response = await fetch('/api/chart-upload/bar-scale-diagnostic', {
+      method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comparison }),
+    })
+    if (!response.ok) return
+    const { finding } = await response.json()
+    if (!controller.signal.aborted && result.value === data) scaleFinding.value = finding
+  } catch {
+    // This optional explanation must not interrupt the displayed comparison.
+  }
+}, { flush: 'sync' })
+const scaleStatistic = { mean: '均值', median: '中位数', value: '源表值' }
+const scaleNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+function scaleEvidence(finding) {
+  return finding.ranges.map(({ statistic, min, max }) => {
+    const low = scaleNumber.format(min)
+    const high = scaleNumber.format(max)
+    const span = low === high ? low : `${low}–${high}`
+    const name = scaleStatistic[statistic]
+    return finding.direction === 'source_larger'
+      ? `${name}约为图读值的 ${span} 倍` : `图读值约为${name}的 ${span} 倍`
+  }).join('，')
+}
 const barRows = computed(() => {
   const rows = hasComparison.value ? result.value.comparison : result.value?.chart_rows || []
   return rows.map((row, i) => {
@@ -164,8 +227,56 @@ const barRows = computed(() => {
 const barIssues = computed(() => barRows.value.filter(entry => entry.issue))
 const visibleBarRows = computed(() => barIssuesOnly.value ? barIssues.value : barRows.value)
 const barMarks = computed(() => visibleBarRows.value.filter(entry => entry.point))
-const enhancedEvidence = computed(() => result.value?.enhancement?.reader_input === 'enhanced' && result.value.enhanced_preview_data_url)
-const barPreview = computed(() => enhancedEvidence.value || result.value?.crop_preview_data_url)
+const failedImageSources = ref(new Set())
+const loadedImageAspects = ref({})
+const barImagePanels = computed(() => barEvidenceImages(result.value).flatMap(pane => {
+  const src = pane.sources.find(source => !failedImageSources.value.has(source))
+  if (!src) return []
+  const [width, height] = Array.isArray(pane.size) ? pane.size : []
+  const aspect = loadedImageAspects.value[pane.kind] ?? (width > 0 && height > 0 ? width / height : undefined)
+  return [{ ...pane, src, aspect }]
+}))
+function barImageFailed(pane) {
+  if (barImagePanels.value.some(image => image.kind === pane.kind && image.src === pane.src))
+    failedImageSources.value = new Set([...failedImageSources.value, pane.src])
+}
+function barImageLoaded(pane, image) {
+  if (image.naturalWidth && image.naturalHeight)
+    loadedImageAspects.value[pane.kind] = image.naturalWidth / image.naturalHeight
+}
+const barImageGrid = ref(null)
+const barSplit = ref(50)
+const splitMin = 0, splitMax = 100
+let splitDrag = null
+function setBarSplit(value) {
+  barSplit.value = Math.round(Math.max(splitMin, Math.min(splitMax, value)))
+}
+function startBarSplit(event) {
+  if (!event.isPrimary || event.button !== 0 || !barImageGrid.value) return
+  const handle = event.currentTarget
+  const bounds = barImageGrid.value.getBoundingClientRect()
+  splitDrag = { id: event.pointerId, offset: event.clientX - (bounds.left + bounds.width * barSplit.value / 100) }
+  handle.setPointerCapture(event.pointerId)
+}
+function moveBarSplit(event) {
+  if (splitDrag?.id !== event.pointerId || !barImageGrid.value) return
+  const grid = barImageGrid.value.getBoundingClientRect()
+  if (grid.width > 0) setBarSplit(100 * (event.clientX - grid.left - splitDrag.offset) / grid.width)
+}
+function endBarSplit(event) {
+  if (splitDrag?.id !== event.pointerId) return
+  splitDrag = null
+  if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+}
+function adjustBarSplit(event) {
+  const values = { ArrowLeft: barSplit.value - 5, ArrowRight: barSplit.value + 5, Home: splitMin, End: splitMax }
+  if (!Object.hasOwn(values, event.key)) return
+  event.preventDefault()
+  setBarSplit(values[event.key])
+}
+watch(result, () => { failedImageSources.value = new Set(); loadedImageAspects.value = {}; splitDrag = null }, { flush: 'sync' })
+watch(() => barEvidenceImages(result.value).find(image => image.kind === 'original')?.sources[0],
+  () => setBarSplit(50), { flush: 'sync' })
 watch(result, () => { barDetail.value = null; barIssuesOnly.value = false; showBarMarks.value = true })
 function inspectBarMark(number) {
   barDetail.value = number
@@ -239,6 +350,16 @@ let lineRequestId = 0
 let sheetRequestId = 0
 const cropPathCopyState = ref({})
 const chartType = ref('scatter')
+const selectedEvidence = computed(() => {
+  const candidate = selectedChartRegion.value?.candidate
+  if (!candidate) return null
+  const evidence = chartType.value === 'line' ? lineResult.value || lineRules.value?.evidence
+    : chartType.value === 'scatter' ? scatterResult.value || scatterRules.value?.evidence
+    : chartType.value === 'pie' ? generalResult.value : result.value
+  return evidence?.enhancement && (!candidate.crop_artifact?.crop_sha256 ||
+    candidate.crop_artifact.crop_sha256 === (evidence.provenance?.crop_artifact || evidence.crop_artifact)?.crop_sha256)
+    ? evidence : candidate
+})
 const selectedPreview = computed(() => {
   const candidate = selectedChartRegion.value?.candidate
   if (chartType.value === 'bar' && candidate && result.value?.provenance?.candidate_id === candidate.id) {
@@ -602,7 +723,7 @@ async function digest(blob) {
   const bytes = await globalThis.crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
-const barReaderVersion = 22
+const barReaderVersion = 26
 async function resultCacheKey(candidate, page) {
   const enhancement = candidate.enhancement
   const identity = JSON.stringify({
@@ -610,7 +731,7 @@ async function resultCacheKey(candidate, page) {
     source: source.value ? await digest(source.value) : null, sourceName: source.value?.name,
     enhancementEnabled: enhancement?.enabled, readerInputHash: enhancement?.output_sha256,
     providerId: providerId.value, model: provider.value?.model, page: page.page,
-    id: candidate.id, box: candidate.box, types: candidate.chart_types, flags: candidate.review_flags, review: candidate.review_required,
+    id: candidate.id, label: candidate.label, box: candidate.box, types: candidate.chart_types, flags: candidate.review_flags, review: candidate.review_required,
     siblings: page.candidates.map(c => [c.id, c.box]),
   })
   return digest(new Blob([identity]))
@@ -627,6 +748,119 @@ async function updateCachedResult(cacheKey, value, signal) {
   }
 }
 
+function barAnalysisForm(file, sheet, candidate, page, snapshot) {
+  const form = new FormData()
+  form.append('file', file)
+  if (sheet) form.append('source', sheet)
+  if (snapshot) form.append('chart_snapshot', snapshot)
+  const sibling_boxes = (page.candidates || []).filter(item => item.id !== candidate.id).map(({ id, box }) => ({ id, box }))
+  form.append('source_match', 'auto')
+  form.append('candidate', JSON.stringify({ id: candidate.id, label: candidate.label, chart_types: candidate.chart_types,
+    box: candidate.box, page: candidate.page ?? page.page, review_flags: candidate.review_flags || [],
+    review_required: Boolean(candidate.review_required), sibling_boxes }))
+  return form
+}
+
+function selectedInputFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  return file
+}
+
+async function bindBarOriginal(file) {
+  if (!file || busy.value) return
+  const previous = result.value
+  const expected = previous?.provenance?.source_sha256
+  barSourceError.value = ''
+  try {
+    if (!expected && !previous?.chart_snapshot) throw Error('这份旧记录没有可核验的原图标识，请用原图重新开始核验。')
+    if (expected && await digest(file) !== expected) throw Error('所选文件与此结果的原始图片或 PDF 不同，请选择原文件。')
+    if (result.value !== previous || disposed) return
+    replaceBarOriginal.value = false
+    // Old snapshots can authenticate the input on the server. Don't replace the saved original before that check.
+    if (!expected) pendingBarOriginal.value = file
+    else { image.value = regionFile.value = file; await persistHistory() }
+  } catch (e) {
+    if (result.value === previous) barSourceError.value = e.message
+  }
+}
+
+async function attachBarSource(file) {
+  if (!file || busy.value || !canAttachBarSource.value) return
+  const previous = result.value
+  const boundOriginal = () => pendingBarOriginal.value || regionFile.value
+  const original = boundOriginal()
+  const selection = barSourceSelection(previous, selectedChartRegion.value, regionResult.value)
+  barSourceError.value = ''
+  if (!/\.(xlsx|xlsm|csv)$/i.test(file.name) || !file.size) {
+    barSourceError.value = file.size ? '请选择 XLSX、XLSM 或 CSV 源表。' : '源表文件为空。'
+    return
+  }
+  if (!original || !selection) {
+    barSourceError.value = !original ? '请先重新关联此记录使用的原始图片或 PDF。' : '无法确认这份记录对应的子图，请重新选择原图中的子图。'
+    return
+  }
+  const { candidate, page } = selection
+  const controller = startChartRequest()
+  let replacedHistory = null
+  loading.value = true
+  pendingOperation.value = '自动核对源表'
+  try {
+    if (previous.provenance?.source_sha256 && await digest(original) !== previous.provenance.source_sha256) {
+      if (result.value === previous) replaceBarOriginal.value = true
+      throw Error('当前原图与这份读数不符，请重新关联原文件。')
+    }
+    requireCurrentRequest(controller)
+    const response = await postForm('/regions/analyze', barAnalysisForm(original, file, candidate, page, previous.chart_snapshot), controller.signal)
+    requireCurrentRequest(controller)
+    if (result.value !== previous || boundOriginal() !== original) return
+    const expectedCrop = previous.provenance?.crop_artifact?.crop_sha256
+    if (!barResultMatchesPanel(response, candidate, page) ||
+        (expectedCrop && response.provenance?.crop_artifact?.crop_sha256 !== expectedCrop))
+      throw Error('返回结果的子图与原读数不符，已保留原读数。')
+    if (!response.status || response.status === 'image_only') throw Error('服务未返回源表匹配结果，已保留原读数。')
+    if (response.standard_file?.sha256 && await digest(file) !== response.standard_file.sha256)
+      throw Error('返回结果使用的源表与所选文件不符，已保留原读数。')
+    requireCurrentRequest(controller)
+    if (result.value !== previous || boundOriginal() !== original) return
+    if (source.value !== file) {
+      // Other panels may keep their image-only evidence. Source-dependent results belong to the old workbook.
+      if (source.value || previous.status !== 'image_only') {
+        if (props.historyRecord?.id !== historyId.value) await persistHistory('')
+        requireCurrentRequest(controller)
+        if (result.value !== previous || boundOriginal() !== original) return
+        replacedHistory = historyId.value
+        historyId.value = newHistoryId()
+      }
+      const retained = {}
+      for (const [key, record] of Object.entries(panelCache.value)) {
+        const imageOnly = record.structured?.result ?? record.result
+        if (imageOnly?.status === 'image_only') retained[key] = { activeMode: 'structured', chartType: 'bar', structured: { result: imageOnly } }
+      }
+      panelCache.value = retained
+      if (regionResult.value?.source_recommendation) regionResult.value = { ...regionResult.value, source_recommendation: null }
+      source.value = file
+    }
+    if (pendingBarOriginal.value) image.value = regionFile.value = original
+    selectedRegion.value = regionKey(candidate, page)
+    selectedChartRegion.value = selection
+    panelMode.value = 'structured'
+    chartType.value = 'bar'
+    result.value = { ...response, readerVersion: barReaderVersion, attached_source_name: file.name }
+    snapshotPanel()
+  } catch (e) {
+    if (runController === controller && !disposed && result.value === previous) {
+      if (pendingBarOriginal.value && e.name !== 'AbortError') replaceBarOriginal.value = true
+      barSourceError.value = e.name === 'AbortError' ? '已停止核对，原图读数已保留。' : e.message || '源表核对失败。'
+    }
+  } finally {
+    const saved = await finishChartRequest(controller)
+    if (saved && replacedHistory && !disposed && typeof window !== 'undefined' &&
+        window.location.hash === '#/chart-upload?history=' + encodeURIComponent(replacedHistory))
+      window.location.hash = '#/chart-upload?history=' + encodeURIComponent(historyId.value)
+  }
+}
+
 async function readRegion(candidate, page, parentController, force = false) {
   if (!regionFile.value) {
     regionError.value = '请重新选择原始图片后读取子图'
@@ -634,7 +868,8 @@ async function readRegion(candidate, page, parentController, force = false) {
   }
   selectPanel(candidate, page, 'structured')
   const awaitingSelection = ['awaiting_selection', 'source_unresolved'].includes(result.value?.status)
-  if (!force && result.value?.readerVersion === barReaderVersion && result.value.status && !awaitingSelection) {
+  if (!force && result.value?.readerVersion === barReaderVersion && result.value.status && !awaitingSelection &&
+      !(source.value && result.value.status === 'image_only')) {
     snapshotPanel(); await persistHistory(); return
   }
   const controller = parentController || startChartRequest()
@@ -654,26 +889,17 @@ async function readRegion(candidate, page, parentController, force = false) {
         if (signal.aborted) throw e
       }
       requireCurrentRequest(controller)
-      if (cached?.found && cached.result?.status && !['awaiting_selection', 'source_unresolved'].includes(cached.result.status)) {
+      if (cached?.found && cached.result?.status && barResultMatchesPanel(cached.result, candidate, page)
+          && !['awaiting_selection', 'source_unresolved'].includes(cached.result.status)) {
         result.value = cached.result; snapshotPanel(); return
       }
     }
-    const form = new FormData()
-    form.append('file', regionFile.value)
-    if (source.value) form.append('source', source.value)
-    const sibling_boxes = page.candidates.filter((item) => item.id !== candidate.id).map(({ id, box }) => ({ id, box }))
-    form.append('source_match', 'auto')
-    form.append('candidate', JSON.stringify({
-      id: candidate.id,
-      chart_types: candidate.chart_types,
-      box: candidate.box,
-      page: candidate.page ?? page.page,
-      review_flags: candidate.review_flags || [],
-      review_required: Boolean(candidate.review_required),
-      sibling_boxes,
-    }))
+    const form = barAnalysisForm(regionFile.value, source.value, candidate, page)
     const response = await postForm('/regions/analyze', form, signal)
     requireCurrentRequest(controller)
+    if (!barResultMatchesPanel(response, candidate, page)) {
+      throw new Error('本次读数与所选子图标识不符，请重新读取此图。')
+    }
     response.readerVersion = barReaderVersion
     result.value = response
     snapshotPanel()
@@ -877,7 +1103,8 @@ async function runLine() {
     if (lineSheet.value) form.append('sheet', lineSheet.value)
     const response = await postForm('/line/rules', form, controller.signal)
     if (requestId !== lineRequestId) return
-    lineRules.value = { image: JSON.stringify(response.image_rule, null, 2), source: JSON.stringify(response.source_rule, null, 2) }
+    const { image_rule, source_rule, ...evidence } = response
+    lineRules.value = { evidence, image: JSON.stringify(image_rule, null, 2), source: JSON.stringify(source_rule, null, 2) }
     lineRulesVersion.value = 2
     snapshotPanel()
   } catch (e) {
@@ -896,7 +1123,7 @@ async function previewLine(confirmShared = false) {
   pendingOperation.value = 'Python 读取图片与源表'
   try {
     const form = scatterForm()
-    form.append('image_rule', JSON.stringify(JSON.parse(lineRules.value.image)))
+    form.append('image_rule', pixelRuleJson(lineRules.value))
     form.append('source_rule', JSON.stringify(JSON.parse(lineRules.value.source)))
     if (confirmShared) form.append('shared_confirmations', JSON.stringify(lineSharedSelection.value.map(key => { const [category, series] = JSON.parse(key); return { category, series } })))
     else lineSharedSelection.value = []
@@ -922,7 +1149,8 @@ async function proposeScatterRules(candidate, page) {
     const rules = await postForm('/scatter/rules', scatterForm())
     if (requestId !== scatterRequestId) return
     scatterCropSize.value = rules.crop_size
-    scatterRules.value = { image: JSON.stringify(rules.image_rule, null, 2), source: JSON.stringify(rules.source_rule, null, 2) }
+    const { image_rule, source_rule, ...evidence } = rules
+    scatterRules.value = { evidence, image: JSON.stringify(image_rule, null, 2), source: JSON.stringify(source_rule, null, 2) }
   } catch (e) { if (requestId === scatterRequestId) scatterError.value = e.message || '规则生成失败' }
   finally { if (requestId === scatterRequestId) scatterBusy.value = false }
 }
@@ -932,7 +1160,7 @@ async function compareScatter() {
   scatterBusy.value = true; scatterError.value = ''; scatterResult.value = null
   try {
     const form = scatterForm()
-    form.append('image_rule', JSON.stringify(JSON.parse(scatterRules.value.image)))
+    form.append('image_rule', pixelRuleJson(scatterRules.value))
     form.append('source_rule', JSON.stringify(JSON.parse(scatterRules.value.source)))
     const result = await postForm('/scatter/compare', form)
     if (requestId !== scatterRequestId) return
@@ -941,6 +1169,12 @@ async function compareScatter() {
     scatterPage.value = 0
   } catch (e) { if (requestId === scatterRequestId) scatterError.value = e.message || '比较失败，请检查规则' }
   finally { if (requestId === scatterRequestId) scatterBusy.value = false }
+}
+
+function pixelRuleJson(rules) {
+  const parsed = JSON.parse(rules.image)
+  const digest = rules.evidence?.enhancement?.output_sha256
+  return JSON.stringify(digest ? { ...parsed, reader_input_sha256: digest } : parsed)
 }
 
 function percent(value) {
@@ -980,12 +1214,12 @@ function readingMethodText(source) {
 function confidenceText(value) {
   return value === null || value === undefined ? '—' : `${(Number(value) * 100).toFixed(0)}%`
 }
-function sourceFileType(name = source.value?.name || '') {
+function sourceFileType(name = result.value?.standard_file?.name || result.value?.attached_source_name || source.value?.name || '') {
   return String(name).toLowerCase().endsWith('.csv') ? 'csv' : 'xlsx'
 }
 function sourceStructureName(candidate) {
   if (candidate?.sheet) return `工作表 ${candidate.sheet}`
-  return `CSV ${source.value?.name || candidate?.source_file || '标准源文件'}`
+  return `CSV ${result.value?.standard_file?.name || result.value?.attached_source_name || candidate?.source_file || source.value?.name || '标准源文件'}`
 }
 function candidateColumn(candidate, key) {
   const value = candidate?.[key]
@@ -1003,19 +1237,21 @@ function sourceLocation(row) {
     const addresses = row.source_rows.map(n => result.value.candidate.id_col + n)
     return addresses.length ? `${row.source_sheet}!${addresses.join('、')}` : '—'
   }
-  if (row?.source_location_type === 'csv_record' || row?.source_row !== undefined) {
-    const filename = row.source_file || source.value?.name || 'CSV'
-    return `${filename} / 第 ${row.source_row} 条记录 · 第 ${row.source_column} 列（${row.source_column_name || ''}）`
+  if (row?.source_cell) return sourceCellLabel(row)
+  if (row?.source_row != null && row?.source_column != null) {
+    const filename = row.source_file || result.value?.standard_file?.name || result.value?.attached_source_name || source.value?.name || 'CSV'
+    return `${filename} / 第 ${row.source_row} 条记录 · 第 ${row.source_column} 列${row.source_column_name ? '（' + row.source_column_name + '）' : ''}`
   }
-  if (!row?.source_sheet || !row?.source_cell) return '—'
-  return sourceCellLabel(row)
+  return '—'
 }
 function barResultLabel(row, status) {
+  if (status === 'unmatched_chart') return '未定位源表位置'
   if (status === 'missing_survey_source') return '缺少该系列源表'
   if (status === 'review' && row.source_observations?.length) return '已定位原始观测'
   if (status === 'review' && row.source_options?.length) return row.source_options.length > 1 ? '来源未唯一确定' : '已定位候选源值'
   if (status === 'review' && row.source_alternatives?.length) {
     if (row.chart_read_status !== 'recognized') return statusText(row.chart_read_status || status)
+    if (row.both_summary_values_differ) return '两列数值均超容差'
     return '已读 · 统计量未注明'
   }
   return statusText(status)
@@ -1120,7 +1356,7 @@ function geometryText(position, axis) {
           </div>
           <template v-if="selectedChartRegion">
             <div class="detail-head"><div><h3>当前选择：{{ selectedChartRegion.candidate.label ? `子图 ${selectedChartRegion.candidate.label}` : selectedChartRegion.candidate.id }}</h3><p class="sub">{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.chart_types?.length"> · AI 识别类型：{{ selectedChartRegion.candidate.chart_types.join('、') }}</template></p></div></div>
-            <div class="detail-preview"><img v-if="selectedPreview" :src="selectedPreview" alt="所选子图原始裁剪" /></div>
+            <div v-crop-wipe="selectedEvidence" class="detail-preview"><img v-if="selectedPreview" :src="selectedPreview" alt="所选子图原始裁剪" /></div>
             <label class="chart-type">图表类型
               <select v-model="chartType" :disabled="busy" @change="onChartTypeChange"><option value="scatter">散点图</option><option value="line">折线图</option><option value="bar">柱状图</option><option value="pie">饼状图</option></select>
             </label>
@@ -1137,11 +1373,6 @@ function geometryText(position, axis) {
             <button v-else class="primary start-view" :disabled="busy || !workbookSelected || chartType !== 'scatter'" @click="proposeScatterRules(selectedChartRegion.candidate, selectedChartRegion.page)">{{ scatterBusy ? '识图中…' : (scatterRules || scatterResult ? '重新识图' : '开始识图') }}</button>
             <details class="candidate-more"><summary>更多子图操作与信息</summary>
             <strong>{{ selectedChartRegion.candidate.id }}<template v-if="selectedChartRegion.candidate.label"> · 标签 {{ selectedChartRegion.candidate.label }}</template><template v-if="selectedChartRegion.candidate.confidence != null"> · 置信度 {{ selectedChartRegion.candidate.confidence }}</template><template v-if="regionResult.source_recommendation?.panel_id === selectedChartRegion.candidate.id"> · AI 推荐关联源表</template></strong>
-            <div class="enhancement-preview-pair">
-              <figure><img v-if="selectedChartRegion.candidate.preview_data_url" :src="selectedChartRegion.candidate.preview_data_url" :alt="`${selectedChartRegion.candidate.id} 原始裁剪图`" /><figcaption>原始裁剪（保留）</figcaption></figure>
-              <figure v-if="selectedChartRegion.candidate.enhancement?.status === 'enhanced'"><img :src="selectedChartRegion.candidate.enhanced_preview_data_url" :alt="`${selectedChartRegion.candidate.id} 增强裁剪图`" /><figcaption>算法增强图 · {{ selectedChartRegion.candidate.enhancement.output_size?.join(' × ') }}</figcaption></figure>
-              <figure v-else><figcaption>增强{{ selectedChartRegion.candidate.enhancement?.status === 'disabled' ? '已关闭' : '失败，已回退' }}；后续读图使用原始裁剪</figcaption></figure>
-            </div>
             <code>整图归一化框: {{ selectedChartRegion.candidate.box.join(', ') }}</code>
             <small v-if="regionResult.detection_method === 'vlm'">{{ selectedChartRegion.candidate.shared_axes_group ? `共用坐标轴组：${selectedChartRegion.candidate.shared_axes_group}` : '未标记共用坐标轴' }}</small>
             <small v-if="selectedChartRegion.candidate.chart_types?.length">图表类型：{{ selectedChartRegion.candidate.chart_types.join(' + ') }}</small>
@@ -1179,17 +1410,20 @@ function geometryText(position, axis) {
         </div>
       </details>
       <div class="table-wrap"><table><thead><tr><th>类别</th><th>系列</th><th>数值</th><th>单位</th><th>来源</th></tr></thead><tbody><tr v-for="(p, i) in generalResult.chart.points" :key="i"><td>{{ p.category }}</td><td>{{ p.series }}</td><td>{{ p.value ?? '未知' }}</td><td>{{ p.unit }}</td><td>{{ p.value_source }}</td></tr></tbody></table></div>
+      <div v-if="!workbookSelected && generalResult.chart.geometry && generalResult.reader_image_data_url" v-crop-wipe="generalResult">
+        <PieOverlay :image="generalResult.reader_image_data_url" :size="generalResult.crop_size" :chart="generalResult.chart" />
+      </div>
       <p v-if="source && !workbookSelected">通用源表比较需要 XLSX 或 XLSM 工作簿。</p>
       <div v-if="workbookSelected">
         <template v-if="generalResult.chart.chart_type === 'pie'">
           <div class="pie-flow">
             <h4>① 饼图几何识别（请核对）</h4>
             <p class="sub">模型定位圆心、外半径和每个扇区的边界，编号按顺时针从 12 点钟方向开始。请核对红圈与扇区分界线是否对齐。</p>
-            <PieOverlay
+            <div v-crop-wipe="generalResult"><PieOverlay
               :image="generalResult.reader_image_data_url"
               :size="generalResult.crop_size"
               :chart="generalResult.chart"
-              :comparison="null" />
+              :comparison="null" /></div>
 
             <h4>② 规则确认</h4>
             <p class="sub">左为图片规则（圆心/半径/扇区角度），右为源表聚合规则，均可修改。图片规则改动后点「应用图片规则」重画。</p>
@@ -1220,11 +1454,11 @@ function geometryText(position, axis) {
                 <span>符合 {{ pieComparison.score.correct }} / {{ pieComparison.score.total }} 桶 · 漏读 {{ pieComparison.score.missing }} · 多读 {{ pieComparison.score.extra_count }}</span>
                 <small>{{ pieComparison.score.note }}</small>
               </div>
-              <PieOverlay
+              <div v-crop-wipe="generalResult"><PieOverlay
                 :image="generalResult.reader_image_data_url"
                 :size="generalResult.crop_size"
                 :chart="generalResult.chart"
-                :comparison="pieComparison" />
+                :comparison="pieComparison" /></div>
               <ul class="pie-legend">
                 <li><span class="pie-dot" style="background:#16a34a"></span>符合</li>
                 <li><span class="pie-dot" style="background:#dc2626"></span>差异</li>
@@ -1279,7 +1513,7 @@ function geometryText(position, axis) {
       <p class="sub">Python 在所选子图中按颜色、形状和位置寻找标记；图像找点与源表数值分开处理。容差为 8% 相对误差与 0.05 近零下限，不随结果调整。结果不是独立盲测准确率。</p>
       <p><strong>{{ lineResult.metric?.name }}：{{ lineResult.metric?.display }}</strong></p>
       <p class="sub">{{ lineResult.metric?.note }}</p>
-      <div v-if="lineResult.crop_preview_data_url && lineResult.crop_size" class="scatter-overlay line-overlay">
+      <div v-if="lineResult.crop_preview_data_url && lineResult.crop_size" v-crop-wipe="lineResult" class="scatter-overlay line-overlay">
         <img :src="lineResult.crop_preview_data_url" alt="折线图裁剪及自动识别点" />
         <svg :viewBox="`0 0 ${lineResult.crop_size[0]} ${lineResult.crop_size[1]}`" preserveAspectRatio="none" aria-label="Python 自动找到的数据点">
           <g v-for="(point, i) in lineResult.markings" :key="i"><circle :cx="point.x" :cy="point.y" r="7" fill="none" stroke="#e11d48" stroke-width="2.5" /><text :x="point.x + 8" :y="point.y - 6" fill="#b91c1c" font-size="11">{{ point.shared ? `${point.series_count} 条线共用` : i + 1 }}</text></g>
@@ -1314,7 +1548,7 @@ function geometryText(position, axis) {
       <h3>散点图识别规则</h3>
       <p class="sub">请检查模型给出的绘图区、刻度和源表列。像素坐标以所选裁剪图左上角为原点，可直接修改后比较。</p>
       <p class="sub">红框应覆盖绘图区，红线应落在对应刻度上。模型的坐标可能偏移，请先核对。</p>
-      <div v-if="selectedChartRegion?.candidate?.preview_data_url && scatterCropSize && scatterImageRule.plot_box?.length === 4" class="scatter-overlay">
+      <div v-if="selectedChartRegion?.candidate?.preview_data_url && scatterCropSize && scatterImageRule.plot_box?.length === 4" v-crop-wipe="scatterRules.evidence" class="scatter-overlay">
         <img :src="selectedChartRegion.candidate.preview_data_url" alt="所选裁剪图及坐标预览" />
         <svg :viewBox="`0 0 ${scatterCropSize[0]} ${scatterCropSize[1]}`" preserveAspectRatio="none" aria-label="模型定位的绘图区与刻度">
           <rect :x="scatterImageRule.plot_box[0]" :y="scatterImageRule.plot_box[1]" :width="scatterImageRule.plot_box[2]-scatterImageRule.plot_box[0]" :height="scatterImageRule.plot_box[3]-scatterImageRule.plot_box[1]" fill="none" stroke="red" stroke-width="2" />
@@ -1336,7 +1570,7 @@ function geometryText(position, axis) {
         <strong>选择方框大小：</strong>
         <button v-for="(run, index) in scatterResult.runs" :key="index" class="ghost" :aria-pressed="scatterTab === index" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">{{ run.box_size }} 像素{{ scatterTab === index ? '（当前）' : '' }}</button>
       </div>
-      <ScatterCoverageOverlay :image="selectedChartRegion?.candidate?.preview_data_url" :size="scatterResult.crop_size || scatterCropSize" :rule="scatterResult.image_rule" :run="scatterResult.runs[scatterTab]" :sources="scatterAllSourceRows" />
+      <div v-crop-wipe="scatterResult"><ScatterCoverageOverlay :image="selectedChartRegion?.candidate?.preview_data_url" :size="scatterResult.crop_size || scatterCropSize" :rule="scatterResult.image_rule" :run="scatterResult.runs[scatterTab]" :sources="scatterAllSourceRows" /></div>
       <button class="ghost" @click="downloadCsv(scatterResult.source_csv, 'scatter_source.csv')">下载源表 CSV</button>
       <div class="table-wrap"><table><thead><tr><th>最大边长</th><th>图表框数</th><th>无候选框</th><th>源表位置覆盖率</th><th>区域候选匹配率</th><th>操作</th></tr></thead>
         <tbody><tr v-for="(run, index) in scatterResult.runs" :key="index"><td>{{ run.box_size }} 像素</td><td>{{ run.region_count }}</td><td>{{ run.unmatched_region_count }}</td><td>{{ percent(run.source_coverage) }}</td><td>{{ percent(run.region_match_rate) }}</td><td><button class="ghost" @click="scatterTab = index; scatterPage = 0; scatterRegionPage = 0">查看</button> <button class="ghost" @click="downloadCsv(run.chart_csv, `chart_regions_${run.box_size}.csv`)">图表 CSV</button> <button class="ghost" @click="downloadCsv(run.source_comparison_csv, `source_compare_${run.box_size}.csv`)">源表对照 CSV</button></td></tr></tbody></table></div>
@@ -1368,37 +1602,86 @@ function geometryText(position, axis) {
             <button v-if="result.standard_csv" class="ghost" @click="downloadCsv(result.standard_csv, 'standard_source.csv')">下载标准 CSV</button>
           </div>
         </header>
-        <div v-if="result.metric" class="bar-metric">
+        <div v-if="result.status === 'image_only'" class="bar-metric">
+          <span>源表核对</span>
+          <strong>{{ source ? '当前读数尚未核对已附源表' : '本次未附源表' }}</strong>
+          <p>{{ source ? source.name : '添加对应的 Excel 或 CSV 后，可查看逐柱源值和具体位置。' }}</p>
+        </div>
+        <div v-else-if="result.metric" class="bar-metric">
           <span>{{ result.metric.name }}</span>
           <strong>{{ result.metric.display }}</strong>
           <p>{{ result.metric.note }}</p>
         </div>
+        <div v-if="canAttachBarSource" class="bar-attach">
+          <input type="file" hidden ref="barSourceInput" accept=".xlsx,.xlsm,.csv" @change="attachBarSource(selectedInputFile($event))" />
+          <input type="file" hidden ref="barOriginalInput" accept="image/*,.pdf" @change="bindBarOriginal(selectedInputFile($event))" />
+          <template v-if="(!regionFile && !pendingBarOriginal) || replaceBarOriginal">
+            <button type="button" class="ghost" :disabled="busy" @click="barOriginalInput?.click()">重新关联原图或 PDF</button>
+            <span class="sub">请选择生成这份读数的原文件。</span>
+          </template>
+          <template v-else>
+            <button v-if="source" type="button" class="ghost" :disabled="busy" @click="attachBarSource(source)">用已附源表核对</button>
+            <button type="button" class="ghost" :disabled="busy" @click="barSourceInput?.click()">{{ result.status === 'image_only' ? '添加源表并核对' : '更换源表并核对' }}</button>
+            <span class="sub" role="status">{{ pendingOperation === '自动核对源表' ? '正在自动匹配源表…' : (result.chart_snapshot ? '沿用本次图读数。' : '旧记录未保存图读快照，核对时会重新读取此子图。') }}</span>
+          </template>
+          <p v-if="barSourceError" role="alert" class="err">{{ barSourceError }}</p>
+        </div>
+        <p v-if="(result.standard_file?.name || result.attached_source_name) && result.status !== 'image_only'" class="sub">本次核对源表 · {{ result.standard_file?.name || result.attached_source_name }}</p>
+        <aside v-if="scaleFinding" class="bar-scale-note" aria-label="量级差异的可能原因">
+          <strong>量级差异的可能原因</strong>
+          <p>{{ scaleFinding.groups }} 组按原值对照，{{ scaleEvidence(scaleFinding) }}。</p>
+          <p><template v-if="scaleFinding.reference">对照组 {{ scaleFinding.reference.label }} 的源表均值为 1（{{ scaleFinding.reference.cell }}），源表可能以该组为基准做了归一化。</template>图与表采用不同单位或换算系数也可能产生这种差异，需查阅图注或原始计算记录确认。</p>
+        </aside>
         <p v-if="result.status === 'awaiting_selection'" class="sub">这是旧版待选结果。重新读取当前柱状图即可自动匹配源表。</p>
         <p v-if="result.candidate" class="bar-source">
           <strong>{{ sourceStructureName(result.candidate) }}</strong>
           <span v-if="result.candidate.data_start_row && result.candidate.data_end_row"> · 数据行 {{ result.candidate.data_start_row }}–{{ result.candidate.data_end_row }}</span>
           <span v-if="result.selection_source"> · {{ result.selection_source }}</span>
+          <span v-if="result.chart?.observation?.bar_statistic_evidence === 'scatter_mean_and_symmetric_caps' && result.candidate.headers?.value === 'Mean'"> · 图上散点与误差棒共同支持按均值列对照</span>
           <span v-if="result.candidate.mode === 'count_distinct'"> · 按 {{ result.candidate.headers?.value }} 去重计数{{ result.candidate.filter_col ? ' · ' + result.candidate.headers?.filter + ' = ' + result.candidate.filter_equals : '' }}</span>
           <span v-if="result.candidate.mode === 'response_percent'"> · 选项人数 ÷ 同题总人数 × 100%</span>
         </p>
-        <figure v-if="barPreview" class="bar-figure">
+        <figure v-if="barImagePanels.length" class="bar-figure">
           <figcaption>
             <strong>{{ result.chart?.observation?.bar_orientation === 'horizontal' ? '条形末端定位' : '柱顶定位' }}</strong>
             <label v-if="barMarks.length"><input v-model="showBarMarks" type="checkbox" /> 显示编号</label>
           </figcaption>
           <div class="bar-stage">
-            <div class="bar-canvas" :class="{ 'dense-bars': barMarks.length > 40 }">
-              <img :src="barPreview" :alt="enhancedEvidence ? '本次读图使用的增强裁剪图' : '柱状图原始裁剪预览'" />
-              <button v-for="entry in (showBarMarks ? barMarks : [])" :key="entry.number" type="button"
-                class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue, 'category-only': entry.categoryOnly }"
-                :style="{ left: entry.point.x * 100 + '%', top: entry.point.y * 100 + '%' }"
-                :aria-label="`查看第 ${entry.number} 项 ${entry.row.category || ''} ${statusText(entry.status)}`"
-                :title="`${entry.row.category || ''} · ${statusText(entry.status)}`" @click="inspectBarMark(entry.number)">
-                <span>{{ entry.number }}{{ entry.categoryOnly ? '?' : '' }}</span>
-              </button>
+            <div class="bar-wipe-frame" :class="{ 'dense-bars': barMarks.length > 40 }"
+              :style="{ '--bar-aspect': barImagePanels[0].aspect }">
+              <div class="bar-wipe-labels">
+                <span v-for="pane in barImagePanels" :key="pane.kind">{{ pane.label }}
+                  <label v-if="pane.kind === 'enhanced'" title="仅加深显示细节。关闭可查看未经显示处理的增强图。">
+                    <input v-model="barDisplayClarity" type="checkbox" aria-label="增强图清晰显示" /> 清晰显示
+                  </label>
+                  <small v-if="result.enhancement?.reader_input === pane.kind && (pane.kind !== 'enhanced' || !barDisplayClarity)">本次读图输入</small>
+                </span>
+              </div>
+              <div ref="barImageGrid" :id="'bar-wipe-' + historyId" class="bar-canvas bar-wipe-canvas"
+                :style="{ '--bar-split': barSplit + '%' }">
+                <img v-for="(pane, index) in barImagePanels" :key="pane.kind + ':' + pane.src" :src="pane.src" :data-image-kind="pane.kind"
+                  :class="{ 'bar-wipe-enhanced': index === 1, 'chart-ink-preview': pane.kind === 'enhanced' && barDisplayClarity }" :alt="pane.kind === 'original' ? '子图原始裁剪图' : '子图增强图'"
+                  draggable="false" @error="barImageFailed(pane)" @load="barImageLoaded(pane, $event.target)" />
+                <button v-for="entry in (showBarMarks ? barMarks : [])" :key="entry.number" type="button"
+                  class="bar-mark" :class="{ active: barDetail === entry.number, issue: entry.issue, 'category-only': entry.categoryOnly }"
+                  :style="{ left: entry.point.x * 100 + '%', top: entry.point.y * 100 + '%' }"
+                  :aria-label="'查看第 ' + entry.number + ' 项 ' + (entry.row.category || '') + ' ' + statusText(entry.status)"
+                  :title="(entry.row.category || '') + ' · ' + statusText(entry.status)" @click="inspectBarMark(entry.number)">
+                  <span>{{ entry.number }}{{ entry.categoryOnly ? '?' : '' }}</span>
+                </button>
+                <button v-if="barImagePanels.length === 2" type="button" role="separator" class="bar-split-handle"
+                  aria-label="移动原图与增强图的分界线" aria-orientation="vertical" :aria-controls="'bar-wipe-' + historyId"
+                  :aria-valuemin="splitMin" :aria-valuemax="splitMax" :aria-valuenow="barSplit"
+                  :aria-valuetext="'左侧原图 ' + barSplit + '%，右侧增强图 ' + (100 - barSplit) + '%'"
+                  title="拖动查看原图与增强图，双击回到中间"
+                  @pointerdown="startBarSplit" @pointermove="moveBarSplit" @pointerup="endBarSplit"
+                  @pointercancel="endBarSplit" @lostpointercapture="endBarSplit" @keydown="adjustBarSplit" @dblclick="setBarSplit(50)">
+                  <span aria-hidden="true">↔</span>
+                </button>
+              </div>
             </div>
           </div>
-          <p v-if="barMarks.length" class="sub">点击编号查看读数和 Excel 位置。<template v-if="barMarks.some(entry => entry.categoryOnly)">带问号的编号标在该类别的零刻度，柱端在图上无法分辨。</template></p>
+          <p v-if="barMarks.length" class="sub">{{ hasComparison ? '点击编号查看读数与源表依据。' : '点击编号查看图读依据。' }}<template v-if="barMarks.some(entry => entry.categoryOnly)">带问号的编号标在该类别的零刻度，柱端在图上无法分辨。</template></p>
           <p v-else class="sub">当前显示的读数没有可标注的图上坐标。</p>
         </figure>
         <div v-if="barRows.length" class="bar-readings">
@@ -1423,7 +1706,8 @@ function geometryText(position, axis) {
                     <template v-if="row.source_observations?.length"><strong v-if="row.source_treatment_mean != null">原表组均值 {{ fmt(row.source_treatment_mean) }}</strong><div v-for="a in row.source_observations" :key="sourceLocation(a)">{{ fmt(a.value) }}</div></template>
                     <template v-else-if="row.source_options?.length"><div v-for="a in row.source_options" :key="sourceLocation(a)">{{ barValue(a.value) }} {{ a.unit }}</div></template>
                     <template v-else-if="row.source_alternatives?.length"><div v-for="a in row.source_alternatives" :key="a.statistic">{{ a.statistic === 'mean' ? '均值' : '中位数' }} {{ barValue(a.value) }}</div></template>
-                    <template v-else>{{ barValue(row.value ?? row.source_value) }} <small v-if="(row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
+                    <template v-else-if="status === 'unmatched_chart'">—</template>
+                    <template v-else>{{ barValue(row.numeric_value ?? row.value ?? row.source_value) }} <small v-if="(row.numeric_value ?? row.value ?? row.source_value) != null">{{ row.unit }}</small></template>
                   </td>
                   <td v-if="hasComparison" class="mono">{{ row.relative_error == null ? '—' : percent(row.relative_error) }}</td>
                   <td><strong class="bar-status" :class="status">{{ barResultLabel(row, status) }}</strong></td>
@@ -1508,11 +1792,6 @@ function geometryText(position, axis) {
         <small v-if="result.provenance.crop_artifact">原始子图和预览已保存。</small>
          <button v-if="result.provenance.crop_artifact?.crop_absolute_path" class="ghost path-copy" @click="copyCropAbsolutePath(result.provenance.crop_artifact.crop_absolute_path, `result:${result.provenance.candidate_id}`)">{{ cropPathCopyState[`result:${result.provenance.candidate_id}`]?.copied ? '已复制' : '复制原始子图绝对路径' }}</button>
          <small v-if="cropPathCopyState[`result:${result.provenance.candidate_id}`]?.message" role="status">{{ cropPathCopyState[`result:${result.provenance.candidate_id}`].message }}</small>
-        <div class="enhancement-preview-pair">
-          <figure><img v-if="result.crop_preview_data_url" :src="result.crop_preview_data_url" alt="原始裁剪图" /><figcaption>原始裁剪（保留不覆盖）</figcaption></figure>
-          <figure v-if="result.enhancement?.status === 'enhanced'"><img :src="result.enhanced_preview_data_url" alt="增强裁剪图" /><figcaption>算法增强图（本次读图输入）</figcaption></figure>
-          <figure v-else><figcaption>增强{{ result.enhancement?.status === 'disabled' ? '已关闭' : '失败，已回退' }}；本次读图使用原始裁剪</figcaption></figure>
-        </div>
       </section>
       <section v-if="result.image_asset" class="card asset-card">
         <strong>原图已保存：{{ result.image_asset.safe_filename }}</strong>
@@ -1568,18 +1847,34 @@ button.primary:disabled,.ghost:disabled { opacity: .6; cursor: wait; }
 button.ghost { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
 .err { color: var(--fail); background: var(--fail-soft); border: 1px solid var(--fail-line); padding: 8px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; }
 .bar-result { display: grid; gap: 16px; }
+.bar-attach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bar-attach .err { flex-basis: 100%; margin: 0; }
 .bar-heading, .bar-table-head, .bar-figure figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .bar-heading h2 { margin: 0; font-size: 18px; }
 .bar-heading .sub { margin: 3px 0 0; }
 .bar-metric { padding: 12px 15px; border-left: 3px solid var(--primary); background: var(--primary-soft); border-radius: 4px; }
 .bar-metric span { display: block; font-size: 12px; color: var(--text-2); }
 .bar-metric strong { display: block; font-size: 22px; color: var(--primary-strong); }
+.bar-scale-note { margin: 10px 0; padding: 10px 14px; border-left: 3px solid #b77a26; background: #fbf6eb; }
+.bar-scale-note p { margin: 4px 0 0; font-size: 13px; line-height: 1.55; }
 .bar-metric p, .bar-source { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .bar-figure { margin: 0; }
 .bar-figure .sub { margin: 5px 0 0; }
 .bar-stage { margin-top: 7px; padding: 12px; text-align: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
 .bar-canvas { display: inline-block; position: relative; max-width: 100%; vertical-align: middle; }
 .bar-canvas img { display: block; max-width: 100%; max-height: 460px; width: auto; height: auto; }
+.bar-wipe-frame { --bar-max-height: 550px; width: min(100%, calc(var(--bar-aspect, 2) * var(--bar-max-height))); margin: 0 auto; }
+.bar-wipe-frame.dense-bars { --bar-max-height: 1450px; }
+.bar-wipe-labels { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; text-align: start; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.bar-wipe-labels small { margin-inline-start: 6px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.bar-wipe-canvas { display: block; width: 100%; isolation: isolate; }
+.bar-wipe-canvas img { display: block; width: 100%; height: auto; max-height: none; pointer-events: none; user-select: none; }
+.bar-wipe-canvas img.bar-wipe-enhanced { position: absolute; inset: 0; width: 100%; height: 100%; clip-path: inset(0 0 0 var(--bar-split)); }
+.bar-wipe-canvas .bar-mark { z-index: 2; }
+.bar-split-handle { position: absolute; z-index: 1; top: 0; bottom: 0; left: var(--bar-split); transform: translateX(-50%); display: grid; place-items: center; width: 24px; padding: 0; border: 0; background: transparent; color: var(--primary); cursor: ew-resize; touch-action: none; user-select: none; }
+.bar-split-handle::before { content: ''; position: absolute; inset: 0 auto; width: 2px; background: currentColor; box-shadow: 0 0 0 1px rgb(255 255 255 / 70%); }
+.bar-split-handle span { position: relative; display: grid; place-items: center; width: 24px; height: 30px; border: 1px solid currentColor; border-radius: 6px; background: var(--surface); font-size: 14px; }
+.bar-split-handle:focus-visible span { outline: 2px solid currentColor; outline-offset: 2px; }
 .bar-crop-outline { position: absolute; border: 2px solid var(--primary); }
 .bar-mark { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; padding: 0; background: transparent; border: 0; color: var(--primary-strong); cursor: pointer; }
 .bar-mark::before { content: ''; display: block; width: 10px; height: 10px; margin: auto; border: 2px solid currentColor; border-radius: 50%; box-shadow: 0 0 0 1px white; }

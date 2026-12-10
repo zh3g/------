@@ -271,7 +271,10 @@ def read_observation(image_bytes, chart_id, observation, *, ai_config=None):
                 first, last = min(ticks, key=lambda t: t['coordinate']), max(ticks, key=lambda t: t['coordinate'])
                 pixels = (last['coordinate'] - first['coordinate']) * (width if horizontal else height)
                 if pixels > 0 and .5 * abs(last['value']-first['value']) / pixels > .05 * abs(value):
-                    state = 'review'
+                    # The independent cap and dot measurements establish the
+                    # reading. Its comparison still uses calibrated pixel tolerance.
+                    if not point.get('whisker_measurement'):
+                        state = 'review'
                     reason = '；'.join(filter(None, [reason, '半像素对应的读数误差超过估读值的 5%']))
         value_title = axis_title
         if horizontal:

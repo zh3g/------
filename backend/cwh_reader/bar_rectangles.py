@@ -130,6 +130,34 @@ def _outline_profile(image, x, tip, base, radius):
     return np.array([np.mean(widths), *bounds, np.mean([v[2] for v in walls]), paper[channel], channel])
 
 
+def _center_visible_outline(image, point, x, tip, base, profile):
+    """Read both edges of the top stroke in this bar's own ink channel."""
+    stroke, left, right, rim, paper, channel = profile
+    a, b = round(x+left+stroke), round(x+right-stroke)
+    start = max(0, int(tip-1.5*stroke))
+    stop = min(base, round(tip+3*stroke))
+    if b-a < 5 or stop-start < stroke:
+        return
+    band = image[start:stop, :, int(channel)].astype(float)
+    inner = np.quantile(band[:, a:b+1], .8, axis=1)
+    shoulders = [round(x+left+.5*stroke), round(x+right-.5*stroke)]
+    wall = band[:, shoulders].max(axis=1) <= (paper+rim)/2
+    dark = inner <= rim+.24*(paper-rim)
+    centers = []
+    for run in _runs(dark & wall):
+        first, last = int(run[0]), int(run[-1])
+        below = slice(last+1, last+1+max(2, round(.4*stroke)))
+        if (first == 0 or below.stop > len(inner) or abs(first+start-tip) > stroke or
+                not .45*stroke <= len(run) <= 1.6*stroke or
+                not np.all(wall[below]) or not np.all(~dark[below])):
+            continue
+        centers.append(start+(first+last)/2)
+    if len(centers) == 1:
+        ratio = round(centers[0]/image.shape[0], 7)
+        point["position_y_ratio"] = point["cv_position_y_ratio"] = ratio
+        point["note"] = "；".join(filter(None, (point.get("note"), "按本柱顶边的上下两侧取描边中心。")))
+
+
 def refine_outline_centers(image, points, frame):
     """Locate the centerline of a printed cap even when markers cover its interior."""
     h, w = image.shape[:2]
@@ -144,17 +172,20 @@ def refine_outline_centers(image, points, frame):
         x = round(xr*w)
         centers.append(x)
         groups.setdefault(p.get("series"), []).append((p,x,yr*h))
-    if len(groups)<2 or len(set(centers))!=len(points):
+    if len(set(centers))!=len(points):
         return
     for bars in groups.values():
         if len(bars)<3:
             continue
         profiles = []
-        for _,x,tip in bars:
+        for point,x,tip in bars:
             radius = int(.5*min(abs(x-other) for other in centers if other!=x))
             profile = _outline_profile(image,x,tip,base,radius)
             if profile is not None:
-                profiles.append(profile)
+                if len(groups) == 1:
+                    _center_visible_outline(image, point, x, tip, base, profile)
+                else:
+                    profiles.append(profile)
         if len(profiles)<2:
             continue
         stroke, left, right, rim, paper, channel = np.median(profiles,axis=0)

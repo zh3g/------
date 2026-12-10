@@ -573,6 +573,143 @@ def _explicit_statistic(title, axis):
     return re.search(r"\b(?:mean|median|average)\b|均值|中位数|平均", f"{title} {axis}", re.I)
 
 
+def matching_bar_measure(header, axis, image_unit, proposed_unit):
+    """Require the same named measure and independent unit evidence in its Excel header."""
+    if not isinstance(header, str) or not isinstance(axis, str):
+        return False
+    def split_title(text):
+        match = re.fullmatch(r"(.+?)\s*[（(\[]\s*([^()（）\[\]]+)\s*[)）\]]", text.strip())
+        return (match[1], match[2].strip()) if match else (text, "")
+    measure, header_unit = split_title(header)
+    axis_measure, axis_unit = split_title(axis)
+    name = bar_tolerance.label_key(measure)
+    if (not name or name != bar_tolerance.label_key(axis_measure)
+            or name in {"unknown", "value", "values", "mean", "median", "data",
+                        "percentage", "count", "n", "未知", "数值", "均值", "中位数", "百分比", "计数"}):
+        return False
+    units = {bar_tolerance.unit_key(u) for u in (header_unit, axis_unit, image_unit, proposed_unit) if u}
+    return len(units) <= 1 and (not units or bool(header_unit))
+
+
+def _simple_bar_subsets(blob, sheets, chart_keys, axis, unit, panel_label):
+    """Stream actual Excel labels and unit headers; the masked AI preview is not a search boundary."""
+    keys = list(chart_keys or [])
+    wanted = {bar_tolerance.label_key(c): c for c, _ in keys}
+    if (not 2 <= len(wanted) == len(keys) <= 512 or any(s not in ("单系列", "", None) for _, s in keys)
+            or not unit or wanted.keys() & {"", "未知", "unknown"} or not isinstance(axis, str)):
+        return [], False
+    categories = _LABEL_HEADERS | {"species", "class", "sample", "group name", "method", "item", "物种", "处理", "样本"}
+    panels = {"fig", "figure", "panel", "图号", "子图", "面板"}
+    scopes = {"dataset", "site", "time", "timepoint", "dose", "experiment", "cohort", "study", "批次", "时间点", "数据集"}
+    panel_hint = re.compile(r"(?:\b(?:figure|fig\.?|panel)\s*\d*[ ._\-]*|图\s*\d+[ ._\-]*)([a-z])\b", re.I)
+    rules = []
+    uncertain = False
+    sheet_budget = MAX_SHEET_CELLS
+    def priority(sheet):
+        preview = [c["text"] for r in sheet.get("preview", []) for c in r["cells"]]
+        return (any(matching_bar_measure(c, axis, unit, unit) for c in preview),
+                len(wanted.keys() & {bar_tolerance.label_key(c) for c in preview}))
+    book = load_workbook(io.BytesIO(blob), read_only=True, data_only=False)
+    try:
+        for sheet in sorted(sheets, key=priority, reverse=True):
+            height, width = sheet["max_row"], sheet["max_column"]
+            if width < 2 or height < 2:
+                continue
+            if sheet.get("unavailable_reason") or width*height > sheet_budget:
+                uncertain = True
+                continue
+            sheet_budget -= width*height
+            sheet_panel = panel_hint.search(sheet["sheet"])
+            if sheet_panel and (not panel_label or panel_label.upper() != sheet_panel[1].upper()):
+                continue
+            blocks = []
+            region_panel = None
+            def finish():
+                nonlocal uncertain
+                for block in blocks:
+                    hits = block["hits"]
+                    if not hits:
+                        continue
+                    if block["duplicate"] or len(rules) >= 5:
+                        uncertain = True
+                        continue
+                    if block["scope_cols"]:
+                        # Dataset/time columns add a separate semantic condition.
+                        # Show addresses but do not assert this is the plotted subset.
+                        uncertain = True
+                    positions = [p[0] for p in hits.values()]
+                    rules.append(dict(sheet=sheet["sheet"], header_row=block["header"],
+                                      data_start_row=min(positions), data_end_row=max(positions),
+                                      category_col=get_column_letter(block["cat"]+1),
+                                      value_col=get_column_letter(block["val"]+1), unit=unit,
+                                      category_aliases={wanted[k]: label for k, (_, label) in hits.items()},
+                                      reason="原列标出图中度量与单位；按唯一原类别标签逐项定位。"))
+                blocks.clear()
+            for n, row in enumerate(book[sheet["sheet"]].iter_rows(max_row=height, max_col=width, values_only=True), 1):
+                text = {i: v.strip() for i,v in enumerate(row) if isinstance(v, str) and v.strip()}
+                if len(text) == 1 and sum(v is not None for v in row) == 1:
+                    tagged = panel_hint.match(next(iter(text.values())))
+                    if tagged:
+                        finish()
+                        region_panel = tagged[1].upper()
+                        continue
+                cat_cols = [i for i,v in text.items() if v.casefold() in categories]
+                if cat_cols:
+                    vals = [i for i,v in text.items() if matching_bar_measure(v, axis, unit, unit)]
+                    # A new header, including a different measurement, ends the previous block.
+                    other_header = any(b["val"] in text and not text[b["val"]].startswith("=") for b in blocks)
+                    if vals or (other_header and len(text) >= 2 and len(text) == sum(v is not None for v in row)):
+                        finish()
+                        if region_panel and (not panel_label or region_panel != panel_label.upper()):
+                            continue
+                        panel_cols = [i for i,v in text.items() if v.casefold().strip(".") in panels]
+                        for cat in cat_cols:
+                            # Other grouping columns can distinguish samples even if the target labels are unique.
+                            scope_cols = [i for i,v in text.items() if i != cat and v.casefold() in scopes | categories]
+                            for val in vals:
+                                if val != cat:
+                                    blocks.append(dict(cat=cat, val=val, header=n, hits={}, duplicate=False,
+                                                       scope_cols=scope_cols, panel_cols=panel_cols))
+                        continue
+                if not any(v is not None for v in row):
+                    finish()
+                    continue
+                for block in blocks:
+                    label = text.get(block["cat"], "")
+                    key = bar_tolerance.label_key(label)
+                    if key not in wanted or label.startswith("="):
+                        continue
+                    if block["panel_cols"]:
+                        figures = {_figure_panel(row[i]) for i in block["panel_cols"]}
+                        if figures != {str(panel_label or "").upper()}:
+                            # Interleaved panels cannot be represented by a rectangular range
+                            # with plain category aliases, even when their numeric cells coincide.
+                            block["duplicate"] = True
+                            continue
+                    if key in block["hits"]:
+                        block["duplicate"] = True
+                    block["hits"][key] = (n,label)
+            finish()
+    finally:
+        book.close()
+    if len(rules)==1 and len(rules[0]["category_aliases"])<2:
+        uncertain = True
+    return rules, uncertain
+
+
+def _coverage_only(reason):
+    if not reason:
+        return True
+    if not isinstance(reason, str):
+        return False
+    missing = re.search(r"缺[少失]|未[出找提涵覆]|没有|部分|不完整|不全|missing|not (?:present|found)|partial|incomplete", reason, re.I)
+    semantic_doubt = re.search(
+        r"歧义|不一致|不匹配|不兼容|不相符|不同|不符|无法确认(?:单位|度量|面板|数据集)|"
+        r"数据集|样本归属|统计量|换算|聚合|时间点|季度|"
+        r"ambig|conflict|mismatch|different|incompatib|dataset|aggregation|timepoint", reason, re.I)
+    return bool(missing and not semantic_doubt)
+
+
 def _bin_rules(sheets, labels, axis):
     if not re.search(r"(?:#\s*|number of\s+)genes\b", str(axis), re.I) or not 3<=len(labels)<=50:
         return {}
@@ -764,8 +901,46 @@ def _response_rules(sheets, labels, unit, title):
     return choices
 
 
+def _figure_panel(text):
+    match = re.fullmatch(r"(?:fig(?:ure)?\.?\s*)?(?:(?:<numeric>|\d+)[ ._-]*)?\(?([A-Za-z])\)?",
+                         str(text or "").strip(), re.I)
+    return match[1].upper() if match else None
+
+
+def validate_figure_panel(blob, candidate, sheets, panel_label):
+    """Match the panel to Figure cells in the selected source rows, including rows outside the preview."""
+    if not panel_label:
+        return
+    if candidate.get("groups"):
+        headers = candidate["header_rows"]
+        bounds = [range_boundaries(g["range"]) for g in candidate["groups"]]
+        rows = {i for _, top, _, bottom in bounds for i in range(top, bottom+1)}
+    elif candidate.get("data_start_row") and candidate.get("data_end_row"):
+        headers = [candidate["header_row"]]
+        rows = range(candidate["data_start_row"], candidate["data_end_row"]+1)
+    else:
+        return
+    sheet = next(s for s in sheets if s["sheet"] == candidate["sheet"])
+    columns = {re.sub(r"\d+$", "", c["cell"]) for r in sheet["preview"] if r["row"] in headers
+               for c in r["cells"] if c["text"].strip().casefold() == "figure"}
+    if len(columns) != 1:
+        return
+    col = columns.pop()
+    idx = column_index_from_string(col)
+    book = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+    try:
+        selected = book[sheet["sheet"]].iter_rows(min_col=idx, max_col=idx, min_row=min(rows),
+                                                   max_row=max(rows), values_only=True)
+        for row_num, (value,) in enumerate(selected, min(rows)):
+            letter = _figure_panel(value)
+            if row_num in rows and letter and letter != panel_label:
+                raise _AggregateBoundsError(f"候选源表 {sheet['sheet']}!{col}{row_num} 的 Figure 为 {value}，与子图 {panel_label} 不一致")
+    finally:
+        book.close()
+
+
 def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
-            chart_series=None, chart_types=None, value_axis_title="未知", chart_keys=None):
+            chart_series=None, chart_types=None, value_axis_title="未知", chart_keys=None, panel_label=None):
     context = {"chart_title_read_from_image": chart_title or "未知",
                "chart_categories_read_from_image": chart_labels,
                "chart_keys_read_from_image": chart_keys or [],
@@ -867,6 +1042,8 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
                 records = [{"row": r["row"], **{k: c["text"] for c in r["cells"]
                             for k in ("figure", "condition") if c["cell"] == cols[k]+str(r["row"])}}
                            for r in sheet["preview"] if r["row"] > row["row"]]
+                if panel_label:
+                    records = [r for r in records if _figure_panel(r.get("figure")) in (None, panel_label)]
                 summaries.append(dict(sheet=sheet["sheet"], header_row=row["row"], columns=cols, records=records))
     if (summaries and len(summaries) == len(sheets) and chart_types and "bar" in chart_types
             and not legends - {"", "单系列"}):
@@ -929,7 +1106,9 @@ def _prompt(sheets, chart_labels, chart_unit, chart_title="未知",
         "必要时可用 category_aliases/series_aliases 声明图标签到源表原标签的一对一映射。可在 aggregate 中按图上每根柱的 (category,series) 显式指定单格，如 range:'D2:D2',count:1,operation:'mean'。单系列的 series 可填空字符串。"
         "当数值轴标题包含 Abundance ratio 等 ratio 证据时，应优先匹配表头/单位明确含 ratio 的数值列（如 ratio_mean），并将 unit 设为 ratio；不得把 ratio 当作所有数值列的通用兼容单位。"
         "不得查看或推断被遮蔽的数值；若图轴或源表任一侧缺少明确 ratio 证据，候选映射必须说明待复核而不能宣称单位已匹配。"
-        "若长表只画了部分行，必须用 category_aliases 与 series_aliases 显式指定图标签→原表完整标签的一对一字典。"
+        "普通单值表的数值列表头与图上度量、单位相同且类别标签唯一时，"
+        "即使图或表缺少某些类别，也要返回含已证实类别的实际数据区域。不可为缺项猜值，Python 会逐柱核对交集。"
+        "图上和原表标签相同不写别名；仅当长表使用不同的完整标签时，用 category_aliases 或 series_aliases 声明有证据的映射。"
         "只选择匹配这两组字典的类别和系列。不输出逐点坐标。bar_structure.text_values_by_column 仅是标签词汇。"
         "若每柱是一组重复观测且 observation_blocks 已列出对应块，优先用块选择模式："
         "{mode:'aggregate',sheet,groups:[{category:图上原类别,series:图上原系列,"
@@ -1729,7 +1908,7 @@ def standard_csv(rows):
 
 def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                        chart_title="未知", chart_series=None, chart_types=None,
-                       value_axis_title="未知", chart_keys=None, facet_labels=None):
+                       value_axis_title="未知", chart_keys=None, facet_labels=None, panel_label=None):
     bar_labels = (set(chart_labels) | set(chart_series or [])
                   if set(chart_types or ()) & {"bar", "grouped_bar", "stacked_bar"} else None)
     sheets = inspect_workbook(blob, chart_labels=bar_labels or chart_labels, bar_labels=bar_labels,
@@ -1745,7 +1924,7 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
                 {"role": "user", "content": _prompt(
                     sheets, chart_labels, chart_unit, chart_title,
                     chart_series=chart_series, chart_types=chart_types,
-                    value_axis_title=value_axis_title, chart_keys=chart_keys)}]
+                    value_axis_title=value_axis_title, chart_keys=chart_keys, panel_label=panel_label)}]
     try:
         parsed = _request_structure(provider, key, messages)
         if any(isinstance(c, dict) and c.get("mode") == "response_percent" for c in parsed["candidates"]):
@@ -1789,7 +1968,25 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
             # Keep all matching matrices available for comparison of their labels.
             if len(matrices)>1 and all(r.get("value_cols") or not r.get("series_col") for r in matrices.values()):
                 parsed = {**parsed, "candidates":_covered_matrices(matrices,rules,sheets,chart_title)}
-        return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys, bar_labels is not None)
+        elif bar_labels is not None and (not parsed["candidates"] or parsed.get("review_reason")):
+            direct, uncertain = _simple_bar_subsets(blob, sheets, chart_keys, value_axis_title, chart_unit, panel_label)
+            def same_structure(item):
+                return (isinstance(item, dict) and not any(item.get(k) for k in (
+                        "mode", "groups", "value_cols", "series_col", "series_aliases"))
+                        and isinstance(item.get("category_aliases") or {}, dict)
+                        and all(k == v for k, v in (item.get("category_aliases") or {}).items())
+                        and any(all(item.get(k) == rule[k] for k in ("sheet", "header_row", "category_col", "value_col"))
+                                for rule in direct))
+            if direct and all(same_structure(item) for item in parsed["candidates"]):
+                reason = parsed.get("review_reason")
+                if uncertain:
+                    reason = "已定位单元格，但分组条件、重复标签或未查全的区域使整图来源不能唯一确定。"
+                elif len(direct) == 1 and _coverage_only(reason):
+                    reason = None  # Missing labels are shown per bar, not a reason to discard the others.
+                elif len(direct) > 1:
+                    reason = reason or "多张工作表对应同一度量和类别，数据来源不唯一。"
+                parsed = {"candidates": direct, "review_reason": reason}
+        return _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys, bar_labels is not None, panel_label)
     except WorkbookCandidateError as exc:
         structural_errors = ("缺少可核实的列名", "候选复核说明必须是", "候选必须指定 value_col")
         if bar_labels is None or not (isinstance(exc, _AggregateBoundsError) or
@@ -1804,7 +2001,7 @@ def propose_candidates(blob, chart_labels, chart_unit, provider_id=None, *,
     retry_messages = [messages[0], {"role": "user", "content": feedback + "\n" + messages[1]["content"]}]
     corrected = _request_structure(provider, key, retry_messages)
     try:
-        return _validated_proposals(corrected, sheets, blob, chart_labels, chart_series, chart_keys, True)
+        return _validated_proposals(corrected, sheets, blob, chart_labels, chart_series, chart_keys, True, panel_label)
     except _DuplicateRowKeys:
         return sheets, [], "AI 重提后普通行规则仍有重复类别/系列键。请确认复合类别或重复观测的原表区域与聚合方式。"
 
@@ -1862,11 +2059,12 @@ def validate_group_coverage(candidate, chart_keys):
         raise _AggregateBoundsError("聚合规则未覆盖图中实际出现的类别/系列组合")
 
 
-def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys=None, check_rows=False):
+def _validated_proposals(parsed, sheets, blob, chart_labels, chart_series, chart_keys=None, check_rows=False, panel_label=None):
     valid, rejected = [], []
     for raw in parsed["candidates"]:
         try:
             candidate = validate_candidate(raw, sheets, blob=blob)
+            validate_figure_panel(blob, candidate, sheets, panel_label)
             if candidate.get("mode") == "count_distinct" and (
                     set(candidate["categories"]) != set(chart_labels or ())
                     or any(s not in (None, "", "单系列") for _, s in chart_keys or ())):

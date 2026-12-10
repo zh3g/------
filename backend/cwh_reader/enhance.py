@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
-VALID_PRESETS = ("auto", "mild", "upscale_only")
+VALID_PRESETS = ("auto", "bar", "mild", "upscale_only")
 DISCLAIMER = (
     "轻量增强仅用于提升现有文字、刻度和图形边界的清晰度，"
     "不会补回原图中不存在的数字或修改原始文件；原始裁剪图已同步保留。"
@@ -91,6 +91,41 @@ def _apply_mild_unsharp(img: np.ndarray) -> np.ndarray:
     return cv2.addWeighted(img, 1.25, blurred, -0.25, 0)
 
 
+def _restore_faded_paper(img: np.ndarray) -> tuple[np.ndarray, str | None]:
+    """Restore faded ink on light paper before enlargement. Never change geometry.
+
+    Estimate levels on a bounded sample. A uniform field, dark background or
+    already well-separated palette must retain the existing reading pipeline.
+    Use one affine LUT for all channels, to preserve hue before clipping.
+    """
+    stride = max(1, int(np.ceil(np.sqrt(img.shape[0] * img.shape[1] / 350_000))))
+
+    def levels(frame):
+        sample = np.ascontiguousarray(frame[::stride, ::stride])
+        return np.percentile(cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY), [.5, 50, 90, 99.5])
+
+    ink, paper, bright, high = levels(img)
+    span = high - ink
+    if (ink < 48 or high < 175 or not 30 <= span <= 165
+            or paper < high - .3 * span):
+        return img, None
+    # A faded grayscale image can still contain saturated series colors. Don't
+    # stretch a crop in which any color channel already has substantial dark ink.
+    sample = img[::stride, ::stride]
+    if np.percentile(sample.min(axis=2), .5) < 35:
+        return img, None
+    # Variation in the bright paper estimates scan/compression grain. Remove it
+    # at native resolution before amplifying contrast or interpolating pixels.
+    sigma = 16 if bright - paper >= 2 else 8
+    smooth = cv2.bilateralFilter(img, d=5, sigmaColor=sigma, sigmaSpace=3)
+    ink, paper, _, _ = levels(smooth)
+    if paper - ink < 24:
+        return img, None
+    gain = min(4., 255. / (paper - ink))
+    lut = np.clip(np.rint((np.arange(256) - paper) * gain + 255.), 0, 255).astype(np.uint8)
+    return cv2.LUT(smooth, lut), f"paper_contrast(ink={ink:.1f},paper={paper:.1f},gain={gain:.2f},denoise={sigma})"
+
+
 def enhance_image(
     input_path: str | Path,
     out_dir: str | Path,
@@ -109,7 +144,7 @@ def enhance_image(
         input_path: Path to the input chart image.
         out_dir: Output directory where ``original.<ext>``, ``enhanced.png``, and
             ``enhance_meta.json`` will be written.
-        preset: One of ``"auto"``, ``"mild"``, or ``"upscale_only"``.
+        preset: One of ``"auto"``, ``"bar"``, ``"mild"``, or ``"upscale_only"``.
         min_short_edge: Upscale images whose shorter side is below this pixel count.
         max_scale: Maximum upscale ratio.
         max_long_edge: Hard cap on the longer side after upscaling.
@@ -128,15 +163,16 @@ def enhance_image(
         raise ValueError("输入图片与输出路径重合，请选用另一输出目录")
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    img = _imread_unicode(src)
-    orig_h, orig_w = img.shape[:2]
+    # Each processing stage returns a new array. Keep a single working buffer;
+    # the original on disk is already immutable evidence.
+    work = _imread_unicode(src)
+    orig_h, orig_w = work.shape[:2]
 
     suffix = src.suffix.lower() if src.suffix else ".png"
     saved_original = dest_dir / f"original{suffix}"
     if src != saved_original:
         shutil.copy2(src, saved_original)
 
-    work = img.copy()
     steps_applied: list[str] = []
     pdf_source = None
     if any(v is not None for v in (source_pdf, pdf_page, pdf_box)):
@@ -172,6 +208,10 @@ def enhance_image(
                 _imwrite_unicode(dest_dir / "pdf_crop.png", work)
 
     source_h, source_w = work.shape[:2]
+    if norm_preset == "bar":
+        work, contrast_step = _restore_faded_paper(work)
+        if contrast_step:
+            steps_applied.append(contrast_step)
     scale = _compute_upscale_factor(
         source_w,
         source_h,
@@ -185,15 +225,15 @@ def enhance_image(
         work = cv2.resize(work, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
         steps_applied.append(f"bicubic_upscale({scale:.3f}x)")
 
-    if norm_preset in ("auto", "mild"):
+    if norm_preset in ("auto", "bar", "mild"):
         work = cv2.bilateralFilter(work, d=5, sigmaColor=20, sigmaSpace=20)
         steps_applied.append("bilateral_denoise(d=5,sc=20,ss=20)")
 
-    if norm_preset == "auto":
+    if norm_preset in ("auto", "bar"):
         work = _apply_lab_clahe(work, clip_limit=1.8)
         steps_applied.append("lab_l_clahe(clip=1.8,grid=8x8)")
 
-    if norm_preset in ("auto", "mild"):
+    if norm_preset in ("auto", "bar", "mild"):
         work = _apply_mild_unsharp(work)
         steps_applied.append("unsharp_mask(sigma=1.0,w=1.25/-0.25)")
 

@@ -50,3 +50,13 @@ test('only one page with exactly one candidate can auto-continue', () => {
   assert.equal(continueSingleImageCandidate(multipleCandidates, () => assert.fail('must remain manual')), null)
   assert.equal(continueSingleImageCandidate(multiplePages, () => assert.fail('must remain manual')), null)
 })
+import { barEvidenceImages } from './chartUploadRegionFlow.js'
+
+test('subplot preview and pie overlays retain the same original and enhanced images as the reader', () => {
+  const candidate = { preview_data_url: 'original-preview', enhanced_preview_data_url: 'enhanced-preview',
+    enhancement: { status: 'enhanced', reader_input: 'enhanced' } }
+  assert.deepEqual(barEvidenceImages(candidate).map(p => p.sources), [['original-preview'], ['enhanced-preview']])
+  const result = { ...candidate, reader_image_data_url: 'reader-png' }
+  assert.deepEqual(barEvidenceImages(result)[1].sources, ['reader-png', 'enhanced-preview'])
+  assert.equal(barEvidenceImages({ ...result, enhancement: { status: 'legacy_rule', reader_input: 'original' } }).length, 1)
+})

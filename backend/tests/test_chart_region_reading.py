@@ -47,6 +47,96 @@ def png_bytes():
     return _bytes(image, "PNG")
 
 
+@pytest.mark.parametrize("kind", ["line", "scatter", "pie"])
+def test_readers_use_the_exact_png_shown_in_the_wipe(kind, monkeypatch):
+    import base64
+    from backend import general_chart_reader, line_chart, scatter_coverage
+
+    monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", True)
+    seen = []
+
+    def capture(image, **kwargs):
+        seen.append(image)
+        if kind == "pie":
+            return {"points": []}
+        w, h = Image.open(io.BytesIO(image)).size
+        return {"scale": "linear", "plot_box": [0, 0, w, h],
+                "x_ticks": [{"pixel": 0, "value": 0}, {"pixel": w, "value": 1}],
+                "y_ticks": [{"pixel": 0, "value": 1}, {"pixel": h, "value": 0}]}
+
+    if kind == "pie":
+        monkeypatch.setattr(general_chart_reader, "read_pie_chart", capture)
+    else:
+        module = line_chart if kind == "line" else scatter_coverage
+        monkeypatch.setattr(module, "image_rules" if kind == "line" else "propose_image_rules", capture)
+        monkeypatch.setattr(module, "source_rules" if kind == "line" else "propose_source_rules",
+                            lambda *args, **kw: {"sheet": "Data"})
+    web = client()
+    def form():
+        return {"file": (io.BytesIO(png_bytes()), "test.png"), "source": (io.BytesIO(b"fixture"), "data.xlsx"),
+                "candidate": json.dumps({"id": "panel-1", "box": [0, 0, 1, 1], "chart_types": [kind]})}
+    path = "general/pie-read" if kind == "pie" else f"{kind}/rules"
+    response = web.post("/api/chart-upload/" + path, data=form())
+    assert response.status_code == 200, response.get_json()
+    data = response.get_json()
+    meta = data["enhancement"]
+    assert meta["status"] == "enhanced"
+    native = "/api/chart-upload/bar-image/" + meta["output_path"].removeprefix("chart_region_crops/")
+    assert web.get(native).data == seen[0]
+    assert meta["output_sha256"] == hashlib.sha256(seen[0]).hexdigest() != meta["source_sha256"]
+    assert list(Image.open(io.BytesIO(seen[0])).size) == data["crop_size"] == meta["reader_input_size"]
+    if kind == "pie":
+        assert base64.b64decode(data["reader_image_data_url"].split(",")[1]) == seen[0]
+    else:
+        rule = data["image_rule"]
+        assert rule["reader_input_sha256"] == meta["output_sha256"]
+        if kind == "line":
+            assert data["crop_size"] == meta["source_size"]
+            monkeypatch.setattr(line_chart, "validate_source_alignment", lambda *args: None)
+            monkeypatch.setattr(line_chart, "run", lambda image, *args: seen.append(image) or {})
+            compared = web.post("/api/chart-upload/line/compare", data={**form(), "image_rule": json.dumps(rule)})
+            assert compared.status_code == 200 and seen == [seen[0], seen[0]]
+        else:
+            monkeypatch.setattr(scatter_coverage, "extract_source", lambda *args: [
+                {"name": "dot", "status": "可用", "x": .4, "y": .6, "sheet": "Data", "x_cell": "A2", "y_cell": "B2"}])
+            compared = web.post("/api/chart-upload/scatter/compare", data={**form(), "image_rule": json.dumps(rule)})
+            assert compared.status_code == 200, compared.get_json()
+            result = compared.get_json()
+            assert result["enhancement"]["output_sha256"] == meta["output_sha256"]
+            assert all(run["region_boxes"] for run in result["runs"])
+        monkeypatch.setattr(config, "CHART_CROP_ENHANCEMENT_ENABLED", False)
+        stale = web.post(f"/api/chart-upload/{kind}/compare", data={**form(), "image_rule": json.dumps(rule)})
+        assert stale.status_code == 422 and "重新生成" in stale.get_json()["error"]
+
+
+def test_bar_evidence_panes_serve_native_crop_and_actual_reader_png():
+    received = []
+
+    def analyze(image, *args, **kwargs):
+        received.append(image)
+        return fake_result()
+
+    web = client()
+    with mock.patch.object(chart_upload, "analyze_structured", side_effect=analyze):
+        response = web.post("/api/chart-upload/regions/analyze", data={
+            "file": (io.BytesIO(png_bytes()), "plot.png"),
+            "candidate": json.dumps({"id": "B", "label": "B", "chart_types": ["bar"], "box": [.25, .25, .5, .5]}),
+        })
+    assert response.status_code == 200
+    result = response.get_json()
+    original = result["provenance"]["crop_artifact"]
+    for path, digest in ((original["crop_path"], original["crop_sha256"]),
+                         (result["enhancement"]["output_path"], hashlib.sha256(received[0]).hexdigest())):
+        url = "/api/chart-upload/bar-image/" + path.removeprefix("chart_region_crops/")
+        with web.get(url) as png:
+            assert png.status_code == 200 and png.mimetype == "image/png"
+            assert hashlib.sha256(png.data).hexdigest() == digest
+            assert png.cache_control.private
+        directory, filename = url.rsplit("/", 1)
+        assert web.get(f"{directory}/missing.png").status_code == 404
+        assert web.get(f"/api/chart-upload/bar-image/other/other/other/{filename}").status_code == 404
+
+
 @pytest.mark.parametrize("boxes", [[], None])
 def test_bar_panel_crops_share_source_word_boxes(monkeypatch, boxes):
     from backend import app as routes, vlm_subplot_detector
@@ -82,6 +172,75 @@ def fake_result():
             "comparison": [{"category": "A", "chart_value": 10, "value": 10,
                             "source_sheet": "Data", "source_cell": "B2"}],
             "metric": {"state": "complete"}}
+
+
+def test_add_workbook_to_image_only_without_rereading_or_guessing(monkeypatch):
+    from backend import providers
+
+    chart = {"chart_title": "Length", "image_unit": "mm", "value_axis_title": "Length (mm)",
+             "chart_legend_series": [], "chart_types": ["bar"], "observation": {"panel_label": "F"}}
+    points = [{"category": "Larva", "series": "单系列", "unit": "mm", "chart_type": "bar",
+               "status": "recognized", "value_source": "printed", "chart_value": 12.5}]
+    read = mock.Mock(return_value=(chart, points))
+    monkeypatch.setattr(chart_upload, "_read_structured_image", read)
+    monkeypatch.setattr(providers, "get_config", lambda *_: {"id": "example", "model": "example"})
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Body"
+    sheet.append(["Stage", "Length (mm)"])
+    sheet.append(["Larva", 12.4])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    rule = {"sheet": "Body", "header_row": 1, "data_start_row": 2, "data_end_row": 2,
+            "category_col": "A", "value_col": "B", "series_col": None, "unit": "mm", "reason": "Stage and length"}
+
+    def propose(data, *args, **kwargs):
+        sheets = workbook_candidates.inspect_workbook(data)
+        return sheets, [workbook_candidates.validate_candidate(rule, sheets)], None
+
+    monkeypatch.setattr(workbook_candidates, "propose_candidates", propose)
+    web = client()
+
+    def upload(panel="F", source=None, token=None):
+        form = {"file": (io.BytesIO(png_bytes()), "figure.png"), "source_match": "auto",
+                "candidate": json.dumps({"id": panel, "label": panel, "box": [0, 0, 1, 1]})}
+        if source is not None:
+            form["source"] = (io.BytesIO(source), "length.xlsx")
+        if token is not None:
+            form["chart_snapshot"] = token
+        return web.post("/api/chart-upload/regions/analyze", data=form)
+
+    initial = upload().get_json()
+    assert initial["status"] == "image_only" and initial["standard_csv"] is None
+    token = initial["chart_snapshot"]
+    result = upload(source=buffer.getvalue(), token=token).get_json()
+    assert result.get("comparison"), result.get("review_reason", result.get("error"))
+    row, = result["comparison"]
+    assert (row["chart_value"], row["value"], row["source_sheet"], row["source_cell"]) == (12.5, 12.4, "Body", "B2")
+    assert result["standard_file"] == {"name": "length.xlsx", "sha256": hashlib.sha256(buffer.getvalue()).hexdigest()}
+    assert result["chart_csv"] == initial["chart_csv"] and result["standard_csv"]
+    assert upload("E", buffer.getvalue(), token).status_code == 422
+    assert upload(source=buffer.getvalue(), token="invalid").status_code == 422
+    assert "源表文件为空" in upload(source=b"").get_json()["error"]
+    assert read.call_count == 1
+
+    sheet["B2"] = None
+    empty_cell = io.BytesIO()
+    book.save(empty_cell)
+    incomplete = upload(source=empty_cell.getvalue(), token=token).get_json()
+    assert incomplete["source_match_incomplete"] and incomplete["comparison"][0]["source_cell"] == "B2"
+    assert incomplete["comparison"][0]["value"] is None
+    recovered = upload(source=buffer.getvalue(), token=incomplete["chart_snapshot"]).get_json()
+    assert recovered["comparison"][0]["value"] == 12.4 and read.call_count == 1
+
+    def unavailable(*args, **kwargs):
+        raise workbook_candidates.WorkbookCandidateError("AI 工作簿判断失败")
+
+    monkeypatch.setattr(workbook_candidates, "propose_candidates", unavailable)
+    postponed = upload(source=buffer.getvalue(), token=token).get_json()
+    assert postponed["status"] == "source_unresolved" and postponed["chart_snapshot"]
+    assert "已收到工作簿" in postponed["metric"]["display"]
+    assert postponed["chart_csv"] == initial["chart_csv"] and read.call_count == 1
 
 
 def test_failed_automatic_source_selection_keeps_completed_image_csv(monkeypatch):
@@ -301,7 +460,7 @@ def test_png_crop_uses_scaled_original_pixels_and_analyzer_gets_crop_bytes():
     assert Path(artifact["crop_absolute_path"]) == (config.DATA_DIR / artifact["crop_path"]).resolve()
     assert result["chart_crop"]["review_required"] is False
     assert result["enhancement"]["status"] == "enhanced"
-    assert result["enhancement"]["method"] == "cwh-auto"
+    assert result["enhancement"]["method"] == "cwh-bar-paper-v2"
     assert {step["name"] for step in result["enhancement"]["steps"]} == {
         "bicubic_upscale", "bilateral_denoise", "lab_l_clahe", "unsharp_mask",
     }
