@@ -1374,7 +1374,11 @@ def _register_routes(app):
             tolerance = float(request.form.get('tolerance', '0.05'))
             if not 0 <= tolerance <= 1e9:
                 raise ValueError('误差范围无效')
-            return jsonify(auto_compare(source.read(), source.filename, chart, tolerance))
+            return jsonify(auto_compare(
+                source.read(), source.filename, chart, tolerance,
+                panel_label=request.form.get('panel_label', ''),
+                repeat_policy=request.form.get('repeat_policy', 'mean'),
+            ))
         except (ValueError, TypeError, KeyError) as exc:
             return _error(str(exc), 422)
         except Exception:

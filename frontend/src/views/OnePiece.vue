@@ -548,6 +548,8 @@ async function runCompare() {
       compareForm.append('source', sourceFile.value)
       compareForm.append('chart', JSON.stringify(chart))
       compareForm.append('tolerance', '0.05')
+      const panel = currentPanel.value
+      compareForm.append('panel_label', panel ? panel.label || '' : '')
       const out = await postOnce('/general/auto-compare', compareForm)
       u.compareMeta = {
         correct: out.within,
