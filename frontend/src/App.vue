@@ -4,6 +4,7 @@ import AppIcon from './components/AppIcon.vue'
 import AuditLauncher from './components/AuditLauncher.vue'
 import AuditWorkspace from './views/AuditWorkspace.vue'
 import ChartUpload from './views/ChartUpload.vue'
+import OnePiece from './views/OnePiece.vue'
 import ProviderDialog from './components/ProviderDialog.vue'
 import {
   adminToken, checkHealth, defaultProviderId, health, loadProviders,
@@ -40,11 +41,16 @@ function parseHash() {
   const raw = (window.location.hash || '').replace(/^#/, '')
   const m = /^\/audit\/([^/?#]+)(?:\?status=([a-z_]+))?/.exec(raw)
   const upload = /^\/chart-upload(?:\?history=([^&]+))?/.exec(raw)
+  const onePiece = /^\/one-piece/.exec(raw)
   if (m) {
     route.name = 'audit'
     route.id = decodeRoutePart(m[1])
     route.historyId = ''
     route.initialStatus = m[2] || 'queued'
+  } else if (onePiece) {
+    route.name = 'one-piece'
+    route.id = ''
+    route.historyId = ''
   } else if (upload) {
     route.name = 'chart-upload'
     route.id = ''
@@ -208,6 +214,10 @@ watch(() => route.historyId, async (id) => {
           <AppIcon name="upload" :size="14" />
           新建核验
         </button>
+        <button class="nav-item" :class="{ active: route.name === 'one-piece' }" @click="navigate('#/one-piece')">
+          <AppIcon name="scan" :size="14" />
+          通用图识别
+        </button>
         <button class="nav-item" @click="openSettings">
           <AppIcon name="settings" :size="14" />
           供应商设置
@@ -313,6 +323,11 @@ watch(() => route.historyId, async (id) => {
 
       </div>
 
+      <!-- 通用图识别 -->
+      <div v-else-if="route.name === 'one-piece'" class="one-piece-page">
+        <OnePiece />
+      </div>
+
       <!-- 任务页 -->
       <AuditWorkspace
         v-else
@@ -401,6 +416,7 @@ watch(() => route.historyId, async (id) => {
 }
 .provider-pill:hover { border-color: var(--primary-line); color: var(--primary); }
 .app-main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.one-piece-page { flex: 1; min-height: 0; overflow-y: auto; padding: 34px 24px 40px; }
 
 .home {
   width: 100%; margin: 0 auto; box-sizing: border-box;
