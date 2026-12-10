@@ -307,7 +307,8 @@ def read_pie_chart(image_bytes: bytes, *, chart_id="chart", provider_id=None):
             else:
                 try:
                     payload = ai.model_object(raw)
-                    return _validate_pie_payload(payload, width, height, chart_id)
+                    chart = _validate_pie_payload(payload, width, height, chart_id)
+                    return _refine_pie_geometry(png, chart)
                 except (ValueError, TypeError, KeyError) as exc:
                     retry_error = VLMChartReaderError("invalid_response", "饼图读数无效：" + str(exc))
         if attempt == 2:
@@ -427,3 +428,72 @@ def _validate_pie_payload(payload, width, height, chart_id):
         },
         "points": points,
     }
+
+
+def _refine_pie_geometry(png_bytes, chart):
+    """用图像边缘精修模型给出的圆心/半径；失败则原样返回，不改动扇区角度。"""
+    try:
+        import cv2
+        import numpy as np
+
+        geometry = chart.get("geometry") if isinstance(chart, dict) else None
+        if not isinstance(geometry, dict):
+            return chart
+        center = geometry.get("center")
+        if not isinstance(center, dict) or not _finite(center.get("x")) or not _finite(center.get("y")):
+            return chart
+        radius = geometry.get("radius")
+        if not _finite(radius) or float(radius) <= 0:
+            return chart
+        cx, cy, r = float(center["x"]), float(center["y"]), float(radius)
+
+        bgr = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return chart
+        height, width = bgr.shape[:2]
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+        gx = cv2.Sobel(blur, cv2.CV_64F, 1, 0, ksize=3)
+        gy = cv2.Sobel(blur, cv2.CV_64F, 0, 1, ksize=3)
+
+        spokes = 120
+        edge = []
+        r_lo, r_hi = r * 0.75, r * 1.2
+        for k in range(spokes):
+            theta = 2 * math.pi * k / spokes
+            dx, dy = math.cos(theta), math.sin(theta)
+            best_r, best_v = None, 0.0
+            rr = r_lo
+            while rr <= r_hi:
+                x = int(round(cx + dx * rr))
+                y = int(round(cy + dy * rr))
+                if 1 <= x < width - 1 and 1 <= y < height - 1:
+                    v = abs(gx[y, x] * dx + gy[y, x] * dy)
+                    if v > best_v:
+                        best_v, best_r = v, rr
+                rr += 1.0
+            if best_r is not None:
+                edge.append((best_v, cx + dx * best_r, cy + dy * best_r))
+
+        if len(edge) < spokes * 0.6:
+            return chart
+        values = np.array([item[0] for item in edge])
+        threshold = max(25.0, float(np.median(values)) * 0.6)
+        points = np.array([(item[1], item[2]) for item in edge
+                           if item[0] >= threshold], dtype=np.float64)
+        if len(points) < spokes * 0.5:
+            return chart
+
+        matrix = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+        target = points[:, 0] ** 2 + points[:, 1] ** 2
+        xc, yc, const = np.linalg.lstsq(matrix, target, rcond=None)[0]
+        refined_r = math.sqrt(const + xc ** 2 + yc ** 2)
+        # 合理性检查：偏差过大视为误拟合，保留模型几何
+        if not (0.8 * r <= refined_r <= 1.2 * r) or math.hypot(xc - cx, yc - cy) > 0.2 * r:
+            return chart
+
+        geometry["center"] = {"x": float(xc), "y": float(yc)}
+        geometry["radius"] = float(refined_r)
+        return chart
+    except Exception:
+        return chart
