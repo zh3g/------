@@ -316,6 +316,24 @@ def buckets_from_chart(chart):
         {"label": f"≥{DEFAULT_BUCKET_CAP}", "min": DEFAULT_BUCKET_CAP, "max": None}]
 
 
+def is_count_bucket_chart(chart):
+    """图标签是否为计数桶：标签以数字或 ≥/> 开头（如 '1 gene'、'≥6 genes'）。
+
+    NA1/NA2 这类带数字后缀的类别名不以数字开头，不会被误判。
+    """
+    points = chart.get("points") if isinstance(chart, dict) else None
+    if not isinstance(points, list) or not points:
+        return False
+
+    def is_count_label(label):
+        return bool(re.match(r"^\s*[≥>]?\d+", str(label).strip()))
+
+    parsed = sum(1 for point in points if isinstance(point, dict)
+                 and is_count_label(point.get("category", "")))
+    # 计数桶图表的标签应一致，要求全部满足
+    return parsed == len(points)
+
+
 # --- 确定性规则自动探测（不依赖 AI，避免模型误判聚合模式）---
 
 def _slice_labels_and_printed(chart):
@@ -408,6 +426,56 @@ def _weighted_share(columns, rows, group_idx, value_idx, filter_idx, filter_valu
     if total <= 0:
         return None
     return {label.casefold(): amount * 100.0 / total for label, amount in zip(labels, selected)}
+
+
+def _detect_separator(column):
+    """从常见分隔符中挑选该列出现次数最多的；没有则返回 None（整体不拆分）。"""
+    candidates = (",", ";", "|", "/")
+    counts = {sep: sum(str(v).count(sep) for v in column if v is not None)
+              for sep in candidates}
+    best = max(counts, key=counts.get)
+    return best if counts[best] > 0 else None
+
+
+def _split_cardinality(column, separator):
+    """按分隔符拆分后该列的唯一组数，用于识别唯一键列。"""
+    groups = set()
+    for value in column:
+        if value is None:
+            continue
+        parts = str(value).split(separator) if separator else (str(value),)
+        for part in parts:
+            part = part.strip()
+            if part:
+                groups.add(part)
+    return len(groups)
+
+
+def _count_share(columns, rows, group_idx, separator, filter_idx, filter_value, bucket_specs):
+    """明细行模式：拆分分组列、统计每组行数后按桶大小分桶，返回各桶占比。"""
+    group_count = Counter()
+    for row in range(rows):
+        if filter_idx is not None:
+            observed = columns[filter_idx][row]
+            if observed is None or str(observed).strip() != filter_value:
+                continue
+        raw = columns[group_idx][row]
+        if raw is None:
+            continue
+        parts = str(raw).split(separator) if separator else (str(raw),)
+        for part in parts:
+            part = part.strip()
+            if part:
+                group_count[part] += 1
+    total = len(group_count)
+    if total < 1:
+        return None
+    share = {}
+    for spec in bucket_specs:
+        n = sum(1 for size in group_count.values()
+                if size >= spec["min"] and (spec["max"] is None or size <= spec["max"]))
+        share[spec["label"].casefold()] = n * 100.0 / total
+    return share
 
 
 def _header_row_cells(sheet, header_row, max_col):
@@ -505,12 +573,73 @@ def _detect_rule_in_sheet(sheet, header_row, max_col, labels, printed):
     return local_best
 
 
+def _detect_count_in_sheet(sheet, header_row, max_col, labels, printed, bucket_specs):
+    columns = _sheet_columns(sheet, header_row, max_col)
+    rows = len(columns[0]) if columns else 0
+    if rows < 1:
+        return None
+    # 过滤候选：非空唯一值 1~6 个的文本列（含“单值+空”的证据列），枚举每个值；外加不过滤
+    filter_options = [None]
+    for filter_idx in range(max_col):
+        distinct = _distinct_text(columns[filter_idx])
+        if 1 <= len(distinct) <= 6:
+            for filter_value in sorted(distinct):
+                filter_options.append((filter_idx, filter_value))
+    local_best = None
+    for group_idx in range(max_col):
+        if _numeric_ratio(columns[group_idx]) >= 0.5:
+            continue  # 分组列必须是文本
+        separator = _detect_separator(columns[group_idx])
+        if _split_cardinality(columns[group_idx], separator) >= rows * 0.9:
+            continue  # 排除基数比≈1 的唯一键列（如 Gene）
+        for option in filter_options:
+            f_idx, f_value = (None, None) if option is None else option
+            if f_idx == group_idx:
+                continue
+            share = _count_share(columns, rows, group_idx, separator,
+                                 f_idx, f_value, bucket_specs)
+            if share is None:
+                continue
+            fit = sum(abs(share[label.casefold()] - printed[label.casefold()])
+                      for label in labels)
+            if fit > AUTO_FIT_MAX:
+                continue
+            rule = {
+                "mode": MODE_COUNT, "sheet": sheet.title,
+                "header_row": header_row,
+                "group_column": get_column_letter(group_idx + 1),
+                "filter_column": get_column_letter(f_idx + 1) if f_idx is not None else None,
+                "filter_required": f_idx is not None,
+                "filter_value": f_value or "Y",
+                "separator": separator or ",",
+                "buckets": bucket_specs,
+            }
+            validated = validate_rule(rule)
+            public = dict(validated)
+            public.pop("group_index", None)
+            public.pop("value_index", None)
+            public.pop("filter_index", None)
+            key_indices = [group_idx]
+            if f_idx is not None:
+                key_indices.append(f_idx)
+            candidate = {
+                "rule": public, "fit": fit,
+                "header_score": _header_score(sheet, header_row, key_indices),
+                "is_normalized": False,
+            }
+            if local_best is None or _candidate_key(candidate) < _candidate_key(local_best):
+                local_best = candidate
+    return local_best
+
+
 def auto_detect_aggregation(blob, chart):
-    """Deterministically infer a weighted rule from the real workbook layout."""
+    """Deterministically infer a weighted/count rule from the real workbook layout."""
     labels, printed = _slice_labels_and_printed(chart)
     # 没有完整的图读数值就无法做拟合，宁可交给 AI 也不盲目猜测
     if not labels or len(printed) < len(labels):
         return None
+    bucket_specs = buckets_from_chart(chart)
+    count_chart = is_count_bucket_chart(chart)
     try:
         workbook = load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     except Exception:
@@ -524,9 +653,14 @@ def auto_detect_aggregation(blob, chart):
             if not max_row or max_col > MAX_COLS:
                 continue
             for header_row in range(1, min(5, max_row) + 1):
-                candidate = _detect_rule_in_sheet(sheet, header_row, max_col, labels, printed)
-                if candidate and (best is None or _candidate_key(candidate) < _candidate_key(best)):
-                    best = candidate
+                weighted = _detect_rule_in_sheet(sheet, header_row, max_col, labels, printed)
+                if weighted and (best is None or _candidate_key(weighted) < _candidate_key(best)):
+                    best = weighted
+                if count_chart:
+                    count = _detect_count_in_sheet(sheet, header_row, max_col,
+                                                   labels, printed, bucket_specs)
+                    if count and (best is None or _candidate_key(count) < _candidate_key(best)):
+                        best = count
     finally:
         workbook.close()
     if best is None:

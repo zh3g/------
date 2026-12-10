@@ -211,6 +211,16 @@ def test_compare_near_zero_uses_absolute_floor():
 # --------------------------------------------------------------------------- #
 # AI proposal (model is mocked, workbook preview is real and masked)
 # --------------------------------------------------------------------------- #
+def _unmatched_chart():
+    # 计数桶标签，但图读值在该工作簿任何候选下都无法拟合（fit 超 AUTO_FIT_MAX），
+    # 迫使自动探测返回 None，从而进入 AI 分支。
+    return {'chart_type': 'pie', 'points': [
+        {'category': '1 gene', 'value': 90.0},
+        {'category': '2 genes', 'value': 8.0},
+        {'category': '≥3 genes', 'value': 2.0},
+    ]}
+
+
 def test_propose_aggregation_rule_builds_valid_rule(monkeypatch):
     captured = {}
 
@@ -221,7 +231,7 @@ def test_propose_aggregation_rule_builds_valid_rule(monkeypatch):
                 'reason': 'pathway column', 'uncertain': False}
 
     monkeypatch.setattr(pa, '_model_json', fake_model_json)
-    rule = propose_aggregation_rule(_workbook(), _chart())
+    rule = propose_aggregation_rule(_workbook(), _unmatched_chart())
     assert rule['group_column'] == 'B' and rule['filter_required'] is True
     assert rule['separator'] == '|' and rule['uncertain'] is False
     assert len(rule['buckets']) == 3
@@ -232,7 +242,7 @@ def test_propose_aggregation_rule_builds_valid_rule(monkeypatch):
 def test_propose_aggregation_rule_propagates_model_error(monkeypatch):
     monkeypatch.setattr(pa, '_model_json', lambda prompt: {'error': 'no clue'})
     with pytest.raises(PieAggregationError, match='无法确定聚合位置'):
-        propose_aggregation_rule(_workbook(), _chart())
+        propose_aggregation_rule(_workbook(), _unmatched_chart())
 
 
 def test_propose_aggregation_rule_rejects_invalid_coordinates(monkeypatch):
@@ -240,7 +250,7 @@ def test_propose_aggregation_rule_rejects_invalid_coordinates(monkeypatch):
         'sheet': 'Data', 'header_row': 1, 'group_column': 'ZZZ',
         'filter_required': False, 'separator': '|', 'uncertain': False})
     with pytest.raises(PieAggregationError, match='聚合位置无效'):
-        propose_aggregation_rule(_workbook(), _chart())
+        propose_aggregation_rule(_workbook(), _unmatched_chart())
 
 
 # --------------------------------------------------------------------------- #
@@ -345,7 +355,7 @@ def test_pie_proposal_route(monkeypatch):
         'reason': 'ok', 'uncertain': False})
     response = _client().post('/api/chart-upload/general/pie-proposal', data={
         'source': (io.BytesIO(_workbook()), 'source.xlsx'),
-        'chart': json.dumps(_chart()),
+        'chart': json.dumps(_unmatched_chart()),
     }, content_type='multipart/form-data')
     assert response.status_code == 200
     assert response.get_json()['group_column'] == 'B'
@@ -448,3 +458,38 @@ def test_propose_prefers_deterministic_detection(monkeypatch):
     monkeypatch.setattr(pa, '_model_json', forbidden)
     rule = propose_aggregation_rule(_detect_workbook(), _detect_chart([50.0, 30.0, 20.0]))
     assert rule['filter_value'] == 'DIABETIC' and rule['uncertain'] is False
+
+
+def _count_detect_workbook():
+    # 明细行：Gene 唯一，Pathway 多值逗号分隔，Evidence 为 Y/空（空行过滤后排除）。
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Detail'
+    ws.append(['Gene', 'Pathway', 'Evidence'])
+    ws.append(['g1', 'P1', 'Y'])
+    ws.append(['g2', 'P1, P2', 'Y'])
+    ws.append(['g3', 'P1', 'Y'])
+    ws.append(['g4', 'P2', 'Y'])
+    ws.append(['g5', 'P3', 'Y'])
+    ws.append(['g6', 'P4', None])
+    output = io.BytesIO()
+    wb.save(output)
+    return output.getvalue()
+
+
+def test_auto_detect_count_picks_group_separator_and_filter():
+    # 过滤 Evidence=Y：P1=3、P2=2、P3=1，共 3 个通路，三桶各一，占比均为 33.33%。
+    chart = {'chart_type': 'pie', 'points': [
+        {'category': '1 gene', 'value': 33.33},
+        {'category': '2 genes', 'value': 33.33},
+        {'category': '≥3 genes', 'value': 33.33},
+    ]}
+    rule = auto_detect_aggregation(_count_detect_workbook(), chart)
+    assert rule['mode'] == 'count' and rule['sheet'] == 'Detail'
+    assert rule['group_column'] == 'B' and rule['separator'] == ','
+    assert rule['filter_column'] == 'C' and rule['filter_required'] is True
+    assert rule['filter_value'] == 'Y'
+    by = {r['category']: r for r in aggregate_pie_source(_count_detect_workbook(), rule)}
+    assert by['1 gene']['count'] == 1 and by['2 genes']['count'] == 1
+    assert by['≥3 genes']['count'] == 1
+    assert by['1 gene']['value'] == pytest.approx(33.33, abs=0.02)
