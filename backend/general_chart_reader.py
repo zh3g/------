@@ -33,7 +33,9 @@ def read_chart_direct(image_bytes: bytes, *, chart_id="chart", provider_id=None)
         raise VLMChartReaderError("missing_api_key", "所选供应商尚未配置 API Key")
     prompt = ("只观察裁剪图。转录图表类型、分类和系列、单位、图上印出的数值。"
               "无印刷数值时只报告归一化点位及可见数值轴刻度，由 Python 换算，勿估读数值。"
-              "坐标相对整幅输入图，左上角(0,0)，右下角(1,1)，气泡取圆心，柱取柱顶。"
+              "坐标相对整幅输入图，左上角(0,0)，右下角(1,1)，气泡取圆心；"
+              "柱取柱体最上方的水平边框线（柱顶）。散点、误差线或误差线帽压住柱顶时，"
+              "继续向上找到柱体自身的边框再取坐标，不得用散点下沿、散点均值或可见填充区的上沿代替柱顶。"
               '返回 JSON {"chart_type":"图表类型","numeric_axis":{"axis":"x 或 y","scale":"linear 或 log 或 unknown",'
               '"ticks":[{"coordinate":归一化数值轴坐标,"value":印刷刻度}]},"points":[{"category":"横轴类别",'
               '"series":"系列名","unit":"单位","value_source":"printed 或 axis_position 或 unknown",'
