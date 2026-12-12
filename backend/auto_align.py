@@ -162,6 +162,92 @@ def _build_map_long(cat_col, series_col, value_col, data_rows):
     return mapping
 
 
+def _split_condition(value, chart_categories):
+    """Split ``"EF SCoR2+/+"`` into ``("ef", "scor2+/+")``.
+
+    Some sheets keep the axis category and the legend entry in one cell; the
+    category prefix decides the mapping, the rest becomes the series name.
+    """
+    text = _cell_text(value).strip().lower()
+    if not text:
+        return None
+    for cat in sorted(chart_categories, key=len, reverse=True):
+        if not cat or not text.startswith(cat):
+            continue
+        tail = text[len(cat):]
+        if tail[:1].isalnum():
+            continue
+        tail = tail.lstrip(" -_/|·:,，、").strip()
+        if tail:
+            return cat, tail
+    return None
+
+
+def _figure_row_filter(rows, candidates, hints):
+    """Rows tagged with one of ``hints`` in a figure column, else ``None``."""
+    if not hints or not candidates:
+        return None
+    width = max((len(r) for r in rows), default=0)
+    for col in range(width):
+        tagged = {i for i in candidates
+                  if col < len(rows[i])
+                  and (_label_tokens(_cell_text(rows[i][col])) & hints)}
+        if len(tagged) >= 2 and len(tagged) < len(candidates):
+            return tagged
+    return None
+
+
+def _combined_compare(rows, sheet_name, points, chart_categories, chart_series,
+                      use_series, hints, repeat_policy):
+    """Candidate for long tables that pack category and series into one column."""
+    if not use_series or not chart_categories:
+        return None
+    width = max((len(r) for r in rows), default=0)
+    best = None
+    for text_col in range(width):
+        entries = []
+        for row_idx, row in enumerate(rows):
+            if text_col >= len(row):
+                continue
+            hit = _split_condition(row[text_col], chart_categories)
+            if hit:
+                entries.append((row_idx, hit[0], hit[1]))
+        if len(entries) < 2:
+            continue
+        if {series for _, _, series in entries} & chart_series == set():
+            continue
+        keep = _figure_row_filter(rows, {row_idx for row_idx, _, _ in entries}, hints)
+        if keep:
+            entries = [entry for entry in entries if entry[0] in keep]
+        if len({cat for _, cat, _ in entries}) < 2:
+            continue
+        for value_col in range(width):
+            if value_col == text_col:
+                continue
+            grouped = {}
+            for row_idx, cat, series in entries:
+                if value_col >= len(rows[row_idx]):
+                    continue
+                number = _as_number(rows[row_idx][value_col])
+                if number is None:
+                    continue
+                grouped.setdefault((cat, series), []).append(number)
+            if not grouped:
+                continue
+            if repeat_policy == "first":
+                mapping = {key: values[0] for key, values in grouped.items()}
+            else:
+                mapping = {key: sum(values) / len(values) for key, values in grouped.items()}
+            hits = _score(mapping, points, True)
+            if hits > 0 and (best is None or hits > best[0]):
+                best = (hits, mapping, {"sheet": sheet_name, "header_row": None,
+                                        "category_column": text_col,
+                                        "series_column": text_col,
+                                        "value_column": value_col,
+                                        "mode": "combined"})
+    return best
+
+
 def _score(mapping, points, use_series):
     hit = 0
     for point in points:
@@ -550,6 +636,11 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
             if blocks:
                 allowed = (min(b["start"] for b in blocks), max(b["end"] for b in blocks))
                 label_locked = True
+
+        combined = _combined_compare(rows, sheet_name, points, chart_categories,
+                                     chart_series, use_series, hints, repeat_policy)
+        if combined is not None and (best is None or combined[0] >= best[0]):
+            best = combined
         scan = min(MAX_HEADER_SCAN, max(0, len(rows) - 1))
         for header_idx in range(scan):
             header = rows[header_idx]
@@ -637,7 +728,7 @@ def auto_compare(blob, filename, chart, tolerance=0.05, panel_label="", repeat_p
         category = point.get("category")
         series = point.get("series")
         image_value = _as_number(point.get("value"))
-        use_key = use_series and meta["mode"] in ("wide", "long", "panel")
+        use_key = use_series and meta["mode"] in ("wide", "long", "panel", "combined")
         key = (_norm(category), _norm(series) if use_key else "")
         source_value = mapping.get(key)
         source_category = category
